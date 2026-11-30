@@ -2,44 +2,36 @@
   "use strict";
 
   // ============================================================
-  // AVIS GLOBAL SAFETY POLICY — DEFINITIVE USER RULE
+  // AVIS INFORMATION-NOTICE POLICY
   //
-  // A task of ANY type is eligible only when its own action menu
-  // exposes an exact, visible, enabled "Tanış oldum" control.
-  // Test IDs and roles vary by task type; they are not allow-listed.
-  // The button must carry a task/read identity (task-type role or a
-  // read/examine/acquaintance role or a read-specific test ID).
+  // Only a notice whose own action menu contains exactly ONE visible
+  // actionable control, and that control is the exact enabled
+  // "Tanış oldum" button, is eligible.
   //
-  // The server capability actions.read === true is a candidate
-  // signal, NOT by itself sufficient to execute an acknowledgement.
-  // Other capabilities such as submitForReview may also be true;
-  // their presence does NOT cancel a valid read button, but those
-  // actions must NEVER be invoked by this automation.
+  // The script handles notices ONE AT A TIME, in table order:
+  //   1. Select one notice and inspect only its own action menu.
+  //   2. Skip it without downloads if the menu has another action,
+  //      or if "Tanış oldum" is missing, hidden, disabled or ambiguous.
+  //   3. Download and verify every attachment for that notice.
+  //   4. Wait until AVIS reports downloaded=true on the server.
+  //   5. Click "Tanış oldum", then click "Qəbul" only in its own dialog.
+  //   6. Wait until AVIS confirms isRead=true before starting the next.
   //
-  // ORDER:
-  //   1. Verify exact "Tanış oldum" control for THIS task.
-  //   2. If absent/hidden/disabled/ambiguous: skip completely,
-  //      including attachment downloads.
-  //   3. Download and verify the task attachments.
-  //   4. Only after successful download, invoke "Tanış oldum".
-  //   5. Never invoke "Məlumat üçün göndər", submitForReview,
-  //      examine, sendForExamine, or any other action.
-  //
-  // ALL matching notices must be processed; do not limit to one.
-  // Execution, approval, signature, registration, dispatch, and
-  // other workflow actions are permanently outside this project.
-  //
-  // FAIL-CLOSED: every acknowledgement requires the exact visible,
-  // enabled, task-specific read control. Missing or ambiguous controls
-  // are skipped without downloading or changing task state.
+  // No execution, review, approval, signature, registration or dispatch
+  // actions are ever invoked. Any failure on an eligible notice halts
+  // the queue so a later notice cannot overtake it.
   // ============================================================
 
   const SAFETY_POLICY = Object.freeze({
-    MODE: "ALL_TASK_TYPES_WITH_VISIBLE_MENU_SCOPED_TASK_SPECIFIC_READ_BUTTON",
+    MODE: "SEQUENTIAL_INFORMATION_NOTICES_WITH_ONLY_TANIS_OLDUM_ACTION",
     READ_MENU_TEST_ID: "action-buttons-dropdown-menu",
     CONFIRMED_INTDOC_READ_TEST_ID: "apps.documents.internal.intDocExamine.read",
     REQUIRED_READ_BUTTON_TEXT: "Tanış oldum",
     READ_BUTTON_MUST_BE_VISIBLE_ENABLED_AND_TASK_SPECIFIC: true,
+    MENU_MUST_CONTAIN_EXACTLY_ONE_ACTION: true,
+    PROCESS_ONE_NOTICE_TO_COMPLETION_BEFORE_NEXT: true,
+    REQUIRE_SERVER_DOWNLOADED_TRUE_BEFORE_READ: true,
+    REQUIRE_SERVER_IS_READ_TRUE_BEFORE_NEXT: true,
     IF_BUTTON_MISSING: "SKIP_WITHOUT_DOWNLOAD_OR_MUTATION",
     PROCESS_ALL_MATCHING_NOTICES: true,
     DOWNLOAD_ALL_ATTACHMENTS_BEFORE_ACKNOWLEDGEMENT: true,
@@ -52,7 +44,7 @@
     ]),
     ENABLE_ATTACHMENT_DOWNLOADS: true,
     ENABLE_MARK_AS_READ: true,
-    ENABLE_BULK_MARK_AS_READ: true,
+    ENABLE_BULK_MARK_AS_READ: false,
     ENABLE_TASK_EXECUTION: false,
     ENABLE_APPROVAL: false,
     ENABLE_SIGNATURE: false
@@ -87,6 +79,8 @@
 
     VERIFY_SERVER_STATUS: true,
     REQUEST_RETRIES: 1,
+    SERVER_STATUS_POLL_ATTEMPTS: 8,
+    SERVER_STATUS_POLL_INTERVAL_MS: 650,
 
     DOWNLOAD_DELAY_MS: 1200,
     TASK_DELAY_MS: 800,
@@ -1199,6 +1193,50 @@
     }
   }
 
+  async function waitForServerDownloaded(task) {
+    let last = { data: null, path: null, error: null };
+
+    for (let attempt = 0; attempt < CONFIG.SERVER_STATUS_POLL_ATTEMPTS; attempt++) {
+      last = await getTaskInfoOptional(task);
+
+      if (last.data?.downloaded === true) {
+        return { confirmed: true, ...last, attempts: attempt + 1 };
+      }
+
+      if (attempt + 1 < CONFIG.SERVER_STATUS_POLL_ATTEMPTS) {
+        await delay(CONFIG.SERVER_STATUS_POLL_INTERVAL_MS);
+      }
+    }
+
+    return {
+      confirmed: false,
+      ...last,
+      attempts: CONFIG.SERVER_STATUS_POLL_ATTEMPTS
+    };
+  }
+
+  async function waitForServerRead(task) {
+    let last = { data: null, path: null, error: null };
+
+    for (let attempt = 0; attempt < CONFIG.SERVER_STATUS_POLL_ATTEMPTS; attempt++) {
+      last = await getTaskInfoOptional(task);
+
+      if (last.data?.isRead === true) {
+        return { confirmed: true, ...last, attempts: attempt + 1 };
+      }
+
+      if (attempt + 1 < CONFIG.SERVER_STATUS_POLL_ATTEMPTS) {
+        await delay(CONFIG.SERVER_STATUS_POLL_INTERVAL_MS);
+      }
+    }
+
+    return {
+      confirmed: false,
+      ...last,
+      attempts: CONFIG.SERVER_STATUS_POLL_ATTEMPTS
+    };
+  }
+
   async function getAttachmentsAny(task) {
     return apiJsonFromCandidates(
       attachmentPaths(task),
@@ -1286,67 +1324,69 @@
   }
 
   function findExactReadButtons(task) {
-    // AVIS renders each row's action menu inside this shared dropdown root.
-    // Scope the search to the one visible menu opened for the selected row;
-    // never match a stale or unrelated "Tanış oldum" button elsewhere.
+    // The active row menu is shared by the portal. Resolve exactly one
+    // visible menu root and count its actual leaf action controls.
     const menuRoots = [
       ...document.querySelectorAll(
         '[data-testid="action-buttons-dropdown-menu"].action-buttons-dropdown-menu'
       )
     ].filter(isVisibleElement);
 
-    // Fail closed when the active menu cannot be identified uniquely.
     if (menuRoots.length !== 1) return [];
 
     const menuRoot = menuRoots[0];
-    const candidates = [
-      ...menuRoot.querySelectorAll(
-        'button,[role="button"],[role="menuitem"]'
+    const selector = 'button,[role="button"],[role="menuitem"]';
+    const candidates = [...menuRoot.querySelectorAll(selector)]
+      .filter(isVisibleElement);
+
+    // A menu item may wrap a real button. Count the innermost actionable
+    // controls so one wrapped item is not mistaken for two separate actions.
+    const actions = candidates.filter(element =>
+      !candidates.some(other =>
+        other !== element && other.contains(element)
       )
-    ];
+    );
 
-    return candidates.filter(button => {
-      if (!isVisibleElement(button)) return false;
-      if (normalizedText(button) !== SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT) {
-        return false;
-      }
-      if (button.disabled || button.getAttribute("aria-disabled") === "true") {
-        return false;
-      }
+    // Informational notices are the ONLY target: their menu must contain
+    // exactly one actionable control, and it must be "Tanış oldum".
+    if (actions.length !== 1) return [];
 
-      const testId = button.getAttribute("data-testid") ||
-        button.closest("[data-testid]")?.getAttribute("data-testid") || "";
-      const role = button.getAttribute("data-role") ||
-        button.getAttribute("role") ||
-        button.closest("[data-role]")?.getAttribute("data-role") || "";
+    const button = actions[0];
+    if (normalizedText(button) !== SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT) {
+      return [];
+    }
+    if (button.disabled || button.getAttribute("aria-disabled") === "true") {
+      return [];
+    }
 
-      const roleText = String(role).toLocaleLowerCase("en");
-      const testIdText = String(testId).toLocaleLowerCase("en");
+    const testId = button.getAttribute("data-testid") ||
+      button.closest("[data-testid]")?.getAttribute("data-testid") || "";
+    const role = button.getAttribute("data-role") ||
+      button.getAttribute("role") ||
+      button.closest("[data-role]")?.getAttribute("data-role") || "";
 
-      // Confirmed from the live IntDocExamine action menu:
-      // role="IntDocExamine" and
-      // data-testid="apps.documents.internal.intDocExamine.read".
-      const confirmedIntDocRead =
-        task.taskType === "IntDocExamine" &&
-        testId === "apps.documents.internal.intDocExamine.read" &&
-        role === "IntDocExamine";
+    const roleText = String(role).toLocaleLowerCase("en");
+    const testIdText = String(testId).toLocaleLowerCase("en");
 
-      const roleMatchesTask = role === task.taskType;
-      const roleSignalsRead = /(read|examine|acquaint|familiar|viewtaskread)/i.test(roleText);
-      const testIdSignalsRead = /(^|[._-])read($|[._-])/i.test(testIdText) ||
-        /\.read$/i.test(testIdText) ||
-        /\.btn\.read$/i.test(testIdText);
+    const confirmedIntDocRead =
+      task.taskType === "IntDocExamine" &&
+      testId === "apps.documents.internal.intDocExamine.read" &&
+      role === "IntDocExamine";
 
-      // Exact text plus a task/read identity is mandatory. The explicit
-      // IntDocExamine signature is recorded above; other task types keep
-      // their observed role/test-ID variants.
-      return Boolean(
-        confirmedIntDocRead ||
-        roleMatchesTask ||
-        roleSignalsRead ||
-        testIdSignalsRead
-      );
-    });
+    const roleMatchesTask = role === task.taskType;
+    const roleSignalsRead = /(read|examine|acquaint|familiar|viewtaskread)/i.test(roleText);
+    const testIdSignalsRead = /(^|[._-])read($|[._-])/i.test(testIdText) ||
+      /\.read$/i.test(testIdText) ||
+      /\.btn\.read$/i.test(testIdText);
+
+    const hasTaskReadIdentity = Boolean(
+      confirmedIntDocRead ||
+      roleMatchesTask ||
+      roleSignalsRead ||
+      testIdSignalsRead
+    );
+
+    return hasTaskReadIdentity ? [button] : [];
   }
 
   async function waitForExactReadButtons(task, timeoutMs = 1800) {
@@ -1859,6 +1899,33 @@
         return taskResult;
       }
 
+      // File retrieval can update AVIS asynchronously. Do not acknowledge
+      // until the task-info API itself reports downloaded=true.
+      const downloadConfirmation = await waitForServerDownloaded(task);
+      taskResult.downloadConfirmation = {
+        confirmed: downloadConfirmation.confirmed,
+        downloaded: downloadConfirmation.data?.downloaded ?? null,
+        isRead: downloadConfirmation.data?.isRead ?? null,
+        attempts: downloadConfirmation.attempts,
+        path: downloadConfirmation.path || null
+      };
+
+      if (!downloadConfirmation.confirmed) {
+        taskResult.serverDownloadedState =
+          downloadConfirmation.data?.downloaded === false
+            ? "STILL_FALSE_AFTER_RUN"
+            : "SERVER_STATUS_UNKNOWN";
+        taskResult.status = "SERVER_DOWNLOAD_NOT_CONFIRMED_READ_NOT_CLICKED";
+        taskResult.error =
+          "Fayllar brauzerdə endirildi, lakin AVIS serveri downloaded=true təsdiq etmədi. Tanış oldum kliklənmədi.";
+        return taskResult;
+      }
+
+      taskResult.serverDownloadedState =
+        taskResult.before?.downloaded === true
+          ? "ALREADY_DOWNLOADED_BEFORE_RUN"
+          : "CHANGED_TO_TRUE_DURING_RUN";
+
       // Re-select this task and re-check its exact button after downloads.
       const action = await locateTaskReadButton(task);
       if (!action.button) {
@@ -1880,8 +1947,15 @@
         return taskResult;
       }
 
-      await delay(500);
-      const after = await getTaskInfoOptional(task);
+      const readConfirmation = await waitForServerRead(task);
+      const after = readConfirmation;
+
+      taskResult.readConfirmation = {
+        confirmed: readConfirmation.confirmed,
+        isRead: readConfirmation.data?.isRead ?? null,
+        attempts: readConfirmation.attempts,
+        path: readConfirmation.path || null
+      };
 
       taskResult.after = after.data ? {
         downloaded: after.data.downloaded ?? null,
@@ -1890,7 +1964,7 @@
         taskType: after.data.task?.type ?? null
       } : null;
 
-      taskResult.status = after.data?.isRead === true
+      taskResult.status = readConfirmation.confirmed
         ? "MARKED_AS_READ"
         : after.data?.isRead === false
           ? "CLICKED_BUT_SERVER_STILL_UNREAD"
@@ -1906,38 +1980,84 @@
   }
 
   // ------------------------------------------------------------
-  // 12. MAIN EXECUTION — ALL NOTICE TYPES WITH A READ BUTTON
+  // 12. MAIN EXECUTION — STRICTLY SEQUENTIAL INFORMATION NOTICES
   // ------------------------------------------------------------
 
-  log("AVIS V6 BAŞLADI");
+  log("AVIS V7 BAŞLADI");
   log("Tənzimləmələr:", CONFIG);
   log("SAFETY POLICY:", SAFETY_POLICY);
-  log("Task type məhdudiyyəti yoxdur; yalnız öz menyusunda aktiv Tanış oldum düyməsi olan bildirişlər emal edilir.");
-  log('Yalnız həmin bildirişin özündə görünən və aktiv "Tanış oldum" düyməsi olan tapşırıqlar emal edilir.');
-  log("Əvvəl bütün qoşmalar endirilir/yoxlanılır; yalnız sonra Tanış oldum və tələb olunarsa Qəbul kliklənir.");
-  log("Başqa icra, razılaşdırma, təsdiq, imza və qeydiyyat əməliyyatları çağırılmır.");
+  log('Yalnız menyusunda TƏK düymə kimi "Tanış oldum" olan bildirişlər emal edilir.');
+  log("Ardıcıllıq: bir bildiriş → bütün fayllar → server downloaded=true → Tanış oldum → Qəbul → server isRead=true → növbəti bildiriş.");
+  log("Uyğun bildirişdə xəta olarsa, sonrakı bildirişə keçid dayandırılır.");
 
   const preflightResults = [];
+  let haltedOnTask = null;
 
   for (const task of tasks) {
-    const check = await preflightTask(task);
+    if (processedTasks.has(task.taskId)) continue;
+    processedTasks.add(task.taskId);
+
+    let check;
+    try {
+      check = await preflightTask(task);
+    } catch (error) {
+      check = {
+        task,
+        eligible: false,
+        reason: "Bildiriş yoxlanarkən xəta: " + error.message,
+        before: null
+      };
+    }
+
     preflightResults.push(check);
+
     log(
       "YOXLAMA:",
       task.taskType,
       task.taskId,
-      check.eligible ? "TANIS_OLDUM_VAR" : "SKIP: " + check.reason
+      check.eligible ? "TƏK TANIS_OLDUM DÜYMƏSİ VAR" : "SKIP: " + check.reason
     );
+
+    if (!check.eligible) {
+      await delay(CONFIG.TASK_DELAY_MS);
+      continue;
+    }
+
+    // Critical sequencing rule: do not preflight future rows. Finish this
+    // notice, including the server-side read confirmation, before touching
+    // the next task in the original table order.
+    const result = await processTask(check);
+    taskResults.push(result);
+
+    log("BİLDİRİŞ NƏTİCƏSİ:", task.title, result.status);
+
+    if (!["MARKED_AS_READ", "ALREADY_READ"].includes(result.status)) {
+      haltedOnTask = {
+        title: task.title,
+        taskType: task.taskType,
+        taskId: task.taskId,
+        status: result.status,
+        error: result.error || null
+      };
+      warn(
+        "ARDICILLIQ DAYANDIRILDI. Bu bildiriş tam oxunmuş kimi təsdiqlənmədiyi üçün növbəti bildirişə keçilmir.",
+        haltedOnTask
+      );
+      break;
+    }
+
     await delay(CONFIG.TASK_DELAY_MS);
   }
 
-  const eligiblePreflights = preflightResults.filter(x => x.eligible);
+  const eligibleCount = preflightResults.filter(x => x.eligible).length;
   const skippedPreflights = preflightResults.filter(x => !x.eligible);
 
   window.__AVIS_V4_PREFLIGHT__ = {
     scanned: preflightResults.length,
-    eligible: eligiblePreflights.length,
+    eligible: eligibleCount,
     skipped: skippedPreflights.length,
+    sequential: true,
+    haltedOnTask,
     results: preflightResults.map(x => ({
       title: x.task.title,
       taskType: x.task.taskType,
@@ -1950,23 +2070,8 @@
 
   console.table(window.__AVIS_V4_PREFLIGHT__.results);
 
-  if (eligiblePreflights.length > 0) {
-    // No browser confirm dialog: the user explicitly requested silent
-    // operation. The per-task exact-button gate and attachment checks
-    // remain mandatory; acknowledgement is attempted only after every
-    // selected attachment has downloaded and passed configured checks.
-    log("Təsdiq pəncərəsi göstərilmir; təhlükəsizlik yoxlamaları saxlanılıb.");
-
-    for (const preflight of eligiblePreflights) {
-      if (processedTasks.has(preflight.task.taskId)) continue;
-      processedTasks.add(preflight.task.taskId);
-
-      const result = await processTask(preflight);
-      taskResults.push(result);
-      await delay(CONFIG.TASK_DELAY_MS);
-    }
-  } else {
-    log('Heç bir bildirişdə uyğun "Tanış oldum" düyməsi tapılmadı.');
+  if (eligibleCount === 0) {
+    log('Heç bir bildirişin menyusunda yalnız "Tanış oldum" düyməsi tapılmadı.');
   }
 
   // ------------------------------------------------------------
@@ -1992,22 +2097,30 @@
     alreadyDownloadedBeforeRun: taskResults.filter(x => x.serverDownloadedState === "ALREADY_DOWNLOADED_BEFORE_RUN").length,
     serverFlagChangedToTrue: taskResults.filter(x => x.serverDownloadedState === "CHANGED_TO_TRUE_DURING_RUN").length,
     serverFlagStillFalse: taskResults.filter(x => x.serverDownloadedState === "STILL_FALSE_AFTER_RUN").length,
-    serverStatusUnknown: taskResults.filter(x => x.serverDownloadedState === "SERVER_STATUS_UNKNOWN").length
+    serverStatusUnknown: taskResults.filter(x => x.serverDownloadedState === "SERVER_STATUS_UNKNOWN").length,
+    haltedOnTask: haltedOnTask,
+    sequentialProcessing: true
   };
 
   const run = {
-    version: "AVIS V6 — ALL NOTICE TYPES / EXACT TANIS OLDUM BUTTON GATE",
+    version: "AVIS V7 — SEQUENTIAL INFORMATION NOTICES / SINGLE TANIS OLDUM ACTION",
     startedAt,
     completedAt: new Date().toISOString(),
     config: { ...CONFIG },
     safety: {
       networkMethodsUsedByScript: ["GET"],
       acknowledgementTriggeredThroughExactUIButton: true,
+      menuMustContainOnlyTanisOldum: true,
+      strictSequentialProcessing: true,
+      waitForServerDownloadedTrue: true,
+      waitForServerIsReadTrueBeforeNext: true,
       policyMode: SAFETY_POLICY.MODE,
       taskTypeAllowList: null,
       requiredVisibleButtonText: SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT,
       perTaskButtonGate: true,
       allAttachmentsBeforeReadClick: true,
+      singleActionOnlyGate: true,
+      stopQueueOnEligibleTaskFailure: true,
       confirmationOnlyInsideTanisOldumDialog: true,
       attachmentDownloadsEnabled: true,
       markAsReadEnabled: true,
@@ -2026,7 +2139,7 @@
 
   console.log("");
   console.log("==========================================");
-  console.log("AVIS V6 — EMAL TAMAMLANDI");
+  console.log("AVIS V7 — EMAL TAMAMLANDI");
   console.log("==========================================");
 
   console.table(taskResults.map(task => ({
@@ -2063,6 +2176,6 @@
   console.table([summary]);
   log("Tam hesabat: window.__KARG_V3_RUN__");
   log("Task nəticələri: window.documentDownloadResults");
-  log("AVIS V6 işi bitirdi.");
+  log("AVIS V7 işi bitirdi.");
 
 })();

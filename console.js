@@ -2,9 +2,38 @@
   "use strict";
 
   // ============================================================
-  // KARG AUTOMATION V3
-  // ExamineDoc / Incoming Documents
-  // GET only. Does not mark tasks as read, approve, sign, or mutate.
+  // AVIS GLOBAL SAFETY POLICY — MUST NOT BE WEAKENED
+  //
+  // PURPOSE: only informational notices may ever be considered.
+  // NEVER touch documents/tasks that require execution, action,
+  // approval, review, acceptance, dispatch, or signature.
+  //
+  // FAIL-CLOSED RULE:
+  // - Unknown or ambiguous task types are NEVER processed.
+  // - A title, "IN_WORK" status, checkbox, or row key alone does
+  //   NOT prove that an item is an informational notice.
+  // - The allow-list stays EMPTY until a task type is verified
+  //   from its server metadata and UI semantics as informational.
+  // - Attachment downloads, mark-as-read, bulk actions, execution,
+  //   approval, and signing remain DISABLED by default.
+  // This policy overrides all lower-level configuration.
+  // ============================================================
+
+  const SAFETY_POLICY = Object.freeze({
+    MODE: "DISCOVERY_ONLY_UNTIL_VERIFIED",
+    ALLOWED_INFORMATIONAL_TASK_TYPES: Object.freeze([]),
+    ENABLE_ATTACHMENT_DOWNLOADS: false,
+    ENABLE_MARK_AS_READ: false,
+    ENABLE_BULK_ACTIONS: false,
+    ENABLE_TASK_EXECUTION: false,
+    ENABLE_APPROVAL: false,
+    ENABLE_SIGNATURE: false
+  });
+
+  // ============================================================
+  // KARG AUTOMATION V3 — attachment inspection utility
+  // Disabled by the safety policy until the task type is proven
+  // to represent an informational notice only.
   // ============================================================
 
   const CONFIG = {
@@ -256,7 +285,8 @@
   }
 
   const eligibleTasks = discovered.filter(task =>
-    task.taskType === "ExamineDoc" &&
+    SAFETY_POLICY.ENABLE_ATTACHMENT_DOWNLOADS === true &&
+    SAFETY_POLICY.ALLOWED_INFORMATIONAL_TASK_TYPES.includes(task.taskType) &&
     task.documentId &&
     task.taskId &&
     task.taskStatus === "IN_WORK"
@@ -276,11 +306,13 @@
     documentId: task.documentId,
     taskId: task.taskId,
     status: task.taskStatus,
-    eligible: task.taskType === "ExamineDoc" && task.taskStatus === "IN_WORK"
+    eligible: SAFETY_POLICY.ENABLE_ATTACHMENT_DOWNLOADS === true &&
+      SAFETY_POLICY.ALLOWED_INFORMATIONAL_TASK_TYPES.includes(task.taskType) &&
+      task.taskStatus === "IN_WORK"
   })));
 
   log("Tapılan task row key-ləri:", discovered.length);
-  log("Uyğun ExamineDoc / IN_WORK:", uniqueTasks.length);
+  log("Təhlükəsizlik siyasətinə uyğun tapşırıq:", uniqueTasks.length);
   log("Emal ediləcək:", tasks.length);
 
   if (!tasks.length) {
@@ -1089,6 +1121,15 @@
   }
 
   async function processTask(task) {
+    if (
+      SAFETY_POLICY.ENABLE_ATTACHMENT_DOWNLOADS !== true ||
+      !SAFETY_POLICY.ALLOWED_INFORMATIONAL_TASK_TYPES.includes(task?.taskType)
+    ) {
+      throw new Error(
+        "SAFETY BLOCK: task type məlumat xarakterli bildiriş kimi təsdiqlənməyib; heç bir emal aparılmadı."
+      );
+    }
+
     const taskResult = {
       title: task.title,
       taskType: task.taskType,
@@ -1364,7 +1405,9 @@
 
   log("KARG V3 BAŞLADI");
   log("Tənzimləmələr:", CONFIG);
+  log("SAFETY POLICY:", SAFETY_POLICY);
   log("TƏHLÜKƏSİZLİK: yalnız GET sorğuları; POST/PUT/PATCH/DELETE yoxdur.");
+  log("İcra/təsdiq/imza/kütləvi əməliyyat/oxunmuş kimi işarələmə deaktivdir.");
   log("markAsRead, viewedByDocument, təsdiq və imzalama çağırılmır.");
 
   for (const task of tasks) {
@@ -1403,6 +1446,14 @@
     config: { ...CONFIG },
     safety: {
       networkMethodsUsed: ["GET"],
+      safetyPolicyMode: SAFETY_POLICY.MODE,
+      allowedInformationalTaskTypes: [...SAFETY_POLICY.ALLOWED_INFORMATIONAL_TASK_TYPES],
+      attachmentDownloadsEnabled: SAFETY_POLICY.ENABLE_ATTACHMENT_DOWNLOADS,
+      markAsReadEnabled: SAFETY_POLICY.ENABLE_MARK_AS_READ,
+      bulkActionsEnabled: SAFETY_POLICY.ENABLE_BULK_ACTIONS,
+      taskExecutionEnabled: SAFETY_POLICY.ENABLE_TASK_EXECUTION,
+      approvalEnabled: SAFETY_POLICY.ENABLE_APPROVAL,
+      signatureEnabled: SAFETY_POLICY.ENABLE_SIGNATURE,
       markAsReadCalled: false,
       viewedByDocumentCalled: false,
       approvalOrSigningCalled: false,

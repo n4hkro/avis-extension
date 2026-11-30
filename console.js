@@ -1413,7 +1413,7 @@
   }
 
   // ------------------------------------------------------------
-  // 12. MAIN EXECUTION — STRICTLY SEQUENTIAL INFORMATION NOTICES
+  // 12. MAIN EXECUTION — STRICTLY SEQUENTIAL ATTACHMENT DOWNLOADS
   // ------------------------------------------------------------
 
   log("AVIS V7 BAŞLADI");
@@ -1473,7 +1473,7 @@
         error: result.error || null
       };
       warn(
-        "ARDICILLIQ DAYANDIRILDI. Bu bildiriş tam oxunmuş kimi təsdiqlənmədiyi üçün növbəti bildirişə keçilmir.",
+        "ARDICILLIQ DAYANDIRILDI. Bu tapşırığın qoşmaları tam endirilmədiyi üçün növbəti tapşırığa keçilmir.",
         haltedOnTask
       );
       break;
@@ -1521,11 +1521,8 @@
     missingFileId: allFiles.filter(x => x.status === "MISSING_FILE_ID").length,
     confidentialSkipped: allFiles.filter(x => x.status === "CONFIDENTIAL_SKIPPED").length,
     duplicateSkipped: allFiles.filter(x => x.status === "DUPLICATE_ATTACHMENT_SKIPPED").length,
-    markedAsRead: taskResults.filter(x => x.status === "MARKED_AS_READ").length,
-    clickedButUnverified: taskResults.filter(x => x.status === "BUTTON_CLICKED_STATUS_UNVERIFIED").length,
-    stillUnreadAfterClick: taskResults.filter(x => x.status === "CLICKED_BUT_SERVER_STILL_UNREAD").length,
-    readClickNotDone: taskResults.filter(x => x.status === "DOWNLOAD_INCOMPLETE_READ_NOT_CLICKED" || x.status === "READ_BUTTON_MISSING_AFTER_DOWNLOAD").length,
-    skippedWithoutReadButton: skippedPreflights.length,
+    skippedAlreadyRead: skippedPreflights.length,
+    downloadIncomplete: taskResults.filter(x => x.status === "DOWNLOAD_INCOMPLETE").length,
     alreadyDownloadedBeforeRun: taskResults.filter(x => x.serverDownloadedState === "ALREADY_DOWNLOADED_BEFORE_RUN").length,
     serverFlagChangedToTrue: taskResults.filter(x => x.serverDownloadedState === "CHANGED_TO_TRUE_DURING_RUN").length,
     serverFlagStillFalse: taskResults.filter(x => x.serverDownloadedState === "STILL_FALSE_AFTER_RUN").length,

@@ -36,31 +36,25 @@
   // ============================================================
 
   const SAFETY_POLICY = Object.freeze({
-    MODE: "TASK_SPECIFIC_TANIS_OLDUM_ONLY",
+    MODE: "ALL_TASK_TYPES_WITH_TASK_SPECIFIC_READ_BUTTON",
     REQUIRED_READ_BUTTON_TEXT: "Tanış oldum",
-    REQUIRED_READ_BUTTON_TESTID: "apps.documents.incoming.header.examineDoc.btn.read",
-    REQUIRED_READ_BUTTON_ROLE: "ViewTaskReadDocument",
-    SERVER_READ_CAPABILITY_KEY: "read",
-    SERVER_READ_CAPABILITY_IS_ONLY_A_CANDIDATE_SIGNAL: true,
-    OTHER_ACTIONS_DO_NOT_CANCEL_READ_BUTTON: true,
-    NEVER_INVOKE_ACTION_KEYS: Object.freeze([
-      "submitForReview",
-      "examine",
-      "sendForExamine"
-    ]),
+    READ_BUTTON_MUST_BE_VISIBLE_ENABLED_AND_TASK_SPECIFIC: true,
     IF_BUTTON_MISSING: "SKIP_WITHOUT_DOWNLOAD_OR_MUTATION",
     PROCESS_ALL_MATCHING_NOTICES: true,
-    DOWNLOAD_ATTACHMENTS_BEFORE_ACKNOWLEDGEMENT: true,
-    VERIFY_DOWNLOADS_BEFORE_ACKNOWLEDGEMENT: true,
+    DOWNLOAD_ALL_ATTACHMENTS_BEFORE_ACKNOWLEDGEMENT: true,
+    VERIFY_EACH_DOWNLOAD_BEFORE_ACKNOWLEDGEMENT: true,
+    ACKNOWLEDGEMENT_METHOD: "CLICK_EXACT_VISIBLE_TANIS_OLDUM_BUTTON",
+    CONFIRMATION_METHOD: "CLICK_QEBUL_ONLY_IN_TANIS_OLDUM_DIALOG",
+    NEVER_INVOKE_ACTION_KEYS: Object.freeze([
+      "submitForReview", "submitForExamine", "examine",
+      "sendForExamine", "approve", "sign", "register", "dispatch"
+    ]),
     ENABLE_ATTACHMENT_DOWNLOADS: true,
     ENABLE_MARK_AS_READ: true,
     ENABLE_BULK_MARK_AS_READ: true,
     ENABLE_TASK_EXECUTION: false,
     ENABLE_APPROVAL: false,
-    ENABLE_SIGNATURE: false,
-    TASK_SPECIFIC_BUTTON_GATE_IMPLEMENTED: false,
-    ACKNOWLEDGEMENT_CLICK_IMPLEMENTED: false,
-    ALLOWED_INFORMATIONAL_TASK_TYPES: Object.freeze([])
+    ENABLE_SIGNATURE: false
   });
 
   // ============================================================
@@ -98,7 +92,7 @@
     URL_REVOKE_DELAY_MS: 60000
   };
 
-  const TAG = "[KARG V3]";
+  const TAG = "[AVIS V4]";
   const startedAt = new Date().toISOString();
   const taskResults = [];
   const processedTasks = new Set();
@@ -254,7 +248,13 @@
       row?.innerText?.trim()?.split("\n")?.[0] ||
       "Adsız sənəd";
 
-    return { taskType, documentId, taskId, taskStatus, title, source };
+    const rowElement =
+      row?.closest?.("[data-row-key]") ||
+      row?.closest?.("tr,[role='row']") ||
+      row ||
+      null;
+
+    return { taskType, documentId, taskId, taskStatus, title, source, rowElement };
   }
 
   function readReactTaskKeys(element) {
@@ -317,8 +317,7 @@
   }
 
   const eligibleTasks = discovered.filter(task =>
-    SAFETY_POLICY.ENABLE_ATTACHMENT_DOWNLOADS === true &&
-    SAFETY_POLICY.ALLOWED_INFORMATIONAL_TASK_TYPES.includes(task.taskType) &&
+    task.taskType &&
     task.documentId &&
     task.taskId &&
     task.taskStatus === "IN_WORK"
@@ -338,9 +337,8 @@
     documentId: task.documentId,
     taskId: task.taskId,
     status: task.taskStatus,
-    eligible: SAFETY_POLICY.ENABLE_ATTACHMENT_DOWNLOADS === true &&
-      SAFETY_POLICY.ALLOWED_INFORMATIONAL_TASK_TYPES.includes(task.taskType) &&
-      task.taskStatus === "IN_WORK"
+    eligibleForInspection: Boolean(task.taskType && task.documentId && task.taskId &&
+      task.taskStatus === "IN_WORK")
   })));
 
   log("Tapılan task row key-ləri:", discovered.length);
@@ -1106,76 +1104,370 @@
   }
 
   // ------------------------------------------------------------
-  // 11. TASK PROCESSING
+  // 11. ALL-TYPE TASK PROCESSING
   // ------------------------------------------------------------
 
-  async function getReadTaskInfo(taskId) {
-    return apiJson(
-      `/api/karg/public/v1/incoming/tasks/exec/${encodeURIComponent(taskId)}/readTaskInfo`,
-      "Read Task Info"
+  function isVisibleElement(element) {
+    if (!(element instanceof Element)) return false;
+    const style = getComputedStyle(element);
+    const rect = element.getBoundingClientRect();
+    return style.display !== "none" &&
+      style.visibility !== "hidden" &&
+      Number(style.opacity || 1) !== 0 &&
+      rect.width > 0 && rect.height > 0;
+  }
+
+  function normalizedText(element) {
+    return String(element?.innerText || element?.textContent || "")
+      .replace(/\s+/g, " ").trim();
+  }
+
+  function taskInfoPaths(task) {
+    const internal = "/api/internal/public/v1/tasks/acquaintce/" +
+      encodeURIComponent(task.taskId);
+    const karg = "/api/karg/public/v1/incoming/tasks/exec/" +
+      encodeURIComponent(task.taskId) + "/readTaskInfo";
+    return task.taskType === "ExamineDoc" ? [karg, internal] : [internal, karg];
+  }
+
+  function attachmentPaths(task) {
+    const internal = "/api/internal/public/v1/documents/" +
+      encodeURIComponent(task.documentId) + "/attachmentFiles";
+    const karg = "/api/karg/public/v1/incoming/documents/" +
+      encodeURIComponent(task.documentId) + "/attachmentFiles";
+    return task.taskType === "ExamineDoc" ? [karg, internal] : [internal, karg];
+  }
+
+  async function apiJsonFromCandidates(paths, label, validator) {
+    const failures = [];
+
+    for (const path of paths) {
+      const response = await apiGet(path);
+
+      if (response.ok) {
+        const contentType = response.headers.get("content-type") || "";
+        if (!contentType.includes("application/json") &&
+            !contentType.includes("+json")) {
+          failures.push(path + " — JSON deyil: " + contentType);
+          continue;
+        }
+
+        const data = await response.json();
+        if (!validator || validator(data)) {
+          return { data, path, status: response.status };
+        }
+
+        failures.push(path + " — cavab formatı uyğun deyil");
+        continue;
+      }
+
+      failures.push(path + " — HTTP " + response.status);
+      if ([401, 403].includes(response.status)) break;
+    }
+
+    throw new Error(label + ": " + failures.join(" | "));
+  }
+
+  async function getTaskInfoAny(task) {
+    return apiJsonFromCandidates(
+      taskInfoPaths(task),
+      "Task Info",
+      data => data && typeof data === "object" &&
+        !Array.isArray(data) &&
+        ("isRead" in data || "downloaded" in data || "task" in data)
     );
   }
 
-  async function getTaskManagement(taskId) {
-    return apiJson(
-      `/api/task-management/public/v1/task/${encodeURIComponent(taskId)}`,
-      "Task Management"
+  async function getTaskInfoOptional(task) {
+    try {
+      return await getTaskInfoAny(task);
+    } catch (error) {
+      warn("Task Info yoxlanmadı:", task.taskId, error.message);
+      return { data: null, path: null, error: error.message };
+    }
+  }
+
+  async function getAttachmentsAny(task) {
+    return apiJsonFromCandidates(
+      attachmentPaths(task),
+      "Attachment Files",
+      data => Array.isArray(data?.attachmentFiles)
     );
   }
 
-  async function getTaskActions(taskId) {
-    return apiJson(
-      `/api/karg/public/v1/examineDoc/${encodeURIComponent(taskId)}/actions`,
-      "ExamineDoc Actions"
-    );
+  function findTaskRow(task) {
+    for (const element of document.querySelectorAll("[data-row-key]")) {
+      const parts = (element.getAttribute("data-row-key") || "").split("#");
+      if (parts[2] === task.taskId) {
+        return element.closest("tr,[role='row']") || element;
+      }
+    }
+    return task.rowElement || null;
   }
 
-  function summarizeReadInfo(data) {
-    if (!data) return null;
+  function findSelectionControl(row) {
+    return row?.querySelector?.(
+      'input[type="checkbox"],[role="checkbox"],[data-testid*="checkbox" i]'
+    ) || null;
+  }
+
+  function isControlChecked(control) {
+    if (!control) return false;
+    if ("checked" in control && control.checked === true) return true;
+    return control.getAttribute("aria-checked") === "true" ||
+      control.classList?.contains("ant-checkbox-checked") ||
+      control.classList?.contains("Mui-checked") ||
+      control.classList?.contains("is-checked");
+  }
+
+  function rowTaskId(row) {
+    const key = row?.getAttribute?.("data-row-key") ||
+      row?.closest?.("[data-row-key]")?.getAttribute?.("data-row-key") || "";
+    return key.split("#")[2] || null;
+  }
+
+  async function selectOnlyTaskRow(task) {
+    const byTask = new Map();
+
+    for (const element of document.querySelectorAll("[data-row-key]")) {
+      const id = rowTaskId(element);
+      if (!id || byTask.has(id)) continue;
+      byTask.set(id, element.closest("tr,[role='row']") || element);
+    }
+
+    const targetRow = findTaskRow(task);
+    if (!targetRow) return false;
+
+    for (const [id, row] of byTask.entries()) {
+      if (id === task.taskId) continue;
+      const control = findSelectionControl(row);
+      if (isControlChecked(control)) {
+        (control.closest("label") || control).click();
+        await delay(100);
+      }
+    }
+
+    const targetControl = findSelectionControl(targetRow);
+    if (!targetControl) {
+      const selected =
+        targetRow.getAttribute("aria-selected") === "true" ||
+        targetRow.classList.contains("selected") ||
+        targetRow.classList.contains("ant-table-row-selected");
+      if (!selected) return false;
+    } else if (!isControlChecked(targetControl)) {
+      (targetControl.closest("label") || targetControl).click();
+      await delay(150);
+    }
+
+    const selectedIds = [];
+    for (const [id, row] of byTask.entries()) {
+      const control = findSelectionControl(row);
+      const selected =
+        isControlChecked(control) ||
+        row.getAttribute("aria-selected") === "true" ||
+        row.classList.contains("selected") ||
+        row.classList.contains("ant-table-row-selected");
+      if (selected) selectedIds.push(id);
+    }
+
+    return selectedIds.length === 1 && selectedIds[0] === task.taskId;
+  }
+
+  function findExactReadButtons() {
+    const found = new Set();
+
+    for (const element of document.querySelectorAll(
+      'button,[role="button"],[role="menuitem"],[data-testid]'
+    )) {
+      if (!isVisibleElement(element)) continue;
+      if (normalizedText(element) !== SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT) continue;
+
+      const clickable = element.matches(
+        'button,[role="button"],[role="menuitem"]'
+      ) ? element : (element.closest('button,[role="button"],[role="menuitem"]') || element);
+
+      if (isVisibleElement(clickable)) found.add(clickable);
+    }
+
+    return [...found];
+  }
+
+  function buttonMetadata(button) {
     return {
-      downloaded: data.downloaded,
-      isRead: data.isRead,
-      taskStatus: data.task?.status,
-      taskType: data.task?.type
+      text: normalizedText(button),
+      testId: button.getAttribute("data-testid") ||
+        button.closest("[data-testid]")?.getAttribute("data-testid") || null,
+      role: button.getAttribute("data-role") ||
+        button.getAttribute("role") ||
+        button.closest("[data-role]")?.getAttribute("data-role") || null,
+      disabled: Boolean(
+        button.disabled || button.getAttribute("aria-disabled") === "true"
+      )
     };
   }
 
-  function compareServerDownloaded(before, after) {
-    const b = before?.downloaded;
-    const a = after?.downloaded;
+  function findActionMenuTriggers(row) {
+    const selector = [
+      'button[aria-haspopup="menu"]',
+      '[role="button"][aria-haspopup="menu"]',
+      'button[data-testid*="action" i]',
+      '[role="button"][data-testid*="action" i]',
+      'button[data-testid*="menu" i]',
+      '[role="button"][data-testid*="menu" i]',
+      'button[aria-label*="əməliyyat" i]',
+      '[role="button"][aria-label*="əməliyyat" i]',
+      'button[title*="əməliyyat" i]',
+      'button[aria-label*="more" i]',
+      'button[title*="more" i]'
+    ].join(",");
 
-    if (b === true && a === false) return "CHANGED_FROM_TRUE_TO_FALSE";
-    if (b === true) return "ALREADY_DOWNLOADED_BEFORE_RUN";
-    if (b === false && a === true) return "CHANGED_TO_TRUE_DURING_RUN";
-    if (b === false && a === false) return "STILL_FALSE_AFTER_RUN";
-    if (a === true && b === undefined) return "TRUE_AFTER_RUN_BEFORE_UNKNOWN";
-    return "SERVER_STATUS_UNKNOWN";
+    const rowTriggers = row
+      ? [...row.querySelectorAll(selector)].filter(isVisibleElement)
+      : [];
+
+    if (rowTriggers.length) return [...new Set(rowTriggers)];
+
+    return [...new Set(
+      [...document.querySelectorAll(selector)].filter(isVisibleElement)
+    )];
   }
 
-  async function processTask(task) {
-    if (
-      SAFETY_POLICY.ENABLE_ATTACHMENT_DOWNLOADS !== true ||
-      SAFETY_POLICY.TASK_SPECIFIC_BUTTON_GATE_IMPLEMENTED !== true ||
-      SAFETY_POLICY.ACKNOWLEDGEMENT_CLICK_IMPLEMENTED !== true ||
-      !SAFETY_POLICY.ALLOWED_INFORMATIONAL_TASK_TYPES.includes(task?.taskType)
-    ) {
-      throw new Error(
-        "SAFETY BLOCK: bu tapşırıq üçün dəqiq 'Tanış oldum' düyməsi hələ yoxlanılmayıb; heç bir emal aparılmadı."
-      );
+  async function locateTaskReadButton(task) {
+    document.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true
+    }));
+    await delay(80);
+
+    if (!await selectOnlyTaskRow(task)) {
+      return {
+        button: null,
+        reason: "Tapşırığı cədvəldə ayrıca seçmək mümkün olmadı."
+      };
     }
+
+    let buttons = findExactReadButtons();
+
+    if (buttons.length === 0) {
+      const triggers = findActionMenuTriggers(findTaskRow(task));
+
+      if (triggers.length !== 1) {
+        return {
+          button: null,
+          reason: triggers.length === 0
+            ? "Əməliyyat menyusunun açarı tapılmadı."
+            : "Əməliyyat menyusunun birdən çox açarı tapıldı."
+        };
+      }
+
+      if (triggers[0].disabled ||
+          triggers[0].getAttribute("aria-disabled") === "true") {
+        return { button: null, reason: "Əməliyyat menyusu deaktivdir." };
+      }
+
+      triggers[0].click();
+      await delay(180);
+      buttons = findExactReadButtons();
+    }
+
+    if (buttons.length !== 1) {
+      return {
+        button: null,
+        reason: buttons.length === 0
+          ? '"Tanış oldum" düyməsi bu tapşırıq üçün görünmür.'
+          : '"Tanış oldum" düyməsi qeyri-müəyyəndir.'
+      };
+    }
+
+    const metadata = buttonMetadata(buttons[0]);
+
+    if (metadata.text !== SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT ||
+        metadata.disabled) {
+      return { button: null, reason: '"Tanış oldum" düyməsi aktiv deyil.' };
+    }
+
+    return { button: buttons[0], metadata, reason: null };
+  }
+
+  async function clickReadConfirmationIfPresent() {
+    const dialogs = [...document.querySelectorAll(
+      '[role="dialog"],[aria-modal="true"],.ant-modal,.MuiDialog-root'
+    )].filter(isVisibleElement);
+
+    const dialog = dialogs.find(element => /tanış/i.test(normalizedText(element)));
+    if (!dialog) return { required: false, clicked: false };
+
+    const validLabels = new Set(["qəbul", "qəbul et", "təsdiq et"]);
+    const buttons = [...dialog.querySelectorAll(
+      'button,[role="button"],[role="menuitem"]'
+    )].filter(element =>
+      isVisibleElement(element) &&
+      !element.disabled &&
+      element.getAttribute("aria-disabled") !== "true" &&
+      validLabels.has(normalizedText(element).toLocaleLowerCase("az"))
+    );
+
+    if (buttons.length !== 1) {
+      return {
+        required: true,
+        clicked: false,
+        reason: 'Tanış oldum dialoqunda tək "Qəbul" düyməsi tapılmadı.'
+      };
+    }
+
+    buttons[0].click();
+    await delay(300);
+    return { required: true, clicked: true };
+  }
+
+  async function preflightTask(task) {
+    const info = await getTaskInfoOptional(task);
+
+    if (info.data?.isRead === true) {
+      return {
+        task,
+        eligible: false,
+        reason: "Serverdə artıq oxunub.",
+        before: info.data
+      };
+    }
+
+    const action = await locateTaskReadButton(task);
+
+    if (!action.button) {
+      return {
+        task,
+        eligible: false,
+        reason: action.reason,
+        before: info.data
+      };
+    }
+
+    return {
+      task,
+      eligible: true,
+      before: info.data,
+      buttonMetadata: action.metadata
+    };
+  }
+
+  async function processTask(preflight) {
+    const task = preflight.task;
 
     const taskResult = {
       title: task.title,
       taskType: task.taskType,
       documentId: task.documentId,
       taskId: task.taskId,
-      files: [],
-      before: null,
+      readButton: preflight.buttonMetadata,
+      before: preflight.before
+        ? {
+            downloaded: preflight.before.downloaded ?? null,
+            isRead: preflight.before.isRead ?? null
+          }
+        : null,
       after: null,
-      actions: null,
-      serverDownloaded: null,
-      serverDownloadedState: "SERVER_STATUS_UNKNOWN",
-      isRead: null,
+      files: [],
       counts: {
         attachmentsReturned: 0,
         selectedAttachments: 0,
@@ -1187,242 +1479,220 @@
         unverified: 0
       },
       status: "PROCESSING",
-      error: null
+      error: null,
+      confirmation: null
     };
 
     log("----------------------------------------");
     log("Sənəd:", task.title);
-    log("Document ID:", task.documentId);
+    log("Task type:", task.taskType);
     log("Task ID:", task.taskId);
+    log('"Tanış oldum" düyməsi:', preflight.buttonMetadata);
 
     try {
-      // Server task validation (GET only)
-      const managementResult = await optionalApiJson(
-        `/api/task-management/public/v1/task/${encodeURIComponent(task.taskId)}`,
-        "Task Management"
-      );
-      const management = managementResult.data;
-      const serverTask = management?.task || management;
-
-      if (serverTask?.type && serverTask.type !== "ExamineDoc") {
-        fail("Server task type uyğun deyil: " + serverTask.type);
-      }
-      if (serverTask?.status && serverTask.status !== "IN_WORK") {
-        taskResult.status = "SERVER_TASK_NOT_IN_WORK";
-        taskResult.error = "Server status: " + serverTask.status;
+      const latestBefore = await getTaskInfoOptional(task);
+      if (latestBefore.data?.isRead === true) {
+        taskResult.status = "ALREADY_READ";
         return taskResult;
       }
 
-      // BEFORE status
-      if (CONFIG.VERIFY_SERVER_STATUS) {
-        const beforeResult = await optionalApiJson(
-          `/api/karg/public/v1/incoming/tasks/exec/${encodeURIComponent(task.taskId)}/readTaskInfo`,
-          "Read Task Info BEFORE"
-        );
-        taskResult.before = summarizeReadInfo(beforeResult.data);
-        if (!beforeResult.data) taskResult.beforeError = beforeResult.error;
-      }
-
-      // Actions are informational only; no action is invoked.
-      const actionsResult = await optionalApiJson(
-        `/api/karg/public/v1/examineDoc/${encodeURIComponent(task.taskId)}/actions`,
-        "ExamineDoc Actions"
-      );
-      if (actionsResult.data) {
-        taskResult.actions = {
-          examine: actionsResult.data.examine,
-          sendForExamine: actionsResult.data.sendForExamine
-        };
-      } else {
-        taskResult.actionsError = actionsResult.error;
-      }
-
-      // Attachment list
-      const attachmentPath =
-        `/api/karg/public/v1/incoming/documents/${encodeURIComponent(task.documentId)}/attachmentFiles`;
-      const attachmentData = await apiJson(attachmentPath, "Attachment Files");
-      const attachments = attachmentData?.attachmentFiles;
-
-      if (!Array.isArray(attachments)) fail("attachmentFiles array deyil.");
+      const attachmentResult = await getAttachmentsAny(task);
+      const attachments = attachmentResult.data.attachmentFiles;
+      taskResult.attachmentPath = attachmentResult.path;
       taskResult.counts.attachmentsReturned = attachments.length;
-      log("Qoşmalar:", attachments.length);
 
-      if (!attachments.length) {
-        taskResult.status = "NO_ATTACHMENTS";
-      } else {
-        const ordered = [...attachments].sort(
-          (a, b) => Number(b?.main === true) - Number(a?.main === true)
-        );
+      const ordered = [...attachments].sort(
+        (a, b) => Number(b?.main === true) - Number(a?.main === true)
+      );
+      const selected = CONFIG.DOWNLOAD_ALL_ATTACHMENTS
+        ? ordered
+        : [ordered.find(x => x?.main === true) || ordered[0]].filter(Boolean);
 
-        const selected = CONFIG.DOWNLOAD_ALL_ATTACHMENTS
-          ? ordered
-          : [ordered.find(x => x?.main === true) || ordered[0]];
+      taskResult.counts.selectedAttachments = selected.length;
 
-        taskResult.counts.selectedAttachments = selected.length;
+      const unique = [];
+      const seenFileIds = new Set();
+      let allFilesSucceeded = true;
 
-        const unique = [];
-        const seenFileIds = new Set();
+      for (const file of selected) {
+        const fileId = file?.fileId || file?.id || null;
+        const fileName = safeText(file?.name || "document.bin", 250);
 
-        for (const file of selected) {
-          const fileId = file?.fileId || file?.id || null;
-          const fileName = safeText(file?.name || "document.bin", 250);
-
-          if (!fileId) {
-            taskResult.files.push({
-              fileName,
-              fileId: null,
-              status: "MISSING_FILE_ID",
-              error: "Qoşma metadata-sında fileId və id yoxdur."
-            });
-            taskResult.counts.missingFileId++;
-            continue;
-          }
-
-          const normalizedId = String(fileId);
-          if (seenFileIds.has(normalizedId)) {
-            taskResult.files.push({
-              fileName,
-              fileId: normalizedId,
-              status: "DUPLICATE_ATTACHMENT_SKIPPED"
-            });
-            taskResult.counts.duplicateSkipped++;
-            continue;
-          }
-
-          seenFileIds.add(normalizedId);
-          unique.push({ ...file, fileId: normalizedId, name: fileName });
+        if (!fileId) {
+          taskResult.files.push({
+            fileName,
+            fileId: null,
+            status: "MISSING_FILE_ID",
+            error: "Qoşmada fileId/id yoxdur."
+          });
+          taskResult.counts.missingFileId++;
+          allFilesSucceeded = false;
+          continue;
         }
 
-        for (const file of unique) {
-          if (CONFIG.SKIP_CONFIDENTIAL && file.confidential === true) {
-            taskResult.files.push({
-              fileName: file.name,
-              fileId: file.fileId,
-              main: file.main === true,
-              confidential: true,
-              status: "CONFIDENTIAL_SKIPPED"
-            });
-            taskResult.counts.confidentialSkipped++;
-            continue;
+        const normalizedId = String(fileId);
+        if (seenFileIds.has(normalizedId)) {
+          taskResult.files.push({
+            fileName,
+            fileId: normalizedId,
+            status: "DUPLICATE_ATTACHMENT_SKIPPED"
+          });
+          taskResult.counts.duplicateSkipped++;
+          continue;
+        }
+        seenFileIds.add(normalizedId);
+
+        if (CONFIG.SKIP_CONFIDENTIAL && file.confidential === true) {
+          taskResult.files.push({
+            fileName,
+            fileId: normalizedId,
+            confidential: true,
+            status: "CONFIDENTIAL_SKIPPED"
+          });
+          taskResult.counts.confidentialSkipped++;
+          allFilesSucceeded = false;
+          continue;
+        }
+
+        unique.push({ ...file, fileId: normalizedId, name: fileName });
+      }
+
+      for (const file of unique) {
+        try {
+          const fileUrl = new URL("/api/file-storage/public/v2/file", location.origin);
+          fileUrl.searchParams.set("fileId", file.fileId);
+
+          log("Fayl endirilir:", file.name);
+
+          const fileResponse = await apiGet(
+            fileUrl.pathname + fileUrl.search,
+            "*/*",
+            { "X-Task-Id": task.taskId }
+          );
+
+          if (!fileResponse.ok) fail("File Storage HTTP " + fileResponse.status);
+
+          const contentType = fileResponse.headers.get("content-type") || "";
+          if (/application\/json|\+json|text\/html/i.test(contentType)) {
+            fail("Fayl əvəzinə JSON/HTML cavabı alındı: " + contentType);
           }
 
-          try {
-            const fileUrl = new URL("/api/file-storage/public/v2/file", location.origin);
-            fileUrl.searchParams.set("fileId", file.fileId);
+          const blob = await fileResponse.blob();
+          if (!blob.size) fail("Fayl boşdur.");
+          if (blob.size > CONFIG.MAX_FILE_SIZE_BYTES) {
+            fail("Fayl ölçüsü maksimum limitdən böyükdür.");
+          }
 
-            log("Fayl alınır:", file.name, file.fileId);
-            const fileResponse = await apiGet(
-              fileUrl.pathname + fileUrl.search,
-              "*/*",
-              { "X-Task-Id": task.taskId }
+          const dispositionName = getDispositionFileName(
+            fileResponse.headers.get("content-disposition")
+          );
+          const fileName = sanitizeFileName(
+            file.name || dispositionName || file.fileId
+          );
+
+          const verification = await inspectFile(blob, fileName);
+
+          if (verification.valid === false) {
+            fail(
+              "Fayl yoxlamadan keçmədi: " +
+              (verification.error || verification.signature?.error ||
+                verification.type || "INVALID")
             );
-
-            if (!fileResponse.ok) fail(`File Storage HTTP ${fileResponse.status}`);
-
-            const contentType = fileResponse.headers.get("content-type") || "";
-            if (/application\/json|\+json|text\/html/i.test(contentType)) {
-              fail("Fayl əvəzinə JSON/HTML cavabı alındı: " + contentType);
-            }
-
-            const blob = await fileResponse.blob();
-            if (!blob.size) fail("Fayl boşdur.");
-            if (blob.size > CONFIG.MAX_FILE_SIZE_BYTES) {
-              fail(`Fayl ölçüsü ${CONFIG.MAX_FILE_SIZE_BYTES} bayt limitini keçir.`);
-            }
-
-            const dispositionName = getDispositionFileName(
-              fileResponse.headers.get("content-disposition")
-            );
-            const fileName = sanitizeFileName(file.name || dispositionName || file.fileId);
-
-            const verification = await inspectFile(blob, fileName);
-
-            if (verification.valid === false) {
-              fail("Fayl bütövlüyü/imza yoxlamasından keçmədi: " +
-                (verification.error || verification.signature?.error || verification.type || "INVALID"));
-            }
-
-            if (
-              verification.type === "BDOC" &&
-              CONFIG.REQUIRE_BDOC_SIGNATURE_VERIFICATION &&
-              verification.cryptoSignatureVerified !== true
-            ) {
-              fail("BDOC RSA imzası tam təsdiqlənmədi; fayl endirilmədi.");
-            }
-
-            if (verification.valid === null) taskResult.counts.unverified++;
-
-            await triggerDownload(blob, fileName);
-
-            taskResult.files.push({
-              fileName,
-              fileId: file.fileId,
-              main: file.main === true,
-              confidential: file.confidential === true,
-              contentType,
-              size: blob.size,
-              verification,
-              sha256: bytesToHex(await digestBytes(new Uint8Array(await blob.arrayBuffer()), "SHA-256")),
-              status: "DOWNLOAD_TRIGGERED"
-            });
-            taskResult.counts.downloadTriggered++;
-            log("FAYL UĞURLU:", fileName, blob.size, "byte");
-          } catch (fileError) {
-            taskResult.files.push({
-              fileName: file.name,
-              fileId: file.fileId,
-              status: "FILE_ERROR",
-              error: fileError.message
-            });
-            taskResult.counts.failed++;
-            warn("FAYL XƏTASI:", file.name, fileError.message);
           }
 
-          await delay(450);
+          if (
+            verification.type === "BDOC" &&
+            CONFIG.REQUIRE_BDOC_SIGNATURE_VERIFICATION &&
+            verification.cryptoSignatureVerified !== true
+          ) {
+            fail("BDOC imzası tam təsdiqlənmədi.");
+          }
+
+          if (verification.valid === null) taskResult.counts.unverified++;
+
+          await triggerDownload(blob, fileName);
+
+          taskResult.files.push({
+            fileName,
+            fileId: file.fileId,
+            main: file.main === true,
+            contentType,
+            size: blob.size,
+            verification,
+            sha256: bytesToHex(
+              await digestBytes(
+                new Uint8Array(await blob.arrayBuffer()),
+                "SHA-256"
+              )
+            ),
+            status: "DOWNLOAD_TRIGGERED"
+          });
+
+          taskResult.counts.downloadTriggered++;
+          log("FAYL UĞURLU:", fileName, blob.size, "byte");
+        } catch (fileError) {
+          taskResult.files.push({
+            fileName: file.name,
+            fileId: file.fileId,
+            status: "FILE_ERROR",
+            error: fileError.message
+          });
+          taskResult.counts.failed++;
+          allFilesSucceeded = false;
+          warn("FAYL XƏTASI:", file.name, fileError.message);
         }
+
+        await delay(450);
       }
 
-      // AFTER status (GET only). This is kept separate from file download outcome.
-      if (CONFIG.VERIFY_SERVER_STATUS) {
-        const afterResult = await optionalApiJson(
-          `/api/karg/public/v1/incoming/tasks/exec/${encodeURIComponent(task.taskId)}/readTaskInfo`,
-          "Read Task Info AFTER"
-        );
-        taskResult.after = summarizeReadInfo(afterResult.data);
-        if (!afterResult.data) taskResult.afterError = afterResult.error;
+      const incomplete =
+        taskResult.counts.failed +
+        taskResult.counts.missingFileId +
+        taskResult.counts.confidentialSkipped;
+
+      if (!allFilesSucceeded || incomplete > 0) {
+        taskResult.status = "DOWNLOAD_INCOMPLETE_READ_NOT_CLICKED";
+        taskResult.error =
+          "Bütün qoşmalar endirilmədiyi üçün Tanış oldum kliklənmədi.";
+        return taskResult;
       }
 
-      taskResult.serverDownloaded = taskResult.after?.downloaded ?? null;
-      taskResult.isRead = taskResult.after?.isRead ?? taskResult.before?.isRead ?? null;
-      taskResult.serverDownloadedState = compareServerDownloaded(taskResult.before, taskResult.after);
-
-      const downloaded = taskResult.counts.downloadTriggered;
-      const failed = taskResult.counts.failed + taskResult.counts.missingFileId;
-      const skipped = taskResult.counts.confidentialSkipped + taskResult.counts.duplicateSkipped;
-
-      if (taskResult.status !== "NO_ATTACHMENTS") {
-        if (downloaded > 0 && failed > 0) {
-          taskResult.status = "PARTIAL_DOWNLOAD";
-        } else if (downloaded > 0 && skipped > 0) {
-          taskResult.status = "FILES_DOWNLOADED_WITH_SKIPS";
-        } else if (downloaded > 0) {
-          taskResult.status = "FILES_DOWNLOADED";
-        } else if (failed > 0) {
-          taskResult.status = "DOWNLOAD_FAILED";
-        } else if (skipped > 0) {
-          taskResult.status = "NO_DOWNLOAD_CONFIDENTIAL_OR_DUPLICATE_SKIPS";
-        } else {
-          taskResult.status = "NO_DOWNLOADABLE_FILES";
-        }
+      // Re-select this task and re-check its exact button after downloads.
+      const action = await locateTaskReadButton(task);
+      if (!action.button) {
+        taskResult.status = "READ_BUTTON_MISSING_AFTER_DOWNLOAD";
+        taskResult.error = action.reason;
+        return taskResult;
       }
 
-      log("SERVER STATUS COMPARISON:", {
-        beforeDownloaded: taskResult.before?.downloaded,
-        afterDownloaded: taskResult.after?.downloaded,
-        downloadedState: taskResult.serverDownloadedState,
-        beforeIsRead: taskResult.before?.isRead,
-        afterIsRead: taskResult.after?.isRead
-      });
+      taskResult.readButton = action.metadata;
+      action.button.click();
+      await delay(500);
+
+      taskResult.confirmation = await clickReadConfirmationIfPresent();
+
+      if (taskResult.confirmation.required &&
+          !taskResult.confirmation.clicked) {
+        taskResult.status = "CONFIRMATION_REQUIRED_NOT_CLICKED";
+        taskResult.error = taskResult.confirmation.reason;
+        return taskResult;
+      }
+
+      await delay(500);
+      const after = await getTaskInfoOptional(task);
+
+      taskResult.after = after.data ? {
+        downloaded: after.data.downloaded ?? null,
+        isRead: after.data.isRead ?? null,
+        taskStatus: after.data.task?.status ?? null,
+        taskType: after.data.task?.type ?? null
+      } : null;
+
+      taskResult.status = after.data?.isRead === true
+        ? "MARKED_AS_READ"
+        : after.data?.isRead === false
+          ? "CLICKED_BUT_SERVER_STILL_UNREAD"
+          : "BUTTON_CLICKED_STATUS_UNVERIFIED";
 
     } catch (error) {
       taskResult.status = "TASK_ERROR";
@@ -1434,26 +1704,71 @@
   }
 
   // ------------------------------------------------------------
-  // 12. MAIN EXECUTION
+  // 12. MAIN EXECUTION — ALL TASK TYPES
   // ------------------------------------------------------------
 
-  log("KARG V3 BAŞLADI");
+  log("AVIS V4 BAŞLADI");
   log("Tənzimləmələr:", CONFIG);
   log("SAFETY POLICY:", SAFETY_POLICY);
-  log("TƏHLÜKƏSİZLİK: yalnız GET sorğuları; POST/PUT/PATCH/DELETE yoxdur.");
-  log("QƏTİ QAYDA: yalnız cari tapşırığın dəqiq, görünən və aktiv 'Tanış oldum' düyməsi olduqda emal edilə bilər.");
-  log("Düymə yoxdursa: qoşma endirmə və hər hansı dəyişiklik YOXDUR.");
-  log("Bütün uyğun bildirişlər: əvvəl qoşmalar endirilir/yoxlanır, sonra yalnız 'Tanış oldum' əməliyyatı nəzərdə tutulur.");
-  log("submitForReview / examine / sendForExamine / Məlumat üçün göndər heç vaxt çağırılmır.");
-  log("Düymənin tapşırıq üzrə yoxlanması və acknowledgement hələ qoşulmadığı üçün hazırkı worker fail-closed rejimdədir.");
-  log("markAsRead, viewedByDocument, təsdiq və imzalama çağırılmır.");
+  log("Task type məhdudiyyəti yoxdur.");
+  log('Yalnız həmin bildirişin özündə görünən və aktiv "Tanış oldum" düyməsi olan tapşırıqlar emal edilir.');
+  log("Əvvəl bütün qoşmalar endirilir/yoxlanılır; yalnız sonra Tanış oldum və tələb olunarsa Qəbul kliklənir.");
+  log("Başqa icra, razılaşdırma, təsdiq, imza və qeydiyyat əməliyyatları çağırılmır.");
+
+  const preflightResults = [];
 
   for (const task of tasks) {
-    if (processedTasks.has(task.taskId)) continue;
-    processedTasks.add(task.taskId);
-    const result = await processTask(task);
-    taskResults.push(result);
+    const check = await preflightTask(task);
+    preflightResults.push(check);
+    log(
+      "YOXLAMA:",
+      task.taskType,
+      task.taskId,
+      check.eligible ? "TANIS_OLDUM_VAR" : "SKIP: " + check.reason
+    );
     await delay(CONFIG.TASK_DELAY_MS);
+  }
+
+  const eligiblePreflights = preflightResults.filter(x => x.eligible);
+  const skippedPreflights = preflightResults.filter(x => !x.eligible);
+
+  window.__AVIS_V4_PREFLIGHT__ = {
+    scanned: preflightResults.length,
+    eligible: eligiblePreflights.length,
+    skipped: skippedPreflights.length,
+    results: preflightResults.map(x => ({
+      title: x.task.title,
+      taskType: x.task.taskType,
+      taskId: x.task.taskId,
+      eligible: x.eligible,
+      reason: x.reason || null,
+      button: x.buttonMetadata || null
+    }))
+  };
+
+  console.table(window.__AVIS_V4_PREFLIGHT__.results);
+
+  if (eligiblePreflights.length > 0) {
+    const approved = confirm(
+      eligiblePreflights.length +
+      ' bildiriş üçün bütün qoşmalar endirildikdən sonra "Tanış oldum" kliklənsin?\n\n' +
+      "Yalnız tanış olduğunuz sənədlər üçün təsdiqləyin."
+    );
+
+    if (approved) {
+      for (const preflight of eligiblePreflights) {
+        if (processedTasks.has(preflight.task.taskId)) continue;
+        processedTasks.add(preflight.task.taskId);
+
+        const result = await processTask(preflight);
+        taskResults.push(result);
+        await delay(CONFIG.TASK_DELAY_MS);
+      }
+    } else {
+      log("İstifadəçi əməliyyatı ləğv etdi.");
+    }
+  } else {
+    log('Heç bir bildirişdə uyğun "Tanış oldum" düyməsi tapılmadı.');
   }
 
   // ------------------------------------------------------------
@@ -1471,6 +1786,11 @@
     missingFileId: allFiles.filter(x => x.status === "MISSING_FILE_ID").length,
     confidentialSkipped: allFiles.filter(x => x.status === "CONFIDENTIAL_SKIPPED").length,
     duplicateSkipped: allFiles.filter(x => x.status === "DUPLICATE_ATTACHMENT_SKIPPED").length,
+    markedAsRead: taskResults.filter(x => x.status === "MARKED_AS_READ").length,
+    clickedButUnverified: taskResults.filter(x => x.status === "BUTTON_CLICKED_STATUS_UNVERIFIED").length,
+    stillUnreadAfterClick: taskResults.filter(x => x.status === "CLICKED_BUT_SERVER_STILL_UNREAD").length,
+    readClickNotDone: taskResults.filter(x => x.status === "DOWNLOAD_INCOMPLETE_READ_NOT_CLICKED" || x.status === "READ_BUTTON_MISSING_AFTER_DOWNLOAD").length,
+    skippedWithoutReadButton: skippedPreflights.length,
     alreadyDownloadedBeforeRun: taskResults.filter(x => x.serverDownloadedState === "ALREADY_DOWNLOADED_BEFORE_RUN").length,
     serverFlagChangedToTrue: taskResults.filter(x => x.serverDownloadedState === "CHANGED_TO_TRUE_DURING_RUN").length,
     serverFlagStillFalse: taskResults.filter(x => x.serverDownloadedState === "STILL_FALSE_AFTER_RUN").length,
@@ -1478,29 +1798,25 @@
   };
 
   const run = {
-    version: "KARG V3",
+    version: "AVIS V4 — ALL TASK TYPES / TANIS OLDUM BUTTON GATE",
     startedAt,
     completedAt: new Date().toISOString(),
     config: { ...CONFIG },
     safety: {
-      networkMethodsUsed: ["GET"],
-      safetyPolicyMode: SAFETY_POLICY.MODE,
-      allowedInformationalTaskTypes: [...SAFETY_POLICY.ALLOWED_INFORMATIONAL_TASK_TYPES],
-      requiredReadButtonText: SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT,
-      requiredReadButtonTestId: SAFETY_POLICY.REQUIRED_READ_BUTTON_TESTID,
-      serverReadCapabilityCandidateKey: SAFETY_POLICY.SERVER_READ_CAPABILITY_KEY,
-      taskSpecificButtonGateImplemented: SAFETY_POLICY.TASK_SPECIFIC_BUTTON_GATE_IMPLEMENTED,
-      acknowledgementClickImplemented: SAFETY_POLICY.ACKNOWLEDGEMENT_CLICK_IMPLEMENTED,
-      attachmentDownloadsEnabled: SAFETY_POLICY.ENABLE_ATTACHMENT_DOWNLOADS,
-      markAsReadEnabled: SAFETY_POLICY.ENABLE_MARK_AS_READ,
-      bulkMarkAsReadEnabled: SAFETY_POLICY.ENABLE_BULK_MARK_AS_READ,
-      taskExecutionEnabled: SAFETY_POLICY.ENABLE_TASK_EXECUTION,
-      approvalEnabled: SAFETY_POLICY.ENABLE_APPROVAL,
-      signatureEnabled: SAFETY_POLICY.ENABLE_SIGNATURE,
-      markAsReadCalled: false,
-      viewedByDocumentCalled: false,
-      approvalOrSigningCalled: false,
-      serverMutationIntended: false
+      networkMethodsUsedByScript: ["GET"],
+      acknowledgementTriggeredThroughExactUIButton: true,
+      policyMode: SAFETY_POLICY.MODE,
+      taskTypeAllowList: null,
+      requiredVisibleButtonText: SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT,
+      perTaskButtonGate: true,
+      allAttachmentsBeforeReadClick: true,
+      confirmationOnlyInsideTanisOldumDialog: true,
+      attachmentDownloadsEnabled: true,
+      markAsReadEnabled: true,
+      taskExecutionEnabled: false,
+      approvalWorkflowEnabled: false,
+      signatureWorkflowEnabled: false,
+      otherWorkflowActionsInvoked: false
     },
     summary,
     results: taskResults
@@ -1511,7 +1827,7 @@
 
   console.log("");
   console.log("==========================================");
-  console.log("KARG V3 — EMAL TAMAMLANDI");
+  console.log("AVIS V4 — EMAL TAMAMLANDI");
   console.log("==========================================");
 
   console.table(taskResults.map(task => ({
@@ -1548,6 +1864,6 @@
   console.table([summary]);
   log("Tam hesabat: window.__KARG_V3_RUN__");
   log("Task nəticələri: window.documentDownloadResults");
-  log("KARG V3 işi bitirdi.");
+  log("AVIS V4 işi bitirdi.");
 
 })();

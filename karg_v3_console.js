@@ -1,0 +1,1459 @@
+(async () => {
+  "use strict";
+
+  // ============================================================
+  // KARG AUTOMATION V3
+  // ExamineDoc / Incoming Documents
+  // GET only. Does not mark tasks as read, approve, sign, or mutate.
+  // ============================================================
+
+  const CONFIG = {
+    // 1 = first eligible task; 0 = all eligible tasks currently in DOM
+    MAX_TASKS: 1,
+
+    // true = all attachments; false = main attachment, or first if no main
+    DOWNLOAD_ALL_ATTACHMENTS: true,
+
+    // Confidential files are reported as skipped, not as failures
+    SKIP_CONFIDENTIAL: true,
+
+    // Integrity and signature checks
+    VERIFY_FILES: true,
+    VERIFY_BDOC_SIGNATURE: true,
+    REQUIRE_BDOC_SIGNATURE_VERIFICATION: true,
+
+    // Allow ordinary binary files where deep format verification is unavailable
+    ALLOW_UNVERIFIED_BINARY_DOWNLOAD: true,
+
+    // Avoid excessive memory usage while parsing archives
+    MAX_FILE_SIZE_BYTES: 250 * 1024 * 1024,
+    MAX_VERIFY_SIZE_BYTES: 100 * 1024 * 1024,
+
+    VERIFY_SERVER_STATUS: true,
+    REQUEST_RETRIES: 1,
+
+    DOWNLOAD_DELAY_MS: 1200,
+    TASK_DELAY_MS: 800,
+    URL_REVOKE_DELAY_MS: 60000
+  };
+
+  const TAG = "[KARG V3]";
+  const startedAt = new Date().toISOString();
+  const taskResults = [];
+  const processedTasks = new Set();
+
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const log = (...args) => console.log(TAG, ...args);
+  const warn = (...args) => console.warn(TAG, ...args);
+  const fail = message => { throw new Error(message); };
+
+  function safeText(value, max = 250) {
+    return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+  }
+
+  // ------------------------------------------------------------
+  // 1. SESSION TOKEN
+  // ------------------------------------------------------------
+
+  const rawToken = localStorage.getItem("aztax-jwt");
+  const token = rawToken?.match(
+    /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/
+  )?.[0];
+
+  if (!token) {
+    fail("JWT tapılmadı. AVİS portalına yenidən daxil olun.");
+  }
+
+  // ------------------------------------------------------------
+  // 2. WEBPACK REQUEST ID GENERATOR
+  // ------------------------------------------------------------
+
+  function getWebpackRequire() {
+    const names = Object.keys(window).filter(x => x.startsWith("webpackChunk"));
+
+    for (const name of names) {
+      const chunks = window[name];
+      if (!Array.isArray(chunks)) continue;
+
+      let req;
+      try {
+        chunks.push([
+          ["karg_v3_" + Date.now()],
+          {},
+          runtime => { req = runtime; }
+        ]);
+      } catch {
+        continue;
+      }
+
+      if (typeof req === "function") return req;
+    }
+
+    fail("Webpack runtime tapılmadı.");
+  }
+
+  const appRequire = getWebpackRequire();
+  let requestModule;
+
+  try {
+    requestModule = appRequire(90205);
+  } catch (error) {
+    fail("Request ID modulu 90205 əldə edilmədi: " + error.message);
+  }
+
+  if (typeof requestModule?._3 !== "function") {
+    fail("Request ID generator (90205._3) tapılmadı.");
+  }
+
+  function makeRequestId() {
+    const id = String(requestModule._3());
+    localStorage.setItem("X-Request-Id", id);
+    return id;
+  }
+
+  // ------------------------------------------------------------
+  // 3. GET-ONLY API HELPERS
+  // ------------------------------------------------------------
+
+  async function apiGet(path, accept = "application/json", extraHeaders = {}) {
+    let lastError;
+
+    for (let attempt = 0; attempt <= CONFIG.REQUEST_RETRIES; attempt++) {
+      const requestId = makeRequestId();
+      const headers = {
+        Authorization: `Bearer ${token}`,
+        "x-authorization": `Bearer ${token}`,
+        "X-Request-Id": requestId,
+        Accept: accept,
+        ...(accept !== "*/*" ? { accepts: "application/json" } : {}),
+        ...extraHeaders
+      };
+
+      try {
+        const response = await fetch(new URL(path, location.origin), {
+          method: "GET",
+          credentials: "same-origin",
+          headers
+        });
+
+        if (
+          attempt < CONFIG.REQUEST_RETRIES &&
+          [429, 500, 502, 503, 504].includes(response.status)
+        ) {
+          await delay(900 * (attempt + 1));
+          continue;
+        }
+
+        return response;
+      } catch (error) {
+        lastError = error;
+        if (attempt >= CONFIG.REQUEST_RETRIES) throw error;
+        await delay(900 * (attempt + 1));
+      }
+    }
+
+    throw lastError || new Error("API sorğusu uğursuz oldu.");
+  }
+
+  async function apiJson(path, label) {
+    const response = await apiGet(path);
+    if (!response.ok) fail(`${label}: HTTP ${response.status}`);
+
+    const contentType = response.headers.get("content-type") || "";
+    if (!contentType.includes("application/json") && !contentType.includes("+json")) {
+      fail(`${label}: JSON əvəzinə ${contentType || "naməlum content-type"} alındı.`);
+    }
+
+    return response.json();
+  }
+
+  async function optionalApiJson(path, label) {
+    try {
+      return { data: await apiJson(path, label), error: null };
+    } catch (error) {
+      warn(label, error.message);
+      return { data: null, error: error.message };
+    }
+  }
+
+  // ------------------------------------------------------------
+  // 4. TASK DISCOVERY: DOM + REACT ROW PROPS
+  // ------------------------------------------------------------
+
+  function parseTaskKey(key, row, source) {
+    if (typeof key !== "string") return null;
+    const parts = key.split("#");
+    if (parts.length < 4) return null;
+
+    const [taskType, documentId, taskId, taskStatus] = parts;
+    if (!taskType || !documentId || !taskId || !taskStatus) return null;
+
+    const title =
+      row?.querySelector?.('[data-testid^="name-"]')?.innerText?.trim() ||
+      row?.innerText?.trim()?.split("\n")?.[0] ||
+      "Adsız sənəd";
+
+    return { taskType, documentId, taskId, taskStatus, title, source };
+  }
+
+  function readReactTaskKeys(element) {
+    const found = [];
+    const ownKeys = Object.keys(element || {});
+
+    for (const key of ownKeys) {
+      if (key.startsWith("__reactProps$")) {
+        const props = element[key];
+        if (props?.["data-row-key"]) {
+          found.push(props["data-row-key"]);
+        }
+        if (typeof props?.rowKey === "string") found.push(props.rowKey);
+        if (typeof props?.recordKey === "string") found.push(props.recordKey);
+      }
+
+      if (key.startsWith("__reactFiber$")) {
+        let fiber = element[key];
+        for (let depth = 0; fiber && depth < 6; depth++, fiber = fiber.return) {
+          const props = fiber.memoizedProps || fiber.pendingProps;
+          if (!props) continue;
+          if (typeof props["data-row-key"] === "string") found.push(props["data-row-key"]);
+          if (typeof props.rowKey === "string") found.push(props.rowKey);
+          if (typeof props.recordKey === "string") found.push(props.recordKey);
+        }
+      }
+    }
+
+    return [...new Set(found)];
+  }
+
+  const candidateElements = new Set([
+    ...document.querySelectorAll("[data-row-key]"),
+    ...document.querySelectorAll("tr,[role='row'],[data-testid^='row-']")
+  ]);
+
+  const discovered = [];
+  const seenKeys = new Set();
+
+  for (const element of candidateElements) {
+    const keys = [];
+    const domKey = element.getAttribute?.("data-row-key");
+    if (domKey) keys.push(domKey);
+    keys.push(...readReactTaskKeys(element));
+
+    // React props can be attached to a child or a parent row container.
+    let parent = element.parentElement;
+    for (let depth = 0; parent && depth < 3; depth++, parent = parent.parentElement) {
+      const parentKey = parent.getAttribute?.("data-row-key");
+      if (parentKey) keys.push(parentKey);
+      keys.push(...readReactTaskKeys(parent));
+    }
+
+    for (const key of keys) {
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      const task = parseTaskKey(key, element, "DOM/React row key");
+      if (task) discovered.push(task);
+    }
+  }
+
+  const eligibleTasks = discovered.filter(task =>
+    task.taskType === "ExamineDoc" &&
+    task.documentId &&
+    task.taskId &&
+    task.taskStatus === "IN_WORK"
+  );
+
+  const uniqueTasks = [...new Map(
+    eligibleTasks.map(task => [task.taskId, task])
+  ).values()];
+
+  const tasks = CONFIG.MAX_TASKS > 0
+    ? uniqueTasks.slice(0, CONFIG.MAX_TASKS)
+    : uniqueTasks;
+
+  console.table(discovered.map(task => ({
+    title: task.title,
+    taskType: task.taskType,
+    documentId: task.documentId,
+    taskId: task.taskId,
+    status: task.taskStatus,
+    eligible: task.taskType === "ExamineDoc" && task.taskStatus === "IN_WORK"
+  })));
+
+  log("Tapılan task row key-ləri:", discovered.length);
+  log("Uyğun ExamineDoc / IN_WORK:", uniqueTasks.length);
+  log("Emal ediləcək:", tasks.length);
+
+  if (!tasks.length) {
+    const detailHint = location.pathname.includes("incoming-document")
+      ? "Hazırda sənədin detal səhifəsindəsiniz. Tapşırıqlarım cədvəlinə qayıdın və ya həmin tapşırığın siyahı sətrini DOM-da görünən edin."
+      : "Səhifədə data-row-key tapılmadı. Tapşırıqlarım cədvəlinin tam yükləndiyini yoxlayın.";
+    fail("ExamineDoc / IN_WORK tapşırığı aşkar edilmədi. " + detailHint);
+  }
+
+  // ------------------------------------------------------------
+  // 5. BYTE / HASH / BASE64 UTILITIES
+  // ------------------------------------------------------------
+
+  const CRC_TABLE = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    CRC_TABLE[n] = c >>> 0;
+  }
+
+  function crc32(bytes) {
+    let crc = 0xFFFFFFFF;
+    for (const byte of bytes) {
+      crc = CRC_TABLE[(crc ^ byte) & 0xFF] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  const toHex = value => value.toString(16).padStart(8, "0");
+  const bytesToHex = bytes => [...bytes].map(value => value.toString(16).padStart(2, "0")).join("");
+
+  function bytesToBase64(bytes) {
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+
+  function base64ToBytes(value) {
+    const clean = String(value || "").replace(/\s/g, "");
+    const binary = atob(clean);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
+  function bytesToBase64Url(bytes) {
+    return bytesToBase64(bytes)
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/g, "");
+  }
+
+  async function digestBytes(bytes, algorithm) {
+    const result = await crypto.subtle.digest(algorithm, bytes);
+    return new Uint8Array(result);
+  }
+
+  // ------------------------------------------------------------
+  // 6. XML CANONICALIZATION 1.0 (inclusive, without comments)
+  // ------------------------------------------------------------
+
+  const XMLNS_NS = "http://www.w3.org/2000/xmlns/";
+  const XML_NS = "http://www.w3.org/XML/1998/namespace";
+
+  function escapeXmlText(value) {
+    return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/\r/g, "&#xD;");
+  }
+
+  function escapeXmlAttribute(value) {
+    return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/"/g, "&quot;")
+      .replace(/\t/g, "&#x9;")
+      .replace(/\n/g, "&#xA;")
+      .replace(/\r/g, "&#xD;");
+  }
+
+  function getInScopeNamespaces(element) {
+    const chain = [];
+    for (let node = element; node && node.nodeType === 1; node = node.parentNode) {
+      chain.unshift(node);
+    }
+
+    const namespaces = new Map([["", ""], ["xml", XML_NS]]);
+
+    for (const node of chain) {
+      for (const attr of [...node.attributes]) {
+        if (attr.namespaceURI === XMLNS_NS || attr.name === "xmlns" || attr.name.startsWith("xmlns:")) {
+          const prefix = attr.name === "xmlns" ? "" : attr.localName;
+          namespaces.set(prefix, attr.value);
+        }
+      }
+    }
+
+    return namespaces;
+  }
+
+  function inheritedXmlAttributes(element) {
+    const chain = [];
+    for (let node = element.parentNode; node && node.nodeType === 1; node = node.parentNode) {
+      chain.unshift(node);
+    }
+
+    const inherited = new Map();
+    for (const node of chain) {
+      for (const attr of [...node.attributes]) {
+        if (attr.namespaceURI === XML_NS && attr.name !== "xmlns") {
+          inherited.set(attr.name, attr.value);
+        }
+      }
+    }
+    return inherited;
+  }
+
+  function canonicalizeXml(rootNode) {
+    if (!rootNode || rootNode.nodeType !== 1) {
+      throw new Error("C14N üçün XML element tapılmadı.");
+    }
+
+    const initialRendered = new Map([["", ""], ["xml", XML_NS]]);
+    const inheritedXml = inheritedXmlAttributes(rootNode);
+
+    function serializeElement(element, renderedNamespaces, isApex = false) {
+      const inScope = getInScopeNamespaces(element);
+      const declarations = [];
+
+      for (const [prefix, uri] of inScope.entries()) {
+        if (prefix === "xml" || prefix === "xmlns") continue;
+        const previous = renderedNamespaces.has(prefix)
+          ? renderedNamespaces.get(prefix)
+          : null;
+        if (previous !== uri) declarations.push([prefix, uri]);
+      }
+
+      declarations.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+
+      const renderedNext = new Map(renderedNamespaces);
+      for (const [prefix, uri] of declarations) renderedNext.set(prefix, uri);
+
+      const attrs = [];
+      if (isApex && inheritedXml.size) {
+        for (const [name, value] of inheritedXml.entries()) {
+          if (!element.hasAttribute(name)) attrs.push({ name, value, namespaceURI: XML_NS, localName: name.split(":").pop() });
+        }
+      }
+
+      for (const attr of [...element.attributes]) {
+        if (attr.namespaceURI === XMLNS_NS || attr.name === "xmlns" || attr.name.startsWith("xmlns:")) continue;
+        attrs.push({
+          name: attr.name,
+          value: attr.value,
+          namespaceURI: attr.namespaceURI || "",
+          localName: attr.localName || attr.name
+        });
+      }
+
+      attrs.sort((a, b) => {
+        const au = a.namespaceURI || "";
+        const bu = b.namespaceURI || "";
+        if (au !== bu) return au < bu ? -1 : 1;
+        if (a.localName !== b.localName) return a.localName < b.localName ? -1 : 1;
+        return 0;
+      });
+
+      let output = "<" + element.nodeName;
+      for (const [prefix, uri] of declarations) {
+        const name = prefix ? `xmlns:${prefix}` : "xmlns";
+        output += ` ${name}="${escapeXmlAttribute(uri)}"`;
+      }
+      for (const attr of attrs) {
+        output += ` ${attr.name}="${escapeXmlAttribute(attr.value)}"`;
+      }
+      output += ">";
+
+      for (const child of [...element.childNodes]) {
+        if (child.nodeType === 1) {
+          output += serializeElement(child, renderedNext, false);
+        } else if (child.nodeType === 3 || child.nodeType === 4) {
+          output += escapeXmlText(child.nodeValue || "");
+        } else if (child.nodeType === 7) {
+          const data = child.nodeValue || "";
+          output += data ? `<?${child.nodeName} ${data}?>` : `<?${child.nodeName}?>`;
+        }
+        // C14N without comments: nodeType 8 is intentionally omitted.
+      }
+
+      output += `</${element.nodeName}>`;
+      return output;
+    }
+
+    return serializeElement(rootNode, initialRendered, true);
+  }
+
+  // ------------------------------------------------------------
+  // 7. MINIMAL DER PARSER: compare certificate RSA key to XML key
+  // ------------------------------------------------------------
+
+  function readDer(bytes, offset) {
+    if (offset >= bytes.length) throw new Error("DER sərhəd xətası.");
+    const tag = bytes[offset++];
+    if (offset >= bytes.length) throw new Error("DER length yoxdur.");
+    let length = bytes[offset++];
+
+    if (length & 0x80) {
+      const count = length & 0x7F;
+      if (!count || count > 4 || offset + count > bytes.length) throw new Error("DER length formatı dəstəklənmir.");
+      length = 0;
+      for (let i = 0; i < count; i++) length = length * 256 + bytes[offset++];
+    }
+
+    const start = offset;
+    const end = start + length;
+    if (end > bytes.length) throw new Error("DER element sərhəddən çıxır.");
+    return { tag, start, end, next: end };
+  }
+
+  function derChildren(bytes, parent) {
+    const out = [];
+    let offset = parent.start;
+    while (offset < parent.end) {
+      const item = readDer(bytes, offset);
+      if (item.end > parent.end) throw new Error("DER child sərhədi yanlışdır.");
+      out.push(item);
+      offset = item.next;
+    }
+    return out;
+  }
+
+  function normalizeInteger(bytes) {
+    let start = 0;
+    while (start < bytes.length - 1 && bytes[start] === 0) start++;
+    return bytes.slice(start);
+  }
+
+  function certificateRsaKey(certDer) {
+    const outer = readDer(certDer, 0);
+    if (outer.tag !== 0x30) throw new Error("X509 Certificate SEQUENCE tapılmadı.");
+    const outerParts = derChildren(certDer, outer);
+    const tbs = outerParts[0];
+    if (!tbs || tbs.tag !== 0x30) throw new Error("TBSCertificate tapılmadı.");
+
+    const tbsParts = derChildren(certDer, tbs);
+    let index = 0;
+    if (tbsParts[index]?.tag === 0xA0) index++;
+    // serial, signature, issuer, validity, subject -> SPKI
+    index += 5;
+    const spki = tbsParts[index];
+    if (!spki || spki.tag !== 0x30) throw new Error("SubjectPublicKeyInfo tapılmadı.");
+
+    const spkiParts = derChildren(certDer, spki);
+    const bitString = spkiParts[1];
+    if (!bitString || bitString.tag !== 0x03 || bitString.start >= bitString.end) {
+      throw new Error("Certificate RSA BIT STRING tapılmadı.");
+    }
+
+    const unusedBits = certDer[bitString.start];
+    if (unusedBits !== 0) throw new Error("RSA BIT STRING unused bits sıfır deyil.");
+
+    const rsaBytes = certDer.slice(bitString.start + 1, bitString.end);
+    const rsaSeq = readDer(rsaBytes, 0);
+    if (rsaSeq.tag !== 0x30) throw new Error("RSAPublicKey SEQUENCE tapılmadı.");
+    const rsaParts = derChildren(rsaBytes, rsaSeq);
+    if (rsaParts.length < 2 || rsaParts[0].tag !== 0x02 || rsaParts[1].tag !== 0x02) {
+      throw new Error("RSA modulus/exponent tapılmadı.");
+    }
+
+    return {
+      modulus: normalizeInteger(rsaBytes.slice(rsaParts[0].start, rsaParts[0].end)),
+      exponent: normalizeInteger(rsaBytes.slice(rsaParts[1].start, rsaParts[1].end))
+    };
+  }
+
+  function equalBytes(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    let mismatch = 0;
+    for (let i = 0; i < a.length; i++) mismatch |= a[i] ^ b[i];
+    return mismatch === 0;
+  }
+
+  function findById(xmlDoc, id) {
+    return [...xmlDoc.getElementsByTagName("*")].find(element =>
+      element.getAttribute("Id") === id ||
+      element.getAttribute("ID") === id ||
+      element.getAttribute("id") === id ||
+      element.getAttributeNS("http://www.w3.org/XML/1998/namespace", "id") === id
+    ) || null;
+  }
+
+  function findDescendant(parent, localName, namespaceURI = null) {
+    if (!parent) return null;
+    return [...parent.getElementsByTagName("*")].find(element =>
+      element.localName === localName &&
+      (!namespaceURI || element.namespaceURI === namespaceURI)
+    ) || null;
+  }
+
+  // ------------------------------------------------------------
+  // 8. BDOC SIGNATURE AND REFERENCE VERIFICATION
+  // ------------------------------------------------------------
+
+  async function verifyBdocSignature(extracted) {
+    const DS_NS = "http://www.w3.org/2000/09/xmldsig#";
+    const XADES_NS = "http://uri.etsi.org/01903/v1.3.2#";
+    const SHA512_URI = "http://www.w3.org/2001/04/xmlenc#sha512";
+    const SHA256_URI = "http://www.w3.org/2001/04/xmlenc#sha256";
+    const C14N_URI = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
+    const RSA_SHA512_URI = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha512";
+
+    const signatureName = [...extracted.keys()].find(name =>
+      /^META-INF\/signature.*\.xml$/i.test(name)
+    );
+    if (!signatureName) {
+      return { verified: false, status: "INVALID", error: "Signature XML tapılmadı." };
+    }
+
+    const signatureXmlBytes = extracted.get(signatureName);
+    const signatureXML = new TextDecoder("utf-8").decode(signatureXmlBytes);
+    const xmlDoc = new DOMParser().parseFromString(signatureXML, "application/xml");
+    if (xmlDoc.getElementsByTagName("parsererror").length) {
+      return { verified: false, status: "INVALID", error: "Signature XML parse xətası." };
+    }
+
+    const signature = [...xmlDoc.getElementsByTagNameNS(DS_NS, "Signature")][0];
+    const signedInfo = [...xmlDoc.getElementsByTagNameNS(DS_NS, "SignedInfo")][0];
+    const signatureValueElement = [...xmlDoc.getElementsByTagNameNS(DS_NS, "SignatureValue")][0];
+    const rsaKeyValue = [...xmlDoc.getElementsByTagNameNS(DS_NS, "RSAKeyValue")][0];
+    const certificateElement = [...xmlDoc.getElementsByTagNameNS(DS_NS, "X509Certificate")][0];
+
+    if (!signature || !signedInfo || !signatureValueElement || !rsaKeyValue || !certificateElement) {
+      return { verified: false, status: "INVALID", error: "Signature, SignedInfo, SignatureValue, RSAKeyValue və ya X509Certificate çatışmır." };
+    }
+
+    const canonicalizationMethod = findDescendant(signedInfo, "CanonicalizationMethod", DS_NS)?.getAttribute("Algorithm") || null;
+    const signatureMethod = findDescendant(signedInfo, "SignatureMethod", DS_NS)?.getAttribute("Algorithm") || null;
+
+    if (canonicalizationMethod !== C14N_URI) {
+      return { verified: false, status: "NOT_VERIFIED", error: "Dəstəklənməyən C14N: " + canonicalizationMethod };
+    }
+    if (signatureMethod !== RSA_SHA512_URI) {
+      return { verified: false, status: "NOT_VERIFIED", error: "Dəstəklənməyən signature method: " + signatureMethod };
+    }
+
+    const modulusElement = findDescendant(rsaKeyValue, "Modulus", DS_NS);
+    const exponentElement = findDescendant(rsaKeyValue, "Exponent", DS_NS);
+    if (!modulusElement || !exponentElement) {
+      return { verified: false, status: "INVALID", error: "RSA modulus/exponent tapılmadı." };
+    }
+
+    const modulus = normalizeInteger(base64ToBytes(modulusElement.textContent));
+    const exponent = normalizeInteger(base64ToBytes(exponentElement.textContent));
+    const certDer = base64ToBytes(certificateElement.textContent);
+    const certKey = certificateRsaKey(certDer);
+    const certificateKeyMatches =
+      equalBytes(modulus, certKey.modulus) && equalBytes(exponent, certKey.exponent);
+
+    const referenceResults = [];
+    const references = [...signedInfo.children].filter(element => element.localName === "Reference");
+
+    for (const reference of references) {
+      const uri = reference.getAttribute("URI") || "";
+      const digestMethod = findDescendant(reference, "DigestMethod", DS_NS);
+      const digestValue = findDescendant(reference, "DigestValue", DS_NS);
+      const algorithm = digestMethod?.getAttribute("Algorithm") || null;
+      const expected = (digestValue?.textContent || "").replace(/\s/g, "");
+      const transforms = findDescendant(reference, "Transforms", DS_NS);
+
+      let sourceBytes = null;
+      let status = "NOT_VERIFIED";
+      let actual = null;
+      let reason = null;
+
+      if (!expected) {
+        status = "INVALID";
+        reason = "DigestValue boşdur.";
+      } else if (transforms) {
+        reason = "Transforms mövcuddur; bu versiyada yalnız transforms-suz C14N dəstəklənir.";
+      } else if (uri.startsWith("#")) {
+        const target = findById(xmlDoc, uri.slice(1));
+        if (!target) {
+          status = "INVALID";
+          reason = "Fragment URI target tapılmadı.";
+        } else {
+          sourceBytes = new TextEncoder().encode(canonicalizeXml(target));
+        }
+      } else if (uri) {
+        let path;
+        try {
+          path = decodeURIComponent(uri.replace(/^\/+/, ""));
+        } catch {
+          path = uri.replace(/^\/+/, "");
+        }
+        sourceBytes = extracted.get(path) || null;
+        if (!sourceBytes) {
+          status = "INVALID";
+          reason = "Reference faylı arxivdə tapılmadı: " + path;
+        }
+      } else {
+        reason = "Boş URI dəstəklənmir.";
+      }
+
+      if (sourceBytes) {
+        let digestAlgorithm;
+        if (algorithm === SHA512_URI) digestAlgorithm = "SHA-512";
+        else if (algorithm === SHA256_URI) digestAlgorithm = "SHA-256";
+        else reason = "Dəstəklənməyən digest algorithm: " + algorithm;
+
+        if (digestAlgorithm) {
+          const digest = await digestBytes(sourceBytes, digestAlgorithm);
+          actual = bytesToBase64(digest);
+          status = actual === expected ? "VALID" : "INVALID";
+          if (status === "INVALID") reason = "Hesablanmış digest DigestValue ilə uyğun gəlmir.";
+        }
+      }
+
+      referenceResults.push({
+        uri,
+        algorithm,
+        status,
+        expectedDigest: expected,
+        actualDigest: actual,
+        reason
+      });
+    }
+
+    // XAdES SigningCertificate digest: SHA-512 over signer certificate DER.
+    const signingCertDigestElement = findDescendant(xmlDoc, "SigningCertificate", XADES_NS);
+    const certDigestMethod = signingCertDigestElement
+      ? findDescendant(signingCertDigestElement, "DigestMethod", DS_NS)
+      : null;
+    const certDigestValue = signingCertDigestElement
+      ? findDescendant(signingCertDigestElement, "DigestValue", DS_NS)
+      : null;
+
+    let certificateDigestStatus = "NOT_VERIFIED";
+    if (certDigestMethod && certDigestValue) {
+      const certAlgorithm = certDigestMethod.getAttribute("Algorithm");
+      if (certAlgorithm === SHA512_URI) {
+        const actualCertDigest = bytesToBase64(await digestBytes(certDer, "SHA-512"));
+        const expectedCertDigest = certDigestValue.textContent.replace(/\s/g, "");
+        certificateDigestStatus = actualCertDigest === expectedCertDigest ? "VALID" : "INVALID";
+      }
+    }
+
+    const canonicalSignedInfo = new TextEncoder().encode(canonicalizeXml(signedInfo));
+    const signatureBytes = base64ToBytes(signatureValueElement.textContent);
+
+    const jwk = {
+      kty: "RSA",
+      n: bytesToBase64Url(modulus),
+      e: bytesToBase64Url(exponent),
+      alg: "RS512",
+      ext: true
+    };
+
+    const publicKey = await crypto.subtle.importKey(
+      "jwk",
+      jwk,
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-512" },
+      false,
+      ["verify"]
+    );
+
+    const rsaVerified = await crypto.subtle.verify(
+      { name: "RSASSA-PKCS1-v1_5" },
+      publicKey,
+      signatureBytes,
+      canonicalSignedInfo
+    );
+
+    const referencesValid =
+      referenceResults.length > 0 &&
+      referenceResults.every(result => result.status === "VALID");
+
+    const verified =
+      rsaVerified &&
+      certificateKeyMatches &&
+      certificateDigestStatus === "VALID" &&
+      referencesValid;
+
+    return {
+      verified,
+      status: verified ? "VALID" : "INVALID",
+      signatureName,
+      canonicalizationMethod,
+      signatureMethod,
+      rsaSignatureVerified: rsaVerified,
+      certificatePublicKeyMatchesRSAKeyValue: certificateKeyMatches,
+      certificateDigestStatus,
+      referenceResults,
+      signatureValueLength: signatureBytes.length,
+      rsaModulusBits: modulus.length * 8,
+      certificateTrustChainVerified: false,
+      revocationStatus: "NOT_CHECKED_IN_V3",
+      limitation: "RSA imzası və daxili digest-lər yoxlanılır. Sertifikat zəncirinin tam etibarı və canlı OCSP/CRL statusu bu skriptin yoxlamasına daxil deyil."
+    };
+  }
+
+  // ------------------------------------------------------------
+  // 9. ZIP / BDOC ANALYZER
+  // ------------------------------------------------------------
+
+  async function inspectZip(blob, fileName) {
+    if (blob.size > CONFIG.MAX_VERIFY_SIZE_BYTES) {
+      const isBdocExtension = /\.(adoc|bdoc)$/i.test(fileName);
+      return {
+        valid: isBdocExtension ? false : null,
+        type: isBdocExtension ? "BDOC_NOT_DEEP_VERIFIED" : "ZIP_NOT_DEEP_VERIFIED",
+        error: `Arxiv ${CONFIG.MAX_VERIFY_SIZE_BYTES} baytlıq yoxlama limitini keçir; BDOC üçün dərin yoxlama aparılmadı.`
+      };
+    }
+
+    const buffer = await blob.arrayBuffer();
+    const view = new DataView(buffer);
+
+    const u16 = p => {
+      if (p < 0 || p + 2 > buffer.byteLength) fail("ZIP UINT16 sərhəd xətası.");
+      return view.getUint16(p, true);
+    };
+    const u32 = p => {
+      if (p < 0 || p + 4 > buffer.byteLength) fail("ZIP UINT32 sərhəd xətası.");
+      return view.getUint32(p, true);
+    };
+
+    let eocd = -1;
+    for (let i = buffer.byteLength - 22; i >= Math.max(0, buffer.byteLength - 65557); i--) {
+      if (i + 22 <= buffer.byteLength && u32(i) === 0x06054b50) {
+        const commentLength = u16(i + 20);
+        if (i + 22 + commentLength === buffer.byteLength) {
+          eocd = i;
+          break;
+        }
+      }
+    }
+
+    if (eocd < 0) fail("ZIP EOCD tapılmadı.");
+
+    const disk = u16(eocd + 4);
+    const centralDisk = u16(eocd + 6);
+    const entriesOnDisk = u16(eocd + 8);
+    const totalEntries = u16(eocd + 10);
+    const centralSize = u32(eocd + 12);
+    const centralOffset = u32(eocd + 16);
+
+    if (
+      disk !== 0 || centralDisk !== 0 || entriesOnDisk !== totalEntries ||
+      totalEntries === 0xFFFF || centralSize === 0xFFFFFFFF || centralOffset === 0xFFFFFFFF
+    ) {
+      fail("ZIP64 və ya multi-disk ZIP dəstəklənmir.");
+    }
+    if (centralOffset + centralSize > eocd) fail("ZIP Central Directory sərhəd xətası.");
+
+    const decoder = new TextDecoder("utf-8");
+    const entries = [];
+    const names = new Set();
+    let offset = centralOffset;
+
+    for (let i = 0; i < totalEntries; i++) {
+      if (offset + 46 > buffer.byteLength || u32(offset) !== 0x02014b50) {
+        fail("Central Directory entry xətası.");
+      }
+
+      const flags = u16(offset + 8);
+      const method = u16(offset + 10);
+      const expectedCRC = u32(offset + 16);
+      const compressedSize = u32(offset + 20);
+      const uncompressedSize = u32(offset + 24);
+      const nameLength = u16(offset + 28);
+      const extraLength = u16(offset + 30);
+      const commentLength = u16(offset + 32);
+      const localOffset = u32(offset + 42);
+
+      if (compressedSize === 0xFFFFFFFF || uncompressedSize === 0xFFFFFFFF || localOffset === 0xFFFFFFFF) {
+        fail("ZIP64 entry aşkarlandı.");
+      }
+      if (flags & 1) fail("Şifrələnmiş ZIP entry dəstəklənmir.");
+
+      const nameBytes = new Uint8Array(buffer, offset + 46, nameLength);
+      const name = decoder.decode(nameBytes);
+      if (names.has(name)) fail("ZIP daxilində təkrarlanan fayl adı: " + name);
+      names.add(name);
+
+      entries.push({ name, flags, method, expectedCRC, compressedSize, uncompressedSize, localOffset });
+      offset += 46 + nameLength + extraLength + commentLength;
+    }
+
+    if (offset !== centralOffset + centralSize) {
+      fail("Central Directory ölçüsü entry-lərlə uyğun gəlmir.");
+    }
+
+    const extracted = new Map();
+    const integrity = [];
+
+    for (const entry of entries) {
+      const p = entry.localOffset;
+      if (p + 30 > buffer.byteLength || u32(p) !== 0x04034b50) {
+        fail("Local ZIP header xətası: " + entry.name);
+      }
+
+      const localMethod = u16(p + 8);
+      const localFlags = u16(p + 6);
+      const localNameLength = u16(p + 26);
+      const localExtraLength = u16(p + 28);
+      const localName = decoder.decode(new Uint8Array(buffer, p + 30, localNameLength));
+
+      if (localName !== entry.name || localMethod !== entry.method || ((localFlags ^ entry.flags) & 1)) {
+        fail("Local və Central Directory header-ləri uyğun deyil: " + entry.name);
+      }
+
+      const start = p + 30 + localNameLength + localExtraLength;
+      const end = start + entry.compressedSize;
+      if (end > buffer.byteLength) fail("ZIP entry sərhəddən kənara çıxır: " + entry.name);
+
+      const compressed = blob.slice(start, end);
+      let bytes;
+
+      if (entry.method === 0) {
+        bytes = new Uint8Array(await compressed.arrayBuffer());
+      } else if (entry.method === 8) {
+        if (typeof DecompressionStream === "undefined") fail("DecompressionStream dəstəklənmir.");
+        const stream = compressed.stream().pipeThrough(new DecompressionStream("deflate-raw"));
+        bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+      } else {
+        fail("Dəstəklənməyən ZIP compression method: " + entry.method);
+      }
+
+      if (bytes.length !== entry.uncompressedSize) fail("ZIP fayl ölçüsü uyğun deyil: " + entry.name);
+      const actualCRC = crc32(bytes);
+      if (actualCRC !== entry.expectedCRC) fail("CRC32 uyğun deyil: " + entry.name);
+
+      extracted.set(entry.name, bytes);
+      integrity.push({
+        name: entry.name,
+        size: bytes.length,
+        crc32: toHex(entry.expectedCRC),
+        status: "VALID"
+      });
+    }
+
+    const mimeBytes = extracted.get("mimetype");
+    const mimeType = mimeBytes ? decoder.decode(mimeBytes).trim() : null;
+    const isBdoc = mimeType === "application/vnd.bdoc-1.0";
+
+    if (!isBdoc) {
+      return {
+        valid: integrity.every(item => item.status === "VALID"),
+        type: "ZIP",
+        mimeType,
+        entries: integrity,
+        cryptoSignatureVerified: false,
+        signature: null
+      };
+    }
+
+    if (!CONFIG.VERIFY_BDOC_SIGNATURE) {
+      return {
+        valid: false,
+        type: "BDOC",
+        mimeType,
+        entries: integrity,
+        cryptoSignatureVerified: false,
+        error: "BDOC kriptoqrafik imza yoxlaması konfiqurasiyada söndürülüb."
+      };
+    }
+
+    const signature = await verifyBdocSignature(extracted);
+    const valid =
+      integrity.every(item => item.status === "VALID") &&
+      signature.verified === true;
+
+    return {
+      valid,
+      type: "BDOC",
+      mimeType,
+      entries: integrity,
+      signature,
+      cryptoSignatureVerified: signature.verified === true,
+      certificateTrustChainVerified: false
+    };
+  }
+
+  async function inspectFile(blob, fileName) {
+    if (!blob.size) return { valid: false, type: "EMPTY", error: "Fayl boşdur." };
+    if (!CONFIG.VERIFY_FILES) return { valid: null, type: "NOT_CHECKED" };
+
+    if (blob.size > CONFIG.MAX_FILE_SIZE_BYTES) {
+      return { valid: false, type: "TOO_LARGE", error: `Fayl ${CONFIG.MAX_FILE_SIZE_BYTES} bayt limitini keçir.` };
+    }
+
+    const firstBytes = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
+    const isZip = firstBytes[0] === 0x50 && firstBytes[1] === 0x4B;
+
+    if (isZip) return inspectZip(blob, fileName);
+
+    if (/\.(adoc|bdoc)$/i.test(fileName)) {
+      return { valid: false, type: "BDOC", error: "ADOC/BDOC faylında ZIP imzası tapılmadı." };
+    }
+
+    if (/\.pdf$/i.test(fileName)) {
+      const header = await blob.slice(0, 5).text();
+      return { valid: header === "%PDF-", type: "PDF", error: header === "%PDF-" ? null : "PDF imzası düzgün deyil." };
+    }
+
+    return {
+      valid: CONFIG.ALLOW_UNVERIFIED_BINARY_DOWNLOAD ? null : false,
+      type: "BINARY",
+      note: "Fayl boş deyil; format üzrə dərin yoxlama tətbiq edilməyib."
+    };
+  }
+
+  // ------------------------------------------------------------
+  // 10. FILE NAMES AND DOWNLOAD
+  // ------------------------------------------------------------
+
+  function getDispositionFileName(header) {
+    if (!header) return null;
+    const extended = header.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
+    if (extended) {
+      try { return decodeURIComponent(extended[1].trim().replace(/^"|"$/g, "")); }
+      catch { /* fall through */ }
+    }
+    const normal = header.match(/filename\s*=\s*(?:"([^"]+)"|([^;]+))/i);
+    return normal ? (normal[1] || normal[2]).trim() : null;
+  }
+
+  function sanitizeFileName(value) {
+    return String(value || "document.bin")
+      .replace(/[\\/:*?"<>|\u0000-\u001F]/g, "_")
+      .replace(/^\.+/, "")
+      .trim() || "document.bin";
+  }
+
+  async function triggerDownload(blob, fileName) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    link.style.display = "none";
+    document.body.appendChild(link);
+
+    try {
+      link.click();
+    } finally {
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), CONFIG.URL_REVOKE_DELAY_MS);
+    }
+
+    await delay(CONFIG.DOWNLOAD_DELAY_MS);
+    return true;
+  }
+
+  // ------------------------------------------------------------
+  // 11. TASK PROCESSING
+  // ------------------------------------------------------------
+
+  async function getReadTaskInfo(taskId) {
+    return apiJson(
+      `/api/karg/public/v1/incoming/tasks/exec/${encodeURIComponent(taskId)}/readTaskInfo`,
+      "Read Task Info"
+    );
+  }
+
+  async function getTaskManagement(taskId) {
+    return apiJson(
+      `/api/task-management/public/v1/task/${encodeURIComponent(taskId)}`,
+      "Task Management"
+    );
+  }
+
+  async function getTaskActions(taskId) {
+    return apiJson(
+      `/api/karg/public/v1/examineDoc/${encodeURIComponent(taskId)}/actions`,
+      "ExamineDoc Actions"
+    );
+  }
+
+  function summarizeReadInfo(data) {
+    if (!data) return null;
+    return {
+      downloaded: data.downloaded,
+      isRead: data.isRead,
+      taskStatus: data.task?.status,
+      taskType: data.task?.type
+    };
+  }
+
+  function compareServerDownloaded(before, after) {
+    const b = before?.downloaded;
+    const a = after?.downloaded;
+
+    if (b === true && a === false) return "CHANGED_FROM_TRUE_TO_FALSE";
+    if (b === true) return "ALREADY_DOWNLOADED_BEFORE_RUN";
+    if (b === false && a === true) return "CHANGED_TO_TRUE_DURING_RUN";
+    if (b === false && a === false) return "STILL_FALSE_AFTER_RUN";
+    if (a === true && b === undefined) return "TRUE_AFTER_RUN_BEFORE_UNKNOWN";
+    return "SERVER_STATUS_UNKNOWN";
+  }
+
+  async function processTask(task) {
+    const taskResult = {
+      title: task.title,
+      taskType: task.taskType,
+      documentId: task.documentId,
+      taskId: task.taskId,
+      files: [],
+      before: null,
+      after: null,
+      actions: null,
+      serverDownloaded: null,
+      serverDownloadedState: "SERVER_STATUS_UNKNOWN",
+      isRead: null,
+      counts: {
+        attachmentsReturned: 0,
+        selectedAttachments: 0,
+        downloadTriggered: 0,
+        failed: 0,
+        confidentialSkipped: 0,
+        duplicateSkipped: 0,
+        missingFileId: 0,
+        unverified: 0
+      },
+      status: "PROCESSING",
+      error: null
+    };
+
+    log("----------------------------------------");
+    log("Sənəd:", task.title);
+    log("Document ID:", task.documentId);
+    log("Task ID:", task.taskId);
+
+    try {
+      // Server task validation (GET only)
+      const managementResult = await optionalApiJson(
+        `/api/task-management/public/v1/task/${encodeURIComponent(task.taskId)}`,
+        "Task Management"
+      );
+      const management = managementResult.data;
+      const serverTask = management?.task || management;
+
+      if (serverTask?.type && serverTask.type !== "ExamineDoc") {
+        fail("Server task type uyğun deyil: " + serverTask.type);
+      }
+      if (serverTask?.status && serverTask.status !== "IN_WORK") {
+        taskResult.status = "SERVER_TASK_NOT_IN_WORK";
+        taskResult.error = "Server status: " + serverTask.status;
+        return taskResult;
+      }
+
+      // BEFORE status
+      if (CONFIG.VERIFY_SERVER_STATUS) {
+        const beforeResult = await optionalApiJson(
+          `/api/karg/public/v1/incoming/tasks/exec/${encodeURIComponent(task.taskId)}/readTaskInfo`,
+          "Read Task Info BEFORE"
+        );
+        taskResult.before = summarizeReadInfo(beforeResult.data);
+        if (!beforeResult.data) taskResult.beforeError = beforeResult.error;
+      }
+
+      // Actions are informational only; no action is invoked.
+      const actionsResult = await optionalApiJson(
+        `/api/karg/public/v1/examineDoc/${encodeURIComponent(task.taskId)}/actions`,
+        "ExamineDoc Actions"
+      );
+      if (actionsResult.data) {
+        taskResult.actions = {
+          examine: actionsResult.data.examine,
+          sendForExamine: actionsResult.data.sendForExamine
+        };
+      } else {
+        taskResult.actionsError = actionsResult.error;
+      }
+
+      // Attachment list
+      const attachmentPath =
+        `/api/karg/public/v1/incoming/documents/${encodeURIComponent(task.documentId)}/attachmentFiles`;
+      const attachmentData = await apiJson(attachmentPath, "Attachment Files");
+      const attachments = attachmentData?.attachmentFiles;
+
+      if (!Array.isArray(attachments)) fail("attachmentFiles array deyil.");
+      taskResult.counts.attachmentsReturned = attachments.length;
+      log("Qoşmalar:", attachments.length);
+
+      if (!attachments.length) {
+        taskResult.status = "NO_ATTACHMENTS";
+      } else {
+        const ordered = [...attachments].sort(
+          (a, b) => Number(b?.main === true) - Number(a?.main === true)
+        );
+
+        const selected = CONFIG.DOWNLOAD_ALL_ATTACHMENTS
+          ? ordered
+          : [ordered.find(x => x?.main === true) || ordered[0]];
+
+        taskResult.counts.selectedAttachments = selected.length;
+
+        const unique = [];
+        const seenFileIds = new Set();
+
+        for (const file of selected) {
+          const fileId = file?.fileId || file?.id || null;
+          const fileName = safeText(file?.name || "document.bin", 250);
+
+          if (!fileId) {
+            taskResult.files.push({
+              fileName,
+              fileId: null,
+              status: "MISSING_FILE_ID",
+              error: "Qoşma metadata-sında fileId və id yoxdur."
+            });
+            taskResult.counts.missingFileId++;
+            continue;
+          }
+
+          const normalizedId = String(fileId);
+          if (seenFileIds.has(normalizedId)) {
+            taskResult.files.push({
+              fileName,
+              fileId: normalizedId,
+              status: "DUPLICATE_ATTACHMENT_SKIPPED"
+            });
+            taskResult.counts.duplicateSkipped++;
+            continue;
+          }
+
+          seenFileIds.add(normalizedId);
+          unique.push({ ...file, fileId: normalizedId, name: fileName });
+        }
+
+        for (const file of unique) {
+          if (CONFIG.SKIP_CONFIDENTIAL && file.confidential === true) {
+            taskResult.files.push({
+              fileName: file.name,
+              fileId: file.fileId,
+              main: file.main === true,
+              confidential: true,
+              status: "CONFIDENTIAL_SKIPPED"
+            });
+            taskResult.counts.confidentialSkipped++;
+            continue;
+          }
+
+          try {
+            const fileUrl = new URL("/api/file-storage/public/v2/file", location.origin);
+            fileUrl.searchParams.set("fileId", file.fileId);
+
+            log("Fayl alınır:", file.name, file.fileId);
+            const fileResponse = await apiGet(
+              fileUrl.pathname + fileUrl.search,
+              "*/*",
+              { "X-Task-Id": task.taskId }
+            );
+
+            if (!fileResponse.ok) fail(`File Storage HTTP ${fileResponse.status}`);
+
+            const contentType = fileResponse.headers.get("content-type") || "";
+            if (/application\/json|\+json|text\/html/i.test(contentType)) {
+              fail("Fayl əvəzinə JSON/HTML cavabı alındı: " + contentType);
+            }
+
+            const blob = await fileResponse.blob();
+            if (!blob.size) fail("Fayl boşdur.");
+            if (blob.size > CONFIG.MAX_FILE_SIZE_BYTES) {
+              fail(`Fayl ölçüsü ${CONFIG.MAX_FILE_SIZE_BYTES} bayt limitini keçir.`);
+            }
+
+            const dispositionName = getDispositionFileName(
+              fileResponse.headers.get("content-disposition")
+            );
+            const fileName = sanitizeFileName(file.name || dispositionName || file.fileId);
+
+            const verification = await inspectFile(blob, fileName);
+
+            if (verification.valid === false) {
+              fail("Fayl bütövlüyü/imza yoxlamasından keçmədi: " +
+                (verification.error || verification.signature?.error || verification.type || "INVALID"));
+            }
+
+            if (
+              verification.type === "BDOC" &&
+              CONFIG.REQUIRE_BDOC_SIGNATURE_VERIFICATION &&
+              verification.cryptoSignatureVerified !== true
+            ) {
+              fail("BDOC RSA imzası tam təsdiqlənmədi; fayl endirilmədi.");
+            }
+
+            if (verification.valid === null) taskResult.counts.unverified++;
+
+            await triggerDownload(blob, fileName);
+
+            taskResult.files.push({
+              fileName,
+              fileId: file.fileId,
+              main: file.main === true,
+              confidential: file.confidential === true,
+              contentType,
+              size: blob.size,
+              verification,
+              sha256: bytesToHex(await digestBytes(new Uint8Array(await blob.arrayBuffer()), "SHA-256")),
+              status: "DOWNLOAD_TRIGGERED"
+            });
+            taskResult.counts.downloadTriggered++;
+            log("FAYL UĞURLU:", fileName, blob.size, "byte");
+          } catch (fileError) {
+            taskResult.files.push({
+              fileName: file.name,
+              fileId: file.fileId,
+              status: "FILE_ERROR",
+              error: fileError.message
+            });
+            taskResult.counts.failed++;
+            warn("FAYL XƏTASI:", file.name, fileError.message);
+          }
+
+          await delay(450);
+        }
+      }
+
+      // AFTER status (GET only). This is kept separate from file download outcome.
+      if (CONFIG.VERIFY_SERVER_STATUS) {
+        const afterResult = await optionalApiJson(
+          `/api/karg/public/v1/incoming/tasks/exec/${encodeURIComponent(task.taskId)}/readTaskInfo`,
+          "Read Task Info AFTER"
+        );
+        taskResult.after = summarizeReadInfo(afterResult.data);
+        if (!afterResult.data) taskResult.afterError = afterResult.error;
+      }
+
+      taskResult.serverDownloaded = taskResult.after?.downloaded ?? null;
+      taskResult.isRead = taskResult.after?.isRead ?? taskResult.before?.isRead ?? null;
+      taskResult.serverDownloadedState = compareServerDownloaded(taskResult.before, taskResult.after);
+
+      const downloaded = taskResult.counts.downloadTriggered;
+      const failed = taskResult.counts.failed + taskResult.counts.missingFileId;
+      const skipped = taskResult.counts.confidentialSkipped + taskResult.counts.duplicateSkipped;
+
+      if (taskResult.status !== "NO_ATTACHMENTS") {
+        if (downloaded > 0 && failed > 0) {
+          taskResult.status = "PARTIAL_DOWNLOAD";
+        } else if (downloaded > 0 && skipped > 0) {
+          taskResult.status = "FILES_DOWNLOADED_WITH_SKIPS";
+        } else if (downloaded > 0) {
+          taskResult.status = "FILES_DOWNLOADED";
+        } else if (failed > 0) {
+          taskResult.status = "DOWNLOAD_FAILED";
+        } else if (skipped > 0) {
+          taskResult.status = "NO_DOWNLOAD_CONFIDENTIAL_OR_DUPLICATE_SKIPS";
+        } else {
+          taskResult.status = "NO_DOWNLOADABLE_FILES";
+        }
+      }
+
+      log("SERVER STATUS COMPARISON:", {
+        beforeDownloaded: taskResult.before?.downloaded,
+        afterDownloaded: taskResult.after?.downloaded,
+        downloadedState: taskResult.serverDownloadedState,
+        beforeIsRead: taskResult.before?.isRead,
+        afterIsRead: taskResult.after?.isRead
+      });
+
+    } catch (error) {
+      taskResult.status = "TASK_ERROR";
+      taskResult.error = error.message;
+      console.error(TAG, "TASK ERROR:", error);
+    }
+
+    return taskResult;
+  }
+
+  // ------------------------------------------------------------
+  // 12. MAIN EXECUTION
+  // ------------------------------------------------------------
+
+  log("KARG V3 BAŞLADI");
+  log("Tənzimləmələr:", CONFIG);
+  log("TƏHLÜKƏSİZLİK: yalnız GET sorğuları; POST/PUT/PATCH/DELETE yoxdur.");
+  log("markAsRead, viewedByDocument, təsdiq və imzalama çağırılmır.");
+
+  for (const task of tasks) {
+    if (processedTasks.has(task.taskId)) continue;
+    processedTasks.add(task.taskId);
+    const result = await processTask(task);
+    taskResults.push(result);
+    await delay(CONFIG.TASK_DELAY_MS);
+  }
+
+  // ------------------------------------------------------------
+  // 13. FINAL REPORT
+  // ------------------------------------------------------------
+
+  const allFiles = taskResults.flatMap(task =>
+    task.files.map(file => ({ title: task.title, taskId: task.taskId, ...file }))
+  );
+
+  const summary = {
+    processedTasks: taskResults.length,
+    filesDownloadedTriggered: allFiles.filter(x => x.status === "DOWNLOAD_TRIGGERED").length,
+    fileErrors: allFiles.filter(x => x.status === "FILE_ERROR").length,
+    missingFileId: allFiles.filter(x => x.status === "MISSING_FILE_ID").length,
+    confidentialSkipped: allFiles.filter(x => x.status === "CONFIDENTIAL_SKIPPED").length,
+    duplicateSkipped: allFiles.filter(x => x.status === "DUPLICATE_ATTACHMENT_SKIPPED").length,
+    alreadyDownloadedBeforeRun: taskResults.filter(x => x.serverDownloadedState === "ALREADY_DOWNLOADED_BEFORE_RUN").length,
+    serverFlagChangedToTrue: taskResults.filter(x => x.serverDownloadedState === "CHANGED_TO_TRUE_DURING_RUN").length,
+    serverFlagStillFalse: taskResults.filter(x => x.serverDownloadedState === "STILL_FALSE_AFTER_RUN").length,
+    serverStatusUnknown: taskResults.filter(x => x.serverDownloadedState === "SERVER_STATUS_UNKNOWN").length
+  };
+
+  const run = {
+    version: "KARG V3",
+    startedAt,
+    completedAt: new Date().toISOString(),
+    config: { ...CONFIG },
+    safety: {
+      networkMethodsUsed: ["GET"],
+      markAsReadCalled: false,
+      viewedByDocumentCalled: false,
+      approvalOrSigningCalled: false,
+      serverMutationIntended: false
+    },
+    summary,
+    results: taskResults
+  };
+
+  window.documentDownloadResults = taskResults;
+  window.__KARG_V3_RUN__ = run;
+
+  console.log("");
+  console.log("==========================================");
+  console.log("KARG V3 — EMAL TAMAMLANDI");
+  console.log("==========================================");
+
+  console.table(taskResults.map(task => ({
+    title: task.title,
+    documentId: task.documentId,
+    taskId: task.taskId,
+    beforeDownloaded: task.before?.downloaded,
+    afterDownloaded: task.after?.downloaded,
+    serverDownloadedState: task.serverDownloadedState,
+    isRead: task.isRead,
+    downloaded: task.counts.downloadTriggered,
+    failed: task.counts.failed,
+    confidentialSkipped: task.counts.confidentialSkipped,
+    missingFileId: task.counts.missingFileId,
+    status: task.status,
+    error: task.error || null
+  })));
+
+  console.log("========== FILE RESULTS ==========");
+  console.table(allFiles.map(file => ({
+    title: file.title,
+    fileName: file.fileName,
+    fileId: file.fileId,
+    size: file.size,
+    format: file.verification?.type || null,
+    integrity: file.verification?.valid ?? null,
+    rsaSignature: file.verification?.signature?.rsaSignatureVerified ?? null,
+    certKeyMatch: file.verification?.signature?.certificatePublicKeyMatchesRSAKeyValue ?? null,
+    status: file.status,
+    error: file.error || null
+  })));
+
+  console.log("========== SUMMARY ==========");
+  console.table([summary]);
+  log("Tam hesabat: window.__KARG_V3_RUN__");
+  log("Task nəticələri: window.documentDownloadResults");
+  log("KARG V3 işi bitirdi.");
+
+})();

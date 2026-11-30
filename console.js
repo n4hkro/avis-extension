@@ -4,15 +4,15 @@
   // ============================================================
   // AVIS INFORMATION-NOTICE POLICY
   //
-  // Only a notice whose own action menu contains exactly ONE visible
-  // actionable control, and that control is the exact enabled
-  // "Tanış oldum" button, is eligible.
+  // A notice is eligible whenever its own action menu contains an exact,
+  // visible, enabled, task-specific "Tanış oldum" button.
+  // Other actions in the same menu do NOT make it ineligible; they are
+  // simply ignored and are NEVER clicked by this script.
   //
   // The script handles notices ONE AT A TIME, in table order:
-  //   1. Select one notice and inspect only its own action menu.
-  //   2. Skip it without downloads if the menu has another action,
-  //      or if "Tanış oldum" is missing, hidden, disabled or ambiguous.
-  //   3. Download and verify every attachment for that notice.
+  //   1. Inspect each notice's own action menu.
+  //   2. If "Tanış oldum" is absent/hidden/disabled/ambiguous, skip it.
+  //   3. If present, download and verify every attachment for that notice.
   //   4. Wait until AVIS reports downloaded=true on the server.
   //   5. Click "Tanış oldum", then click "Qəbul" only in its own dialog.
   //   6. Wait until AVIS confirms isRead=true before starting the next.
@@ -23,12 +23,12 @@
   // ============================================================
 
   const SAFETY_POLICY = Object.freeze({
-    MODE: "SEQUENTIAL_INFORMATION_NOTICES_WITH_ONLY_TANIS_OLDUM_ACTION",
+    MODE: "SEQUENTIAL_NOTICES_WHERE_MENU_CONTAINS_TANIS_OLDUM",
     READ_MENU_TEST_ID: "action-buttons-dropdown-menu",
     CONFIRMED_INTDOC_READ_TEST_ID: "apps.documents.internal.intDocExamine.read",
     REQUIRED_READ_BUTTON_TEXT: "Tanış oldum",
     READ_BUTTON_MUST_BE_VISIBLE_ENABLED_AND_TASK_SPECIFIC: true,
-    MENU_MUST_CONTAIN_EXACTLY_ONE_ACTION: true,
+    MENU_MUST_CONTAIN_TANIS_OLDUM_ACTION: true,
     PROCESS_ONE_NOTICE_TO_COMPLETION_BEFORE_NEXT: true,
     REQUIRE_SERVER_DOWNLOADED_TRUE_BEFORE_READ: true,
     REQUIRE_SERVER_IS_READ_TRUE_BEFORE_NEXT: true,
@@ -52,7 +52,7 @@
 
   // ============================================================
   // KARG AUTOMATION V3 — attachment inspection utility
-  // Runs sequentially only for notices whose sole menu action is Tanış oldum.
+  // Runs sequentially for every notice whose menu contains Tanış oldum.
   // ============================================================
 
   const CONFIG = {
@@ -1325,7 +1325,7 @@
 
   function findExactReadButtons(task) {
     // The active row menu is shared by the portal. Resolve exactly one
-    // visible menu root and count its actual leaf action controls.
+    // visible menu root, then inspect its individual actionable entries.
     const menuRoots = [
       ...document.querySelectorAll(
         '[data-testid="action-buttons-dropdown-menu"].action-buttons-dropdown-menu'
@@ -1339,54 +1339,55 @@
     const candidates = [...menuRoot.querySelectorAll(selector)]
       .filter(isVisibleElement);
 
-    // A menu item may wrap a real button. Count the innermost actionable
-    // controls so one wrapped item is not mistaken for two separate actions.
+    // A menu item may wrap a real button. Keep the innermost controls to
+    // avoid treating one wrapped action as multiple entries.
     const actions = candidates.filter(element =>
       !candidates.some(other =>
         other !== element && element.contains(other)
       )
     );
 
-    // Informational notices are the ONLY target: their menu must contain
-    // exactly one actionable control, and it must be "Tanış oldum".
-    if (actions.length !== 1) return [];
+    // IMPORTANT: other menu actions are allowed. We only look for the
+    // exact "Tanış oldum" entry and ignore every other action.
+    const readButtons = actions.filter(button => {
+      if (normalizedText(button) !== SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT) {
+        return false;
+      }
+      if (button.disabled || button.getAttribute("aria-disabled") === "true") {
+        return false;
+      }
 
-    const button = actions[0];
-    if (normalizedText(button) !== SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT) {
-      return [];
-    }
-    if (button.disabled || button.getAttribute("aria-disabled") === "true") {
-      return [];
-    }
+      const testId = button.getAttribute("data-testid") ||
+        button.closest("[data-testid]")?.getAttribute("data-testid") || "";
+      const role = button.getAttribute("data-role") ||
+        button.getAttribute("role") ||
+        button.closest("[data-role]")?.getAttribute("data-role") || "";
 
-    const testId = button.getAttribute("data-testid") ||
-      button.closest("[data-testid]")?.getAttribute("data-testid") || "";
-    const role = button.getAttribute("data-role") ||
-      button.getAttribute("role") ||
-      button.closest("[data-role]")?.getAttribute("data-role") || "";
+      const roleText = String(role).toLocaleLowerCase("en");
+      const testIdText = String(testId).toLocaleLowerCase("en");
 
-    const roleText = String(role).toLocaleLowerCase("en");
-    const testIdText = String(testId).toLocaleLowerCase("en");
+      const confirmedIntDocRead =
+        task.taskType === "IntDocExamine" &&
+        testId === "apps.documents.internal.intDocExamine.read" &&
+        role === "IntDocExamine";
 
-    const confirmedIntDocRead =
-      task.taskType === "IntDocExamine" &&
-      testId === "apps.documents.internal.intDocExamine.read" &&
-      role === "IntDocExamine";
+      const roleMatchesTask = role === task.taskType;
+      const roleSignalsRead = /(read|examine|acquaint|familiar|viewtaskread)/i.test(roleText);
+      const testIdSignalsRead = /(^|[._-])read($|[._-])/i.test(testIdText) ||
+        /\\.read$/i.test(testIdText) ||
+        /\\.btn\\.read$/i.test(testIdText);
 
-    const roleMatchesTask = role === task.taskType;
-    const roleSignalsRead = /(read|examine|acquaint|familiar|viewtaskread)/i.test(roleText);
-    const testIdSignalsRead = /(^|[._-])read($|[._-])/i.test(testIdText) ||
-      /\.read$/i.test(testIdText) ||
-      /\.btn\.read$/i.test(testIdText);
+      return Boolean(
+        confirmedIntDocRead ||
+        roleMatchesTask ||
+        roleSignalsRead ||
+        testIdSignalsRead
+      );
+    });
 
-    const hasTaskReadIdentity = Boolean(
-      confirmedIntDocRead ||
-      roleMatchesTask ||
-      roleSignalsRead ||
-      testIdSignalsRead
-    );
-
-    return hasTaskReadIdentity ? [button] : [];
+    // If no exact task-specific read action exists, skip this notice.
+    // Multiple matching entries are ambiguous, so fail closed.
+    return readButtons.length === 1 ? readButtons : [];
   }
 
   async function waitForExactReadButtons(task, timeoutMs = 1800) {
@@ -1986,7 +1987,7 @@
   log("AVIS V7 BAŞLADI");
   log("Tənzimləmələr:", CONFIG);
   log("SAFETY POLICY:", SAFETY_POLICY);
-  log('Yalnız menyusunda TƏK düymə kimi "Tanış oldum" olan bildirişlər emal edilir.');
+  log('Hər bildiriş yoxlanılır: menyusunda "Tanış oldum" varsa emal edilir, yoxdursa ötürülür. Menyudakı digər düymələrə toxunulmur.');
   log("Ardıcıllıq: bir bildiriş → bütün fayllar → server downloaded=true → Tanış oldum → Qəbul → server isRead=true → növbəti bildiriş.");
   log("Uyğun bildirişdə xəta olarsa, sonrakı bildirişə keçid dayandırılır.");
 
@@ -2015,7 +2016,7 @@
       "YOXLAMA:",
       task.taskType,
       task.taskId,
-      check.eligible ? "TƏK TANIS_OLDUM DÜYMƏSİ VAR" : "SKIP: " + check.reason
+      check.eligible ? "TANIS_OLDUM VAR — EMAL EDİLİR" : "SKIP: " + check.reason
     );
 
     if (!check.eligible) {

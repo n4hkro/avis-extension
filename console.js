@@ -1485,34 +1485,124 @@
   }
 
   async function clickReadConfirmationIfPresent() {
-    const dialogs = [...document.querySelectorAll(
-      '[role="dialog"],[aria-modal="true"],.ant-modal,.MuiDialog-root'
-    )].filter(isVisibleElement);
+    const acceptedLabels = new Set(["qəbul", "qəbul et"]);
+    const cancelLabels = new Set(["imtina et", "imtina", "ləğv et"]);
 
-    const dialog = dialogs.find(element => /tanış/i.test(normalizedText(element)));
-    if (!dialog) return { required: false, clicked: false };
-
-    const validLabels = new Set(["qəbul", "qəbul et", "təsdiq et"]);
-    const buttons = [...dialog.querySelectorAll(
-      'button,[role="button"],[role="menuitem"]'
-    )].filter(element =>
+    const getVisibleButtons = root => [
+      ...root.querySelectorAll('button,[role="button"],[role="menuitem"]')
+    ].filter(element =>
       isVisibleElement(element) &&
       !element.disabled &&
-      element.getAttribute("aria-disabled") !== "true" &&
-      validLabels.has(normalizedText(element).toLocaleLowerCase("az"))
+      element.getAttribute("aria-disabled") !== "true"
     );
 
-    if (buttons.length !== 1) {
+    const started = Date.now();
+    let sawReadDialog = false;
+    let lastDiagnostics = null;
+
+    // AVIS renders this as a custom VIS modal rather than always using
+    // role=dialog / aria-modal. Locate the accept button and walk upwards
+    // until the same smallest container also contains the modal title and
+    // the explicit cancel button. This prevents clicking unrelated "Qəbul".
+    while (Date.now() - started < 2200) {
+      const acceptButtons = getVisibleButtons(document)
+        .filter(element =>
+          acceptedLabels.has(normalizedText(element).toLocaleLowerCase("az"))
+        );
+
+      for (const acceptButton of acceptButtons) {
+        let container = acceptButton.parentElement;
+
+        for (let depth = 0; container && depth < 12; depth++, container = container.parentElement) {
+          const containerText = normalizedText(container).toLocaleLowerCase("az");
+          const buttons = getVisibleButtons(container);
+
+          const cancelButtons = buttons.filter(element =>
+            cancelLabels.has(normalizedText(element).toLocaleLowerCase("az"))
+          );
+
+          const localAcceptButtons = buttons.filter(element =>
+            acceptedLabels.has(normalizedText(element).toLocaleLowerCase("az"))
+          );
+
+          const hasReadTitle = containerText.includes("tanış oldum");
+          const hasCancel = cancelButtons.length === 1;
+          const hasSingleAccept = localAcceptButtons.length === 1 &&
+            localAcceptButtons[0] === acceptButton;
+
+          if (hasReadTitle) sawReadDialog = true;
+
+          if (hasReadTitle && hasCancel && hasSingleAccept) {
+            const modalSelectors = [
+              '[role="dialog"]',
+              '[aria-modal="true"]',
+              '[class*="modal" i]',
+              '[class*="drawer" i]'
+            ];
+
+            const modalRoot = container.closest(modalSelectors.join(",")) || container;
+            const modalButtons = getVisibleButtons(modalRoot);
+            const finalAccepts = modalButtons.filter(element =>
+              acceptedLabels.has(normalizedText(element).toLocaleLowerCase("az"))
+            );
+            const finalCancels = modalButtons.filter(element =>
+              cancelLabels.has(normalizedText(element).toLocaleLowerCase("az"))
+            );
+
+            if (
+              normalizedText(modalRoot).toLocaleLowerCase("az").includes("tanış oldum") &&
+              finalAccepts.length === 1 &&
+              finalCancels.length === 1 &&
+              finalAccepts[0] === acceptButton
+            ) {
+              const metadata = {
+                titleDetected: true,
+                acceptText: normalizedText(acceptButton),
+                cancelText: normalizedText(finalCancels[0]),
+                modalTag: modalRoot.tagName,
+                modalTestId: modalRoot.getAttribute("data-testid") || null,
+                modalClass: String(modalRoot.className || "").slice(0, 180)
+              };
+
+              acceptButton.click();
+              await delay(450);
+
+              return {
+                required: true,
+                clicked: true,
+                button: metadata
+              };
+            }
+          }
+        }
+      }
+
+      lastDiagnostics = {
+        visibleAcceptButtons: acceptButtons.map(element => ({
+          text: normalizedText(element),
+          testId: element.getAttribute("data-testid"),
+          role: element.getAttribute("role")
+        })),
+        sawReadDialog
+      };
+
+      await delay(100);
+    }
+
+    if (sawReadDialog || lastDiagnostics?.visibleAcceptButtons?.length) {
       return {
         required: true,
         clicked: false,
-        reason: 'Tanış oldum dialoqunda tək "Qəbul" düyməsi tapılmadı.'
+        reason: '"Tanış oldum" modalında yalnız həmin modalın özünə aid "Qəbul" və "İmtina et" düymələri cütü tapılmadı.',
+        diagnostics: lastDiagnostics
       };
     }
 
-    buttons[0].click();
-    await delay(300);
-    return { required: true, clicked: true };
+    return {
+      required: false,
+      clicked: false,
+      reason: "Tanış oldum təsdiq modalı görünmədi."
+    };
   }
 
   async function preflightTask(task) {

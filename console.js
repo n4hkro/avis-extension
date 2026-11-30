@@ -35,7 +35,9 @@
   // ============================================================
 
   const SAFETY_POLICY = Object.freeze({
-    MODE: "ALL_TASK_TYPES_WITH_TASK_SPECIFIC_READ_BUTTON",
+    MODE: "ALL_TASK_TYPES_WITH_VISIBLE_MENU_SCOPED_TASK_SPECIFIC_READ_BUTTON",
+    READ_MENU_TEST_ID: "action-buttons-dropdown-menu",
+    CONFIRMED_INTDOC_READ_TEST_ID: "apps.documents.internal.intDocExamine.read",
     REQUIRED_READ_BUTTON_TEXT: "Tanış oldum",
     READ_BUTTON_MUST_BE_VISIBLE_ENABLED_AND_TASK_SPECIFIC: true,
     IF_BUTTON_MISSING: "SKIP_WITHOUT_DOWNLOAD_OR_MUTATION",
@@ -91,7 +93,7 @@
     URL_REVOKE_DELAY_MS: 60000
   };
 
-  const TAG = "[AVIS V5]";
+  const TAG = "[AVIS V6]";
   const startedAt = new Date().toISOString();
   const taskResults = [];
   const processedTasks = new Set();
@@ -1284,8 +1286,21 @@
   }
 
   function findExactReadButtons(task) {
-    const candidates = [
+    // AVIS renders each row's action menu inside this shared dropdown root.
+    // Scope the search to the one visible menu opened for the selected row;
+    // never match a stale or unrelated "Tanış oldum" button elsewhere.
+    const menuRoots = [
       ...document.querySelectorAll(
+        '[data-testid="action-buttons-dropdown-menu"].action-buttons-dropdown-menu'
+      )
+    ].filter(isVisibleElement);
+
+    // Fail closed when the active menu cannot be identified uniquely.
+    if (menuRoots.length !== 1) return [];
+
+    const menuRoot = menuRoots[0];
+    const candidates = [
+      ...menuRoot.querySelectorAll(
         'button,[role="button"],[role="menuitem"]'
       )
     ];
@@ -1308,16 +1323,29 @@
       const roleText = String(role).toLocaleLowerCase("en");
       const testIdText = String(testId).toLocaleLowerCase("en");
 
+      // Confirmed from the live IntDocExamine action menu:
+      // role="IntDocExamine" and
+      // data-testid="apps.documents.internal.intDocExamine.read".
+      const confirmedIntDocRead =
+        task.taskType === "IntDocExamine" &&
+        testId === "apps.documents.internal.intDocExamine.read" &&
+        role === "IntDocExamine";
+
       const roleMatchesTask = role === task.taskType;
       const roleSignalsRead = /(read|examine|acquaint|familiar|viewtaskread)/i.test(roleText);
       const testIdSignalsRead = /(^|[._-])read($|[._-])/i.test(testIdText) ||
         /\.read$/i.test(testIdText) ||
         /\.btn\.read$/i.test(testIdText);
 
-      // Button text alone is insufficient. Require a task-specific role
-      // or a read-related role/test ID, in addition to the selected row's
-      // own action menu having been opened by locateTaskReadButton().
-      return Boolean(roleMatchesTask || roleSignalsRead || testIdSignalsRead);
+      // Exact text plus a task/read identity is mandatory. The explicit
+      // IntDocExamine signature is recorded above; other task types keep
+      // their observed role/test-ID variants.
+      return Boolean(
+        confirmedIntDocRead ||
+        roleMatchesTask ||
+        roleSignalsRead ||
+        testIdSignalsRead
+      );
     });
   }
 
@@ -1341,6 +1369,9 @@
       role: button.getAttribute("data-role") ||
         button.getAttribute("role") ||
         button.closest("[data-role]")?.getAttribute("data-role") || null,
+      menuTestId: button.closest(
+        '[data-testid="action-buttons-dropdown-menu"]'
+      )?.getAttribute("data-testid") || null,
       disabled: Boolean(
         button.disabled || button.getAttribute("aria-disabled") === "true"
       )
@@ -1878,7 +1909,7 @@
   // 12. MAIN EXECUTION — ALL NOTICE TYPES WITH A READ BUTTON
   // ------------------------------------------------------------
 
-  log("AVIS V5 BAŞLADI");
+  log("AVIS V6 BAŞLADI");
   log("Tənzimləmələr:", CONFIG);
   log("SAFETY POLICY:", SAFETY_POLICY);
   log("Task type məhdudiyyəti yoxdur; yalnız öz menyusunda aktiv Tanış oldum düyməsi olan bildirişlər emal edilir.");
@@ -1965,7 +1996,7 @@
   };
 
   const run = {
-    version: "AVIS V5 — ALL NOTICE TYPES / EXACT TANIS OLDUM BUTTON GATE",
+    version: "AVIS V6 — ALL NOTICE TYPES / EXACT TANIS OLDUM BUTTON GATE",
     startedAt,
     completedAt: new Date().toISOString(),
     config: { ...CONFIG },
@@ -1990,11 +2021,12 @@
   };
 
   window.documentDownloadResults = taskResults;
-  window.__KARG_V3_RUN__ = run;
+  window.__KARG_V3_RUN__ = run; // Backward-compatible alias
+  window.__AVIS_V6_RUN__ = run;
 
   console.log("");
   console.log("==========================================");
-  console.log("AVIS V5 — EMAL TAMAMLANDI");
+  console.log("AVIS V6 — EMAL TAMAMLANDI");
   console.log("==========================================");
 
   console.table(taskResults.map(task => ({
@@ -2031,6 +2063,6 @@
   console.table([summary]);
   log("Tam hesabat: window.__KARG_V3_RUN__");
   log("Task nəticələri: window.documentDownloadResults");
-  log("AVIS V5 işi bitirdi.");
+  log("AVIS V6 işi bitirdi.");
 
 })();

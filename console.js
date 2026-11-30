@@ -1278,31 +1278,25 @@
   }
 
   function findExactReadButtons(task) {
-    // Only these two exact UI identifiers are accepted. The first is
-    // confirmed by the current OutDocExamine DOM; the second is the
-    // previously observed incoming-document control.
     const allowedTestIds = new Set([
       "apps.tasks.internalDocumentProcessing.examineDoc.read",
       "apps.documents.incoming.header.examineDoc.btn.read"
     ]);
 
-    const candidates = new Set();
+    const candidates = [
+      ...document.querySelectorAll(
+        'button,[role="button"],[role="menuitem"]'
+      )
+    ];
 
-    for (const element of document.querySelectorAll("[data-testid]")) {
-      const testId = element.getAttribute("data-testid");
-      if (!allowedTestIds.has(testId)) continue;
-
-      const clickable = element.matches('button,[role="button"],[role="menuitem"]')
-        ? element
-        : element.closest('button,[role="button"],[role="menuitem"]');
-
-      if (clickable) candidates.add(clickable);
-    }
-
-    return [...candidates].filter(button => {
+    return candidates.filter(button => {
       if (!isVisibleElement(button)) return false;
-      if (normalizedText(button) !== SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT) return false;
-      if (button.disabled || button.getAttribute("aria-disabled") === "true") return false;
+      if (normalizedText(button) !== SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT) {
+        return false;
+      }
+      if (button.disabled || button.getAttribute("aria-disabled") === "true") {
+        return false;
+      }
 
       const testId = button.getAttribute("data-testid") ||
         button.closest("[data-testid]")?.getAttribute("data-testid") || null;
@@ -1312,9 +1306,10 @@
 
       if (!allowedTestIds.has(testId)) return false;
 
-      // OutDocExamine uses the task type itself as its role. The legacy
-      // incoming control uses ViewTaskReadDocument for ExamineDoc tasks.
-      const roleMatchesTask = role === task.taskType ||
+      // The current outgoing-task UI uses role=OutDocExamine.
+      // The legacy incoming-task UI uses ViewTaskReadDocument.
+      const roleMatchesTask =
+        role === task.taskType ||
         (
           testId === "apps.documents.incoming.header.examineDoc.btn.read" &&
           role === "ViewTaskReadDocument" &&
@@ -1323,6 +1318,18 @@
 
       return roleMatchesTask;
     });
+  }
+
+  async function waitForExactReadButtons(task, timeoutMs = 1800) {
+    const started = Date.now();
+
+    while (Date.now() - started < timeoutMs) {
+      const buttons = findExactReadButtons(task);
+      if (buttons.length) return buttons;
+      await delay(100);
+    }
+
+    return findExactReadButtons(task);
   }
 
   function buttonMetadata(button) {
@@ -1340,9 +1347,11 @@
   }
 
   function findActionMenuTriggers(row) {
-    // The trigger must belong to this task's own table row.
-    // Do not fall back to unrelated/global dropdowns.
     if (!row) return [];
+
+    const taskRow = row.matches?.("tr,[role='row']")
+      ? row
+      : (row.closest?.("tr,[role='row']") || row);
 
     const selector = [
       'button[data-testid="getDropdownIcon"]',
@@ -1359,9 +1368,18 @@
       'button[title*="more" i]'
     ].join(",");
 
-    return [...new Set(
-      [...row.querySelectorAll(selector)].filter(isVisibleElement)
-    )];
+    // Prefer the task's fixed-right Actions cell, not another dropdown
+    // elsewhere in the table or page.
+    const actionsCell = taskRow.querySelector('[data-testid^="actions-"]');
+    const scopes = actionsCell ? [actionsCell, taskRow] : [taskRow];
+
+    for (const scope of scopes) {
+      const matches = [...scope.querySelectorAll(selector)]
+        .filter(isVisibleElement);
+      if (matches.length) return [...new Set(matches)];
+    }
+
+    return [];
   }
 
   async function locateTaskReadButton(task) {
@@ -1378,7 +1396,8 @@
       };
     }
 
-    let buttons = findExactReadButtons(task);
+    // First check whether the task's own action menu is already open.
+    let buttons = await waitForExactReadButtons(task, 150);
 
     if (buttons.length === 0) {
       const row = findTaskRow(task);
@@ -1388,33 +1407,53 @@
         return {
           button: null,
           reason: triggers.length === 0
-            ? "Bu tapşırıq sətrində getDropdownIcon açarı tapılmadı."
-            : "Bu tapşırıq sətrində birdən çox əməliyyat menyusu açarı tapıldı."
+            ? "Bu tapşırığın Əməliyyatlar sütununda menyu açarı tapılmadı."
+            : "Bu tapşırığın sətrində birdən çox menyu açarı tapıldı."
         };
       }
 
+      const trigger = triggers[0];
       if (
-        triggers[0].disabled ||
-        triggers[0].getAttribute("aria-disabled") === "true"
+        trigger.disabled ||
+        trigger.getAttribute("aria-disabled") === "true"
       ) {
         return {
           button: null,
-          reason: "Əməliyyat menyusu deaktivdir."
+          reason: "Bu tapşırığın əməliyyat menyusu deaktivdir."
         };
       }
 
-      triggers[0].click();
-      await delay(250);
+      trigger.click();
 
-      buttons = findExactReadButtons(task);
+      // The dropdown content can be rendered asynchronously in a portal.
+      // Wait for the exact task-specific "Tanış oldum" item instead of
+      // checking only once after a short fixed delay.
+      buttons = await waitForExactReadButtons(task, 1800);
     }
 
     if (buttons.length !== 1) {
+      const visibleReadLabels = [
+        ...document.querySelectorAll('button,[role="button"],[role="menuitem"]')
+      ]
+        .filter(isVisibleElement)
+        .filter(element =>
+          /tanış\s*oldum/i.test(normalizedText(element))
+        )
+        .map(element => ({
+          text: normalizedText(element),
+          testId: element.getAttribute("data-testid") ||
+            element.closest("[data-testid]")?.getAttribute("data-testid") || null,
+          role: element.getAttribute("data-role") ||
+            element.getAttribute("role") ||
+            element.closest("[data-role]")?.getAttribute("data-role") || null
+        }));
+
       return {
         button: null,
         reason: buttons.length === 0
-          ? '"Tanış oldum" düyməsi bu tapşırıq üçün görünmür.'
-          : '"Tanış oldum" düyməsi qeyri-müəyyəndir.'
+          ? '"Tanış oldum" menyuda göründü, lakin onun testId/role atributları uyğun gəlmədi.'
+          : '"Tanış oldum" düyməsi qeyri-müəyyəndir.',
+        diagnostics: visibleReadLabels
       };
     }
 
@@ -1422,19 +1461,12 @@
 
     if (
       metadata.text !== SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT ||
-      metadata.disabled ||
-      !(
-        metadata.role === task.taskType ||
-        (
-          metadata.testId === "apps.documents.incoming.header.examineDoc.btn.read" &&
-          metadata.role === "ViewTaskReadDocument" &&
-          ["ExamineDoc", "IntDocExamine"].includes(task.taskType)
-        )
-      )
+      metadata.disabled
     ) {
       return {
         button: null,
-        reason: '"Tanış oldum" düyməsinin atributları bu tapşırığa uyğun deyil.'
+        reason: '"Tanış oldum" düyməsi aktiv deyil.',
+        diagnostics: metadata
       };
     }
 

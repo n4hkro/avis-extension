@@ -4,8 +4,8 @@
   // ============================================================
   // AVIS INFORMATION-NOTICE POLICY
   //
-  // A notice is eligible whenever its own action menu contains an exact,
-  // visible, enabled, task-specific "Tanış oldum" button.
+  // A notice is eligible whenever its own selected-row action menu contains
+  // an exact, visible and enabled "Tanış oldum" button.
   // Other actions in the same menu do NOT make it ineligible; they are
   // simply ignored and are NEVER clicked by this script.
   //
@@ -2042,7 +2042,7 @@
   console.table(window.__AVIS_V4_PREFLIGHT__.results);
 
   if (eligibleCount === 0) {
-    log('Heç bir bildirişin menyusunda yalnız "Tanış oldum" düyməsi tapılmadı.');
+    log('Heç bir bildirişin menyusunda "Tanış oldum" düyməsi tapılmadı.');
   }
 
   // ------------------------------------------------------------

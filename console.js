@@ -2,58 +2,30 @@
   "use strict";
 
   // ============================================================
-  // AVIS INFORMATION-NOTICE POLICY
+  // AVIS ATTACHMENT-DOWNLOAD POLICY
   //
-  // A notice is eligible whenever its own selected-row action menu contains
-  // an exact, visible and enabled "Tanış oldum" button.
-  // Other actions in the same menu do NOT make it ineligible; they are
-  // simply ignored and are NEVER clicked by this script.
+  // The script processes discovered tasks sequentially:
+  //   1. Skip tasks already marked as read by the server.
+  //   2. Download and verify every attachment for the current task.
+  //   3. Continue to the next task only after the current task's
+  //      attachment processing has completed successfully.
   //
-  // The script handles notices ONE AT A TIME, in table order:
-  //   1. Inspect each notice's own action menu.
-  //   2. If "Tanış oldum" is absent/hidden/disabled/ambiguous, skip it.
-  //   3. If present, download and verify every attachment for that notice.
-  //   4. Wait until AVIS reports downloaded=true on the server.
-  //   5. Click "Tanış oldum", then click "Qəbul" only in its own dialog.
-  //   6. Wait until AVIS confirms isRead=true before starting the next.
-  //
-  // No execution, review, approval, signature, registration or dispatch
-  // actions are ever invoked. Any failure on an eligible notice halts
-  // the queue so a later notice cannot overtake it.
+  // No task-menu or confirmation-dialog actions are performed.
   // ============================================================
 
   const SAFETY_POLICY = Object.freeze({
-    MODE: "SEQUENTIAL_NOTICES_WHERE_MENU_CONTAINS_TANIS_OLDUM",
-    READ_MENU_TEST_ID: "action-buttons-dropdown-menu",
-    CONFIRMED_INTDOC_READ_TEST_ID: "apps.documents.internal.intDocExamine.read",
-    REQUIRED_READ_BUTTON_TEXT: "Tanış oldum",
-    READ_BUTTON_MUST_BE_VISIBLE_ENABLED_AND_SCOPED_TO_SELECTED_NOTICE_MENU: true,
-    MENU_MUST_CONTAIN_TANIS_OLDUM_ACTION: true,
+    MODE: "SEQUENTIAL_ATTACHMENT_DOWNLOADS",
     PROCESS_ONE_NOTICE_TO_COMPLETION_BEFORE_NEXT: true,
-    REQUIRE_SERVER_DOWNLOADED_TRUE_BEFORE_READ: true,
-    REQUIRE_SERVER_IS_READ_TRUE_BEFORE_NEXT: true,
-    IF_BUTTON_MISSING: "SKIP_WITHOUT_DOWNLOAD_OR_MUTATION",
     PROCESS_ALL_MATCHING_NOTICES: true,
-    DOWNLOAD_ALL_ATTACHMENTS_BEFORE_ACKNOWLEDGEMENT: true,
-    VERIFY_EACH_DOWNLOAD_BEFORE_ACKNOWLEDGEMENT: true,
-    ACKNOWLEDGEMENT_METHOD: "CLICK_EXACT_VISIBLE_TANIS_OLDUM_BUTTON",
-    CONFIRMATION_METHOD: "CLICK_QEBUL_ONLY_IN_TANIS_OLDUM_DIALOG",
     NEVER_INVOKE_ACTION_KEYS: Object.freeze([
       "submitForReview", "submitForExamine", "examine",
       "sendForExamine", "approve", "sign", "register", "dispatch"
     ]),
     ENABLE_ATTACHMENT_DOWNLOADS: true,
-    ENABLE_MARK_AS_READ: true,
-    ENABLE_BULK_MARK_AS_READ: false,
     ENABLE_TASK_EXECUTION: false,
     ENABLE_APPROVAL: false,
     ENABLE_SIGNATURE: false
   });
-
-  // ============================================================
-  // KARG AUTOMATION V3 — attachment inspection utility
-  // Runs sequentially for every notice whose menu contains Tanış oldum.
-  // ============================================================
 
   const CONFIG = {
     // All eligible notices; the safety policy still gates every task
@@ -1100,21 +1072,6 @@
   // 11. ALL-TYPE TASK PROCESSING
   // ------------------------------------------------------------
 
-  function isVisibleElement(element) {
-    if (!(element instanceof Element)) return false;
-    const style = getComputedStyle(element);
-    const rect = element.getBoundingClientRect();
-    return style.display !== "none" &&
-      style.visibility !== "hidden" &&
-      Number(style.opacity || 1) !== 0 &&
-      rect.width > 0 && rect.height > 0;
-  }
-
-  function normalizedText(element) {
-    return String(element?.innerText || element?.textContent || "")
-      .replace(/\s+/g, " ").trim();
-  }
-
   function taskInfoPaths(task) {
     const internal = "/api/internal/public/v1/tasks/acquaintce/" +
       encodeURIComponent(task.taskId);
@@ -1215,422 +1172,12 @@
     };
   }
 
-  async function waitForServerRead(task) {
-    let last = { data: null, path: null, error: null };
-
-    for (let attempt = 0; attempt < CONFIG.SERVER_STATUS_POLL_ATTEMPTS; attempt++) {
-      last = await getTaskInfoOptional(task);
-
-      if (last.data?.isRead === true) {
-        return { confirmed: true, ...last, attempts: attempt + 1 };
-      }
-
-      if (attempt + 1 < CONFIG.SERVER_STATUS_POLL_ATTEMPTS) {
-        await delay(CONFIG.SERVER_STATUS_POLL_INTERVAL_MS);
-      }
-    }
-
-    return {
-      confirmed: false,
-      ...last,
-      attempts: CONFIG.SERVER_STATUS_POLL_ATTEMPTS
-    };
-  }
-
   async function getAttachmentsAny(task) {
     return apiJsonFromCandidates(
       attachmentPaths(task),
       "Attachment Files",
       data => Array.isArray(data?.attachmentFiles)
     );
-  }
-
-  function findTaskRow(task) {
-    for (const element of document.querySelectorAll("[data-row-key]")) {
-      const parts = (element.getAttribute("data-row-key") || "").split("#");
-      if (parts[2] === task.taskId) {
-        return element.closest("tr,[role='row']") || element;
-      }
-    }
-    return task.rowElement || null;
-  }
-
-  function findSelectionControl(row) {
-    return row?.querySelector?.(
-      'input[type="checkbox"],[role="checkbox"],[data-testid*="checkbox" i]'
-    ) || null;
-  }
-
-  function isControlChecked(control) {
-    if (!control) return false;
-    if ("checked" in control && control.checked === true) return true;
-    return control.getAttribute("aria-checked") === "true" ||
-      control.classList?.contains("ant-checkbox-checked") ||
-      control.classList?.contains("Mui-checked") ||
-      control.classList?.contains("is-checked");
-  }
-
-  function rowTaskId(row) {
-    const key = row?.getAttribute?.("data-row-key") ||
-      row?.closest?.("[data-row-key]")?.getAttribute?.("data-row-key") || "";
-    return key.split("#")[2] || null;
-  }
-
-  async function selectOnlyTaskRow(task) {
-    const byTask = new Map();
-
-    for (const element of document.querySelectorAll("[data-row-key]")) {
-      const id = rowTaskId(element);
-      if (!id || byTask.has(id)) continue;
-      byTask.set(id, element.closest("tr,[role='row']") || element);
-    }
-
-    const targetRow = findTaskRow(task);
-    if (!targetRow) return false;
-
-    for (const [id, row] of byTask.entries()) {
-      if (id === task.taskId) continue;
-      const control = findSelectionControl(row);
-      if (isControlChecked(control)) {
-        (control.closest("label") || control).click();
-        await delay(100);
-      }
-    }
-
-    const targetControl = findSelectionControl(targetRow);
-    if (!targetControl) {
-      const selected =
-        targetRow.getAttribute("aria-selected") === "true" ||
-        targetRow.classList.contains("selected") ||
-        targetRow.classList.contains("ant-table-row-selected");
-      if (!selected) return false;
-    } else if (!isControlChecked(targetControl)) {
-      (targetControl.closest("label") || targetControl).click();
-      await delay(150);
-    }
-
-    const selectedIds = [];
-    for (const [id, row] of byTask.entries()) {
-      const control = findSelectionControl(row);
-      const selected =
-        isControlChecked(control) ||
-        row.getAttribute("aria-selected") === "true" ||
-        row.classList.contains("selected") ||
-        row.classList.contains("ant-table-row-selected");
-      if (selected) selectedIds.push(id);
-    }
-
-    return selectedIds.length === 1 && selectedIds[0] === task.taskId;
-  }
-
-  function findExactReadButtons(task) {
-    // This menu is opened only after the requested row has been selected
-    // and its own action-menu trigger has been clicked. Therefore the menu
-    // itself scopes the lookup to the current notice.
-    const menuRoots = [
-      ...document.querySelectorAll(
-        '[data-testid="action-buttons-dropdown-menu"].action-buttons-dropdown-menu'
-      )
-    ].filter(isVisibleElement);
-
-    if (menuRoots.length !== 1) return [];
-
-    const menuRoot = menuRoots[0];
-    const selector = 'button,[role="button"],[role="menuitem"]';
-    const candidates = [...menuRoot.querySelectorAll(selector)]
-      .filter(isVisibleElement);
-
-    // A menu item may wrap a real button. Keep only the innermost control
-    // for each entry so the same label is not counted twice.
-    const actions = candidates.filter(element =>
-      !candidates.some(other =>
-        other !== element && element.contains(other)
-      )
-    );
-
-    // Other actions in this menu are perfectly acceptable. Only an exact,
-    // enabled "Tanış oldum" entry makes this notice eligible.
-    const readButtons = actions.filter(button =>
-      normalizedText(button) === SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT &&
-      !button.disabled &&
-      button.getAttribute("aria-disabled") !== "true"
-    );
-
-    // No matching button => caller skips the notice. Multiple matches are
-    // ambiguous, so fail closed rather than risk clicking the wrong entry.
-    return readButtons.length === 1 ? readButtons : [];
-  }
-  async function waitForExactReadButtons(task, timeoutMs = 1800) {
-    const started = Date.now();
-
-    while (Date.now() - started < timeoutMs) {
-      const buttons = findExactReadButtons(task);
-      if (buttons.length) return buttons;
-      await delay(100);
-    }
-
-    return findExactReadButtons(task);
-  }
-
-  function buttonMetadata(button) {
-    return {
-      text: normalizedText(button),
-      testId: button.getAttribute("data-testid") ||
-        button.closest("[data-testid]")?.getAttribute("data-testid") || null,
-      role: button.getAttribute("data-role") ||
-        button.getAttribute("role") ||
-        button.closest("[data-role]")?.getAttribute("data-role") || null,
-      menuTestId: button.closest(
-        '[data-testid="action-buttons-dropdown-menu"]'
-      )?.getAttribute("data-testid") || null,
-      disabled: Boolean(
-        button.disabled || button.getAttribute("aria-disabled") === "true"
-      )
-    };
-  }
-
-  function findActionMenuTriggers(row) {
-    if (!row) return [];
-
-    const taskRow = row.matches?.("tr,[role='row']")
-      ? row
-      : (row.closest?.("tr,[role='row']") || row);
-
-    const selector = [
-      'button[data-testid="getDropdownIcon"]',
-      'button[aria-haspopup="menu"]',
-      '[role="button"][aria-haspopup="menu"]',
-      'button[data-testid*="action" i]',
-      '[role="button"][data-testid*="action" i]',
-      'button[data-testid*="menu" i]',
-      '[role="button"][data-testid*="menu" i]',
-      'button[aria-label*="əməliyyat" i]',
-      '[role="button"][aria-label*="əməliyyat" i]',
-      'button[title*="əməliyyat" i]',
-      'button[aria-label*="more" i]',
-      'button[title*="more" i]'
-    ].join(",");
-
-    // Prefer the task's fixed-right Actions cell, not another dropdown
-    // elsewhere in the table or page.
-    const actionsCell = taskRow.querySelector('[data-testid^="actions-"]');
-    const scopes = actionsCell ? [actionsCell, taskRow] : [taskRow];
-
-    for (const scope of scopes) {
-      const matches = [...scope.querySelectorAll(selector)]
-        .filter(isVisibleElement);
-      if (matches.length) return [...new Set(matches)];
-    }
-
-    return [];
-  }
-
-  async function locateTaskReadButton(task) {
-    document.dispatchEvent(new KeyboardEvent("keydown", {
-      key: "Escape",
-      bubbles: true
-    }));
-    await delay(80);
-
-    if (!await selectOnlyTaskRow(task)) {
-      return {
-        button: null,
-        reason: "Tapşırığı cədvəldə ayrıca seçmək mümkün olmadı."
-      };
-    }
-
-    const row = findTaskRow(task);
-    const triggers = findActionMenuTriggers(row);
-
-    if (triggers.length !== 1) {
-      return {
-        button: null,
-        reason: triggers.length === 0
-          ? "Bu tapşırığın Əməliyyatlar sütununda menyu açarı tapılmadı."
-          : "Bu tapşırığın sətrində birdən çox menyu açarı tapıldı."
-      };
-    }
-
-    const trigger = triggers[0];
-    if (
-      trigger.disabled ||
-      trigger.getAttribute("aria-disabled") === "true"
-    ) {
-      return {
-        button: null,
-        reason: "Bu tapşırığın əməliyyat menyusu deaktivdir."
-      };
-    }
-
-    // Open THIS task's menu, then wait for its exact read action.
-    trigger.click();
-    const buttons = await waitForExactReadButtons(task, 1800);
-
-    if (buttons.length !== 1) {
-      const visibleReadLabels = [
-        ...document.querySelectorAll('button,[role="button"],[role="menuitem"]')
-      ]
-        .filter(isVisibleElement)
-        .filter(element =>
-          /tanış\s*oldum/i.test(normalizedText(element))
-        )
-        .map(element => ({
-          text: normalizedText(element),
-          testId: element.getAttribute("data-testid") ||
-            element.closest("[data-testid]")?.getAttribute("data-testid") || null,
-          role: element.getAttribute("data-role") ||
-            element.getAttribute("role") ||
-            element.closest("[data-role]")?.getAttribute("data-role") || null
-        }));
-
-      return {
-        button: null,
-        reason: buttons.length === 0
-          ? '"Tanış oldum" düyməsi bu tapşırıq menyusunda tapılmadı.'
-          : '"Tanış oldum" düyməsi qeyri-müəyyəndir.',
-        diagnostics: visibleReadLabels
-      };
-    }
-
-    const metadata = buttonMetadata(buttons[0]);
-
-    if (
-      metadata.text !== SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT ||
-      metadata.disabled
-    ) {
-      return {
-        button: null,
-        reason: '"Tanış oldum" düyməsi aktiv deyil.',
-        diagnostics: metadata
-      };
-    }
-
-    return {
-      button: buttons[0],
-      metadata,
-      reason: null
-    };
-  }
-
-  async function clickReadConfirmationIfPresent() {
-    const acceptedLabels = new Set(["qəbul", "qəbul et"]);
-    const cancelLabels = new Set(["imtina et", "imtina", "ləğv et"]);
-
-    const getVisibleButtons = root => [
-      ...root.querySelectorAll('button,[role="button"],[role="menuitem"]')
-    ].filter(element =>
-      isVisibleElement(element) &&
-      !element.disabled &&
-      element.getAttribute("aria-disabled") !== "true"
-    );
-
-    const started = Date.now();
-    let sawReadDialog = false;
-    let lastDiagnostics = null;
-
-    // AVIS renders this as a custom VIS modal rather than always using
-    // role=dialog / aria-modal. Locate the accept button and walk upwards
-    // until the same smallest container also contains the modal title and
-    // the explicit cancel button. This prevents clicking unrelated "Qəbul".
-    while (Date.now() - started < 2200) {
-      const acceptButtons = getVisibleButtons(document)
-        .filter(element =>
-          acceptedLabels.has(normalizedText(element).toLocaleLowerCase("az"))
-        );
-
-      for (const acceptButton of acceptButtons) {
-        let container = acceptButton.parentElement;
-
-        for (let depth = 0; container && depth < 12; depth++, container = container.parentElement) {
-          const containerText = normalizedText(container).toLocaleLowerCase("az");
-          const buttons = getVisibleButtons(container);
-
-          const cancelButtons = buttons.filter(element =>
-            cancelLabels.has(normalizedText(element).toLocaleLowerCase("az"))
-          );
-
-          const localAcceptButtons = buttons.filter(element =>
-            acceptedLabels.has(normalizedText(element).toLocaleLowerCase("az"))
-          );
-
-          const hasReadTitle = containerText.includes("tanış oldum");
-          const hasCancel = cancelButtons.length === 1;
-          const hasSingleAccept = localAcceptButtons.length === 1 &&
-            localAcceptButtons[0] === acceptButton;
-
-          if (hasReadTitle) sawReadDialog = true;
-
-          if (hasReadTitle && hasCancel && hasSingleAccept) {
-            const modalSelectors = [
-              '[role="dialog"]',
-              '[aria-modal="true"]',
-              '[class*="modal" i]',
-              '[class*="drawer" i]'
-            ];
-
-            const modalRoot = container.closest(modalSelectors.join(",")) || container;
-            const modalButtons = getVisibleButtons(modalRoot);
-            const finalAccepts = modalButtons.filter(element =>
-              acceptedLabels.has(normalizedText(element).toLocaleLowerCase("az"))
-            );
-            const finalCancels = modalButtons.filter(element =>
-              cancelLabels.has(normalizedText(element).toLocaleLowerCase("az"))
-            );
-
-            if (
-              normalizedText(modalRoot).toLocaleLowerCase("az").includes("tanış oldum") &&
-              finalAccepts.length === 1 &&
-              finalCancels.length === 1 &&
-              finalAccepts[0] === acceptButton
-            ) {
-              const metadata = {
-                titleDetected: true,
-                acceptText: normalizedText(acceptButton),
-                cancelText: normalizedText(finalCancels[0]),
-                modalTag: modalRoot.tagName,
-                modalTestId: modalRoot.getAttribute("data-testid") || null,
-                modalClass: String(modalRoot.className || "").slice(0, 180)
-              };
-
-              acceptButton.click();
-              await delay(450);
-
-              return {
-                required: true,
-                clicked: true,
-                button: metadata
-              };
-            }
-          }
-        }
-      }
-
-      lastDiagnostics = {
-        visibleAcceptButtons: acceptButtons.map(element => ({
-          text: normalizedText(element),
-          testId: element.getAttribute("data-testid"),
-          role: element.getAttribute("role")
-        })),
-        sawReadDialog
-      };
-
-      await delay(100);
-    }
-
-    if (sawReadDialog || lastDiagnostics?.visibleAcceptButtons?.length) {
-      return {
-        required: true,
-        clicked: false,
-        reason: '"Tanış oldum" modalında yalnız həmin modalın özünə aid "Qəbul" və "İmtina et" düymələri cütü tapılmadı.',
-        diagnostics: lastDiagnostics
-      };
-    }
-
-    return {
-      required: false,
-      clicked: false,
-      reason: "Tanış oldum təsdiq modalı görünmədi."
-    };
   }
 
   async function preflightTask(task) {
@@ -1645,22 +1192,10 @@
       };
     }
 
-    const action = await locateTaskReadButton(task);
-
-    if (!action.button) {
-      return {
-        task,
-        eligible: false,
-        reason: action.reason,
-        before: info.data
-      };
-    }
-
     return {
       task,
       eligible: true,
-      before: info.data,
-      buttonMetadata: action.metadata
+      before: info.data
     };
   }
 
@@ -1672,14 +1207,12 @@
       taskType: task.taskType,
       documentId: task.documentId,
       taskId: task.taskId,
-      readButton: preflight.buttonMetadata,
       before: preflight.before
         ? {
             downloaded: preflight.before.downloaded ?? null,
             isRead: preflight.before.isRead ?? null
           }
         : null,
-      after: null,
       files: [],
       counts: {
         attachmentsReturned: 0,
@@ -1692,15 +1225,13 @@
         unverified: 0
       },
       status: "PROCESSING",
-      error: null,
-      confirmation: null
+      error: null
     };
 
     log("----------------------------------------");
     log("Sənəd:", task.title);
     log("Task type:", task.taskType);
     log("Task ID:", task.taskId);
-    log('"Tanış oldum" düyməsi:', preflight.buttonMetadata);
 
     try {
       const latestBefore = await getTaskInfoOptional(task);
@@ -1864,59 +1395,13 @@
         taskResult.counts.confidentialSkipped;
 
       if (!allFilesSucceeded || incomplete > 0) {
-        taskResult.status = "DOWNLOAD_INCOMPLETE_READ_NOT_CLICKED";
+        taskResult.status = "DOWNLOAD_INCOMPLETE";
         taskResult.error =
-          "Bütün qoşmalar endirilmədiyi üçün Tanış oldum kliklənmədi.";
+          "Bütün qoşmalar uğurla endirilmədi.";
         return taskResult;
       }
 
-      // Historical V6 behavior: after all attachments finish downloading,
-      // continue directly to the task's own "Tanış oldum" menu action.
-      // Do not block this click on a separate downloaded=true polling gate.
-
-      // Re-select this task and re-check its exact button after downloads.
-      const action = await locateTaskReadButton(task);
-      if (!action.button) {
-        taskResult.status = "READ_BUTTON_MISSING_AFTER_DOWNLOAD";
-        taskResult.error = action.reason;
-        return taskResult;
-      }
-
-      taskResult.readButton = action.metadata;
-      action.button.click();
-      await delay(500);
-
-      taskResult.confirmation = await clickReadConfirmationIfPresent();
-
-      if (taskResult.confirmation.required &&
-          !taskResult.confirmation.clicked) {
-        taskResult.status = "CONFIRMATION_REQUIRED_NOT_CLICKED";
-        taskResult.error = taskResult.confirmation.reason;
-        return taskResult;
-      }
-
-      const readConfirmation = await waitForServerRead(task);
-      const after = readConfirmation;
-
-      taskResult.readConfirmation = {
-        confirmed: readConfirmation.confirmed,
-        isRead: readConfirmation.data?.isRead ?? null,
-        attempts: readConfirmation.attempts,
-        path: readConfirmation.path || null
-      };
-
-      taskResult.after = after.data ? {
-        downloaded: after.data.downloaded ?? null,
-        isRead: after.data.isRead ?? null,
-        taskStatus: after.data.task?.status ?? null,
-        taskType: after.data.task?.type ?? null
-      } : null;
-
-      taskResult.status = readConfirmation.confirmed
-        ? "MARKED_AS_READ"
-        : after.data?.isRead === false
-          ? "CLICKED_BUT_SERVER_STILL_UNREAD"
-          : "BUTTON_CLICKED_STATUS_UNVERIFIED";
+      taskResult.status = "DOWNLOAD_COMPLETE";
 
     } catch (error) {
       taskResult.status = "TASK_ERROR";
@@ -1934,8 +1419,8 @@
   log("AVIS V7 BAŞLADI");
   log("Tənzimləmələr:", CONFIG);
   log("SAFETY POLICY:", SAFETY_POLICY);
-  log('Hər bildiriş yoxlanılır: menyusunda "Tanış oldum" varsa emal edilir, yoxdursa ötürülür. Menyudakı digər düymələrə toxunulmur.');
-  log("Ardıcıllıq: bir bildiriş → bütün fayllar → server downloaded=true → Tanış oldum → Qəbul → server isRead=true → növbəti bildiriş.");
+  log("Bütün tapşırıqlar yoxlanılır; serverdə artıq oxunmuş olanlar ötürülür.");
+  log("Ardıcıllıq: bir tapşırıq → bütün qoşmaların endirilməsi və yoxlanması → növbəti tapşırıq.");
   log("Uyğun bildirişdə xəta olarsa, sonrakı bildirişə keçid dayandırılır.");
 
   const preflightResults = [];
@@ -1963,7 +1448,7 @@
       "YOXLAMA:",
       task.taskType,
       task.taskId,
-      check.eligible ? "TANIS_OLDUM VAR — EMAL EDİLİR" : "SKIP: " + check.reason
+      check.eligible ? "ENDİRİLMƏ ÜÇÜN NAMİZƏDDİR" : "SKIP: " + check.reason
     );
 
     if (!check.eligible) {
@@ -1972,14 +1457,14 @@
     }
 
     // Critical sequencing rule: do not preflight future rows. Finish this
-    // notice, including the server-side read confirmation, before touching
-    // the next task in the original table order.
+    // task's attachment processing before touching the next task
+    // in the original table order.
     const result = await processTask(check);
     taskResults.push(result);
 
     log("BİLDİRİŞ NƏTİCƏSİ:", task.title, result.status);
 
-    if (!["MARKED_AS_READ", "ALREADY_READ"].includes(result.status)) {
+    if (!["DOWNLOAD_COMPLETE", "ALREADY_READ"].includes(result.status)) {
       haltedOnTask = {
         title: task.title,
         taskType: task.taskType,
@@ -2012,14 +1497,13 @@
       taskId: x.task.taskId,
       eligible: x.eligible,
       reason: x.reason || null,
-      button: x.buttonMetadata || null
     }))
   };
 
   console.table(window.__AVIS_V4_PREFLIGHT__.results);
 
   if (eligibleCount === 0) {
-    log('Heç bir bildirişin menyusunda "Tanış oldum" düyməsi tapılmadı.');
+    log("Endirilmə üçün yeni tapşırıq tapılmadı.");
   }
 
   // ------------------------------------------------------------
@@ -2051,28 +1535,18 @@
   };
 
   const run = {
-    version: "AVIS V7 — SEQUENTIAL INFORMATION NOTICES / SINGLE TANIS OLDUM ACTION",
+    version: "AVIS V7 — SEQUENTIAL ATTACHMENT DOWNLOADS",
     startedAt,
     completedAt: new Date().toISOString(),
     config: { ...CONFIG },
     safety: {
       networkMethodsUsedByScript: ["GET"],
-      acknowledgementTriggeredThroughExactUIButton: true,
-      menuMayContainOtherActions: true,
-      menuMustContainTanisOldum: true,
       strictSequentialProcessing: true,
       waitForServerDownloadedTrue: false,
-      waitForServerIsReadTrueBeforeNext: true,
       policyMode: SAFETY_POLICY.MODE,
       taskTypeAllowList: null,
-      requiredVisibleButtonText: SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT,
-      perTaskButtonGate: true,
-      allAttachmentsBeforeReadClick: true,
-      singleActionOnlyGate: false,
       stopQueueOnEligibleTaskFailure: true,
-      confirmationOnlyInsideTanisOldumDialog: true,
       attachmentDownloadsEnabled: true,
-      markAsReadEnabled: true,
       taskExecutionEnabled: false,
       approvalWorkflowEnabled: false,
       signatureWorkflowEnabled: false,
@@ -2097,17 +1571,13 @@
     documentId: task.documentId,
     taskId: task.taskId,
     beforeDownloaded: task.before?.downloaded,
-    afterDownloaded: task.after?.downloaded,
     serverDownloadedState: task.serverDownloadedState,
-    isRead: task.isRead,
     downloaded: task.counts.downloadTriggered,
     failed: task.counts.failed,
     confidentialSkipped: task.counts.confidentialSkipped,
     missingFileId: task.counts.missingFileId,
     status: task.status,
     downloadConfirmation: task.downloadConfirmation || null,
-    readButton: task.readButton || null,
-    confirmation: task.confirmation || null,
     error: task.error || null
   })));
 

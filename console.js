@@ -52,7 +52,7 @@
 
   // ============================================================
   // KARG AUTOMATION V3 — attachment inspection utility
-  // Runs for any task type only after its own exact read button is verified.
+  // Runs sequentially only for notices whose sole menu action is Tanış oldum.
   // ============================================================
 
   const CONFIG = {
@@ -87,7 +87,7 @@
     URL_REVOKE_DELAY_MS: 60000
   };
 
-  const TAG = "[AVIS V6]";
+  const TAG = "[AVIS V7]";
   const startedAt = new Date().toISOString();
   const taskResults = [];
   const processedTasks = new Set();
@@ -1343,7 +1343,7 @@
     // controls so one wrapped item is not mistaken for two separate actions.
     const actions = candidates.filter(element =>
       !candidates.some(other =>
-        other !== element && other.contains(element)
+        other !== element && element.contains(other)
       )
     );
 
@@ -2135,7 +2135,8 @@
 
   window.documentDownloadResults = taskResults;
   window.__KARG_V3_RUN__ = run; // Backward-compatible alias
-  window.__AVIS_V6_RUN__ = run;
+  window.__AVIS_V6_RUN__ = run; // Backward-compatible alias
+  window.__AVIS_V7_RUN__ = run;
 
   console.log("");
   console.log("==========================================");

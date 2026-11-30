@@ -91,7 +91,7 @@
     URL_REVOKE_DELAY_MS: 60000
   };
 
-  const TAG = "[AVIS V4]";
+  const TAG = "[AVIS V5]";
   const startedAt = new Date().toISOString();
   const taskResults = [];
   const processedTasks = new Set();
@@ -1878,7 +1878,7 @@
   // 12. MAIN EXECUTION — ALL NOTICE TYPES WITH A READ BUTTON
   // ------------------------------------------------------------
 
-  log("AVIS V4 BAŞLADI");
+  log("AVIS V5 BAŞLADI");
   log("Tənzimləmələr:", CONFIG);
   log("SAFETY POLICY:", SAFETY_POLICY);
   log("Task type məhdudiyyəti yoxdur; yalnız öz menyusunda aktiv Tanış oldum düyməsi olan bildirişlər emal edilir.");
@@ -1994,7 +1994,7 @@
 
   console.log("");
   console.log("==========================================");
-  console.log("AVIS V4 — EMAL TAMAMLANDI");
+  console.log("AVIS V5 — EMAL TAMAMLANDI");
   console.log("==========================================");
 
   console.table(taskResults.map(task => ({
@@ -2031,6 +2031,6 @@
   console.table([summary]);
   log("Tam hesabat: window.__KARG_V3_RUN__");
   log("Task nəticələri: window.documentDownloadResults");
-  log("AVIS V4 işi bitirdi.");
+  log("AVIS V5 işi bitirdi.");
 
 })();

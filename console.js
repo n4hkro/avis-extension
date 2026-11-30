@@ -4,16 +4,11 @@
   // ============================================================
   // AVIS GLOBAL SAFETY POLICY — DEFINITIVE USER RULE
   //
-  // A task is eligible ONLY when its task-specific action menu
-  // exposes this exact, visible, enabled acknowledgement control:
-  //
-  //   Text:   "Tanış oldum"
-  //   TestId: apps.tasks.internalDocumentProcessing.examineDoc.read
-  //   Role:   OutDocExamine
-  //
-  // Legacy incoming-document controls may use:
-  //   TestId: apps.documents.incoming.header.examineDoc.btn.read
-  //   Role:   ViewTaskReadDocument
+  // A task of ANY type is eligible only when its own action menu
+  // exposes an exact, visible, enabled "Tanış oldum" control.
+  // Test IDs and roles vary by task type; they are not allow-listed.
+  // The button must carry a task/read identity (task-type role or a
+  // read/examine/acquaintance role or a read-specific test ID).
   //
   // The server capability actions.read === true is a candidate
   // signal, NOT by itself sufficient to execute an acknowledgement.
@@ -63,12 +58,12 @@
 
   // ============================================================
   // KARG AUTOMATION V3 — attachment inspection utility
-  // Runs only for task types explicitly allow-listed as informational.
+  // Runs for any task type only after its own exact read button is verified.
   // ============================================================
 
   const CONFIG = {
     // All eligible notices; the safety policy still gates every task
-    MAX_TASKS: 1,
+    MAX_TASKS: 0,
 
     // true = all attachments; false = main attachment, or first if no main
     DOWNLOAD_ALL_ATTACHMENTS: true,
@@ -323,8 +318,7 @@
   const eligibleTasks = discovered.filter(task =>
     task.taskType &&
     task.documentId &&
-    task.taskId &&
-    task.taskStatus === "IN_WORK"
+    task.taskId
   );
 
   const uniqueTasks = [...new Map(
@@ -341,19 +335,18 @@
     documentId: task.documentId,
     taskId: task.taskId,
     status: task.taskStatus,
-    eligibleForInspection: Boolean(task.taskType && task.documentId && task.taskId &&
-      task.taskStatus === "IN_WORK")
+    candidateForButtonCheck: Boolean(task.taskType && task.documentId && task.taskId)
   })));
 
-  log("Tapılan task row key-ləri:", discovered.length);
-  log("Təhlükəsizlik siyasətinə uyğun tapşırıq:", uniqueTasks.length);
-  log("Emal ediləcək:", tasks.length);
+  log("Tapılan tapşırıq sətrləri (bütün statuslar):", discovered.length);
+  log("Düymə yoxlamasına namizəd tapşırıqlar:", uniqueTasks.length);
+  log("Yoxlanılacaq:", tasks.length);
 
   if (!tasks.length) {
     const detailHint = location.pathname.includes("incoming-document")
       ? "Hazırda sənədin detal səhifəsindəsiniz. Tapşırıqlarım cədvəlinə qayıdın və ya həmin tapşırığın siyahı sətrini DOM-da görünən edin."
       : "Səhifədə data-row-key tapılmadı. Tapşırıqlarım cədvəlinin tam yükləndiyini yoxlayın.";
-    fail("ExamineDoc / IN_WORK tapşırığı aşkar edilmədi. " + detailHint);
+    fail("Səhifədə yoxlanıla bilən tapşırıq sətri aşkar edilmədi. " + detailHint);
   }
 
   // ------------------------------------------------------------
@@ -1139,14 +1132,20 @@
       encodeURIComponent(task.documentId) + "/attachmentFiles";
     const internal = "/api/internal/public/v1/documents/" +
       encodeURIComponent(task.documentId) + "/attachmentFiles";
-    const karg = "/api/karg/public/v1/incoming/documents/" +
+    const kargIncoming = "/api/karg/public/v1/incoming/documents/" +
       encodeURIComponent(task.documentId) + "/attachmentFiles";
 
-    // Confirmed from the user's browser Network trace:
-    // OutDocExamine -> GET /api/outgoing/public/v1/documents/{id}/attachmentFiles
-    if (task.taskType === "OutDocExamine") return [outgoing, internal];
-    if (task.taskType === "ExamineDoc") return [karg, internal];
-    return [internal, karg];
+    // Proven by browser traces:
+    // OutDocExamine -> /api/outgoing/public/v1/documents/{id}/attachmentFiles
+    // ExamineDoc    -> /api/karg/public/v1/incoming/documents/{id}/attachmentFiles
+    // For other task types, try only these known attachment API families.
+    const preferred = task.taskType === "OutDocExamine"
+      ? [outgoing, internal, kargIncoming]
+      : task.taskType === "ExamineDoc"
+        ? [kargIncoming, internal, outgoing]
+        : [outgoing, kargIncoming, internal];
+
+    return [...new Set(preferred)];
   }
 
   async function apiJsonFromCandidates(paths, label, validator) {
@@ -1285,11 +1284,6 @@
   }
 
   function findExactReadButtons(task) {
-    const allowedTestIds = new Set([
-      "apps.tasks.internalDocumentProcessing.examineDoc.read",
-      "apps.documents.incoming.header.examineDoc.btn.read"
-    ]);
-
     const candidates = [
       ...document.querySelectorAll(
         'button,[role="button"],[role="menuitem"]'
@@ -1306,24 +1300,24 @@
       }
 
       const testId = button.getAttribute("data-testid") ||
-        button.closest("[data-testid]")?.getAttribute("data-testid") || null;
+        button.closest("[data-testid]")?.getAttribute("data-testid") || "";
       const role = button.getAttribute("data-role") ||
         button.getAttribute("role") ||
-        button.closest("[data-role]")?.getAttribute("data-role") || null;
+        button.closest("[data-role]")?.getAttribute("data-role") || "";
 
-      if (!allowedTestIds.has(testId)) return false;
+      const roleText = String(role).toLocaleLowerCase("en");
+      const testIdText = String(testId).toLocaleLowerCase("en");
 
-      // The current outgoing-task UI uses role=OutDocExamine.
-      // The legacy incoming-task UI uses ViewTaskReadDocument.
-      const roleMatchesTask =
-        role === task.taskType ||
-        (
-          testId === "apps.documents.incoming.header.examineDoc.btn.read" &&
-          role === "ViewTaskReadDocument" &&
-          ["ExamineDoc", "IntDocExamine"].includes(task.taskType)
-        );
+      const roleMatchesTask = role === task.taskType;
+      const roleSignalsRead = /(read|examine|acquaint|familiar|viewtaskread)/i.test(roleText);
+      const testIdSignalsRead = /(^|[._-])read($|[._-])/i.test(testIdText) ||
+        /\.read$/i.test(testIdText) ||
+        /\.btn\.read$/i.test(testIdText);
 
-      return roleMatchesTask;
+      // Button text alone is insufficient. Require a task-specific role
+      // or a read-related role/test ID, in addition to the selected row's
+      // own action menu having been opened by locateTaskReadButton().
+      return Boolean(roleMatchesTask || roleSignalsRead || testIdSignalsRead);
     });
   }
 
@@ -1403,40 +1397,32 @@
       };
     }
 
-    // First check whether the task's own action menu is already open.
-    let buttons = await waitForExactReadButtons(task, 150);
+    const row = findTaskRow(task);
+    const triggers = findActionMenuTriggers(row);
 
-    if (buttons.length === 0) {
-      const row = findTaskRow(task);
-      const triggers = findActionMenuTriggers(row);
-
-      if (triggers.length !== 1) {
-        return {
-          button: null,
-          reason: triggers.length === 0
-            ? "Bu tapşırığın Əməliyyatlar sütununda menyu açarı tapılmadı."
-            : "Bu tapşırığın sətrində birdən çox menyu açarı tapıldı."
-        };
-      }
-
-      const trigger = triggers[0];
-      if (
-        trigger.disabled ||
-        trigger.getAttribute("aria-disabled") === "true"
-      ) {
-        return {
-          button: null,
-          reason: "Bu tapşırığın əməliyyat menyusu deaktivdir."
-        };
-      }
-
-      trigger.click();
-
-      // The dropdown content can be rendered asynchronously in a portal.
-      // Wait for the exact task-specific "Tanış oldum" item instead of
-      // checking only once after a short fixed delay.
-      buttons = await waitForExactReadButtons(task, 1800);
+    if (triggers.length !== 1) {
+      return {
+        button: null,
+        reason: triggers.length === 0
+          ? "Bu tapşırığın Əməliyyatlar sütununda menyu açarı tapılmadı."
+          : "Bu tapşırığın sətrində birdən çox menyu açarı tapıldı."
+      };
     }
+
+    const trigger = triggers[0];
+    if (
+      trigger.disabled ||
+      trigger.getAttribute("aria-disabled") === "true"
+    ) {
+      return {
+        button: null,
+        reason: "Bu tapşırığın əməliyyat menyusu deaktivdir."
+      };
+    }
+
+    // Open THIS task's menu, then wait for its exact read action.
+    trigger.click();
+    const buttons = await waitForExactReadButtons(task, 1800);
 
     if (buttons.length !== 1) {
       const visibleReadLabels = [
@@ -1458,7 +1444,7 @@
       return {
         button: null,
         reason: buttons.length === 0
-          ? '"Tanış oldum" menyuda göründü, lakin onun testId/role atributları uyğun gəlmədi.'
+          ? '"Tanış oldum" düyməsi bu tapşırıq menyusunda tapılmadı.'
           : '"Tanış oldum" düyməsi qeyri-müəyyəndir.',
         diagnostics: visibleReadLabels
       };
@@ -1889,13 +1875,13 @@
   }
 
   // ------------------------------------------------------------
-  // 12. MAIN EXECUTION — ALL TASK TYPES
+  // 12. MAIN EXECUTION — ALL NOTICE TYPES WITH A READ BUTTON
   // ------------------------------------------------------------
 
   log("AVIS V4 BAŞLADI");
   log("Tənzimləmələr:", CONFIG);
   log("SAFETY POLICY:", SAFETY_POLICY);
-  log("Task type məhdudiyyəti yoxdur.");
+  log("Task type məhdudiyyəti yoxdur; yalnız öz menyusunda aktiv Tanış oldum düyməsi olan bildirişlər emal edilir.");
   log('Yalnız həmin bildirişin özündə görünən və aktiv "Tanış oldum" düyməsi olan tapşırıqlar emal edilir.');
   log("Əvvəl bütün qoşmalar endirilir/yoxlanılır; yalnız sonra Tanış oldum və tələb olunarsa Qəbul kliklənir.");
   log("Başqa icra, razılaşdırma, təsdiq, imza və qeydiyyat əməliyyatları çağırılmır.");
@@ -1979,7 +1965,7 @@
   };
 
   const run = {
-    version: "AVIS V4 — ALL TASK TYPES / TANIS OLDUM BUTTON GATE",
+    version: "AVIS V5 — ALL NOTICE TYPES / EXACT TANIS OLDUM BUTTON GATE",
     startedAt,
     completedAt: new Date().toISOString(),
     config: { ...CONFIG },

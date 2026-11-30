@@ -1135,11 +1135,18 @@
   }
 
   function attachmentPaths(task) {
+    const outgoing = "/api/outgoing/public/v1/documents/" +
+      encodeURIComponent(task.documentId) + "/attachmentFiles";
     const internal = "/api/internal/public/v1/documents/" +
       encodeURIComponent(task.documentId) + "/attachmentFiles";
     const karg = "/api/karg/public/v1/incoming/documents/" +
       encodeURIComponent(task.documentId) + "/attachmentFiles";
-    return task.taskType === "ExamineDoc" ? [karg, internal] : [internal, karg];
+
+    // Confirmed from the user's browser Network trace:
+    // OutDocExamine -> GET /api/outgoing/public/v1/documents/{id}/attachmentFiles
+    if (task.taskType === "OutDocExamine") return [outgoing, internal];
+    if (task.taskType === "ExamineDoc") return [karg, internal];
+    return [internal, karg];
   }
 
   async function apiJsonFromCandidates(paths, label, validator) {
@@ -1837,23 +1844,19 @@
   console.table(window.__AVIS_V4_PREFLIGHT__.results);
 
   if (eligiblePreflights.length > 0) {
-    const approved = confirm(
-      eligiblePreflights.length +
-      ' bildiriş üçün bütün qoşmalar endirildikdən sonra "Tanış oldum" kliklənsin?\n\n' +
-      "Yalnız tanış olduğunuz sənədlər üçün təsdiqləyin."
-    );
+    // No browser confirm dialog: the user explicitly requested silent
+    // operation. The per-task exact-button gate and attachment checks
+    // remain mandatory; acknowledgement is attempted only after every
+    // selected attachment has downloaded and passed configured checks.
+    log("Təsdiq pəncərəsi göstərilmir; təhlükəsizlik yoxlamaları saxlanılıb.");
 
-    if (approved) {
-      for (const preflight of eligiblePreflights) {
-        if (processedTasks.has(preflight.task.taskId)) continue;
-        processedTasks.add(preflight.task.taskId);
+    for (const preflight of eligiblePreflights) {
+      if (processedTasks.has(preflight.task.taskId)) continue;
+      processedTasks.add(preflight.task.taskId);
 
-        const result = await processTask(preflight);
-        taskResults.push(result);
-        await delay(CONFIG.TASK_DELAY_MS);
-      }
-    } else {
-      log("İstifadəçi əməliyyatı ləğv etdi.");
+      const result = await processTask(preflight);
+      taskResults.push(result);
+      await delay(CONFIG.TASK_DELAY_MS);
     }
   } else {
     log('Heç bir bildirişdə uyğun "Tanış oldum" düyməsi tapılmadı.');

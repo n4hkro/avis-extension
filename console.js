@@ -27,7 +27,7 @@
     READ_MENU_TEST_ID: "action-buttons-dropdown-menu",
     CONFIRMED_INTDOC_READ_TEST_ID: "apps.documents.internal.intDocExamine.read",
     REQUIRED_READ_BUTTON_TEXT: "Tanış oldum",
-    READ_BUTTON_MUST_BE_VISIBLE_ENABLED_AND_TASK_SPECIFIC: true,
+    READ_BUTTON_MUST_BE_VISIBLE_ENABLED_AND_SCOPED_TO_SELECTED_NOTICE_MENU: true,
     MENU_MUST_CONTAIN_TANIS_OLDUM_ACTION: true,
     PROCESS_ONE_NOTICE_TO_COMPLETION_BEFORE_NEXT: true,
     REQUIRE_SERVER_DOWNLOADED_TRUE_BEFORE_READ: true,
@@ -1324,8 +1324,9 @@
   }
 
   function findExactReadButtons(task) {
-    // The active row menu is shared by the portal. Resolve exactly one
-    // visible menu root, then inspect its individual actionable entries.
+    // This menu is opened only after the requested row has been selected
+    // and its own action-menu trigger has been clicked. Therefore the menu
+    // itself scopes the lookup to the current notice.
     const menuRoots = [
       ...document.querySelectorAll(
         '[data-testid="action-buttons-dropdown-menu"].action-buttons-dropdown-menu'
@@ -1339,57 +1340,26 @@
     const candidates = [...menuRoot.querySelectorAll(selector)]
       .filter(isVisibleElement);
 
-    // A menu item may wrap a real button. Keep the innermost controls to
-    // avoid treating one wrapped action as multiple entries.
+    // A menu item may wrap a real button. Keep only the innermost control
+    // for each entry so the same label is not counted twice.
     const actions = candidates.filter(element =>
       !candidates.some(other =>
         other !== element && element.contains(other)
       )
     );
 
-    // IMPORTANT: other menu actions are allowed. We only look for the
-    // exact "Tanış oldum" entry and ignore every other action.
-    const readButtons = actions.filter(button => {
-      if (normalizedText(button) !== SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT) {
-        return false;
-      }
-      if (button.disabled || button.getAttribute("aria-disabled") === "true") {
-        return false;
-      }
+    // Other actions in this menu are perfectly acceptable. Only an exact,
+    // enabled "Tanış oldum" entry makes this notice eligible.
+    const readButtons = actions.filter(button =>
+      normalizedText(button) === SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT &&
+      !button.disabled &&
+      button.getAttribute("aria-disabled") !== "true"
+    );
 
-      const testId = button.getAttribute("data-testid") ||
-        button.closest("[data-testid]")?.getAttribute("data-testid") || "";
-      const role = button.getAttribute("data-role") ||
-        button.getAttribute("role") ||
-        button.closest("[data-role]")?.getAttribute("data-role") || "";
-
-      const roleText = String(role).toLocaleLowerCase("en");
-      const testIdText = String(testId).toLocaleLowerCase("en");
-
-      const confirmedIntDocRead =
-        task.taskType === "IntDocExamine" &&
-        testId === "apps.documents.internal.intDocExamine.read" &&
-        role === "IntDocExamine";
-
-      const roleMatchesTask = role === task.taskType;
-      const roleSignalsRead = /(read|examine|acquaint|familiar|viewtaskread)/i.test(roleText);
-      const testIdSignalsRead = /(^|[._-])read($|[._-])/i.test(testIdText) ||
-        /\\.read$/i.test(testIdText) ||
-        /\\.btn\\.read$/i.test(testIdText);
-
-      return Boolean(
-        confirmedIntDocRead ||
-        roleMatchesTask ||
-        roleSignalsRead ||
-        testIdSignalsRead
-      );
-    });
-
-    // If no exact task-specific read action exists, skip this notice.
-    // Multiple matching entries are ambiguous, so fail closed.
+    // No matching button => caller skips the notice. Multiple matches are
+    // ambiguous, so fail closed rather than risk clicking the wrong entry.
     return readButtons.length === 1 ? readButtons : [];
   }
-
   async function waitForExactReadButtons(task, timeoutMs = 1800) {
     const started = Date.now();
 

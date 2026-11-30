@@ -1389,6 +1389,16 @@
     };
   }
 
+  function isUsableReadButton(button) {
+    if (!button || !button.isConnected || !isVisibleElement(button)) return false;
+    const metadata = buttonMetadata(button);
+    return (
+      metadata.text === SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT &&
+      metadata.disabled === false &&
+      metadata.menuTestId === SAFETY_POLICY.READ_MENU_TEST_ID
+    );
+  }
+
   function findActionMenuTriggers(row) {
     if (!row) return [];
 
@@ -1660,7 +1670,8 @@
       task,
       eligible: true,
       before: info.data,
-      buttonMetadata: action.metadata
+      buttonMetadata: action.metadata,
+      readButtonElement: action.button
     };
   }
 
@@ -1897,19 +1908,40 @@
           ? "ALREADY_DOWNLOADED_BEFORE_RUN"
           : "CHANGED_TO_TRUE_DURING_RUN";
 
-      // Re-select this task and re-check its exact button after downloads.
-      const action = await locateTaskReadButton(task);
-      if (!action.button) {
-        taskResult.status = "READ_BUTTON_MISSING_AFTER_DOWNLOAD";
-        taskResult.error = action.reason;
-        return taskResult;
+      // Prefer the exact button already discovered for this task before
+      // downloading. Its menu is normally still open; re-selecting the row
+      // here can close the menu and lose the action after successful downloads.
+      let readButton = preflight.readButtonElement;
+      let readButtonMetadata = isUsableReadButton(readButton)
+        ? buttonMetadata(readButton)
+        : null;
+
+      if (!readButtonMetadata) {
+        log("Əvvəlki düymə DOM-da aktiv deyil; bu bildirişin menyusu yenidən açılır:", task.taskId);
+        const refreshedAction = await locateTaskReadButton(task);
+        if (!refreshedAction.button || !isUsableReadButton(refreshedAction.button)) {
+          taskResult.status = "READ_BUTTON_MISSING_AFTER_DOWNLOAD";
+          taskResult.error = refreshedAction.reason ||
+            'Yükləmədən sonra aktiv "Tanış oldum" düyməsi tapılmadı.';
+          taskResult.readButtonDiagnostics = {
+            cachedElementConnected: Boolean(readButton?.isConnected),
+            cachedElementVisible: Boolean(readButton && isVisibleElement(readButton)),
+            refreshedMetadata: refreshedAction.metadata || null,
+            refreshedReason: refreshedAction.reason || null
+          };
+          return taskResult;
+        }
+        readButton = refreshedAction.button;
+        readButtonMetadata = refreshedAction.metadata;
       }
 
-      taskResult.readButton = action.metadata;
-      action.button.click();
+      taskResult.readButton = readButtonMetadata;
+      log('"Tanış oldum" düyməsinə klik edilir:', task.taskId, readButtonMetadata);
+      readButton.click();
       await delay(500);
 
       taskResult.confirmation = await clickReadConfirmationIfPresent();
+      log('"Tanış oldum" modalının nəticəsi:', task.taskId, taskResult.confirmation);
 
       if (taskResult.confirmation.required &&
           !taskResult.confirmation.clicked) {
@@ -2081,7 +2113,8 @@
     safety: {
       networkMethodsUsedByScript: ["GET"],
       acknowledgementTriggeredThroughExactUIButton: true,
-      menuMustContainOnlyTanisOldum: true,
+      menuMayContainOtherActions: true,
+      menuMustContainTanisOldum: true,
       strictSequentialProcessing: true,
       waitForServerDownloadedTrue: true,
       waitForServerIsReadTrueBeforeNext: true,
@@ -2090,7 +2123,7 @@
       requiredVisibleButtonText: SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT,
       perTaskButtonGate: true,
       allAttachmentsBeforeReadClick: true,
-      singleActionOnlyGate: true,
+      singleActionOnlyGate: false,
       stopQueueOnEligibleTaskFailure: true,
       confirmationOnlyInsideTanisOldumDialog: true,
       attachmentDownloadsEnabled: true,
@@ -2127,6 +2160,9 @@
     confidentialSkipped: task.counts.confidentialSkipped,
     missingFileId: task.counts.missingFileId,
     status: task.status,
+    downloadConfirmation: task.downloadConfirmation || null,
+    readButton: task.readButton || null,
+    confirmation: task.confirmation || null,
     error: task.error || null
   })));
 

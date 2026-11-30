@@ -1870,32 +1870,9 @@
         return taskResult;
       }
 
-      // File retrieval can update AVIS asynchronously. Do not acknowledge
-      // until the task-info API itself reports downloaded=true.
-      const downloadConfirmation = await waitForServerDownloaded(task);
-      taskResult.downloadConfirmation = {
-        confirmed: downloadConfirmation.confirmed,
-        downloaded: downloadConfirmation.data?.downloaded ?? null,
-        isRead: downloadConfirmation.data?.isRead ?? null,
-        attempts: downloadConfirmation.attempts,
-        path: downloadConfirmation.path || null
-      };
-
-      if (!downloadConfirmation.confirmed) {
-        taskResult.serverDownloadedState =
-          downloadConfirmation.data?.downloaded === false
-            ? "STILL_FALSE_AFTER_RUN"
-            : "SERVER_STATUS_UNKNOWN";
-        taskResult.status = "SERVER_DOWNLOAD_NOT_CONFIRMED_READ_NOT_CLICKED";
-        taskResult.error =
-          "Fayllar brauzerdə endirildi, lakin AVIS serveri downloaded=true təsdiq etmədi. Tanış oldum kliklənmədi.";
-        return taskResult;
-      }
-
-      taskResult.serverDownloadedState =
-        taskResult.before?.downloaded === true
-          ? "ALREADY_DOWNLOADED_BEFORE_RUN"
-          : "CHANGED_TO_TRUE_DURING_RUN";
+      // Historical V6 behavior: after all attachments finish downloading,
+      // continue directly to the task's own "Tanış oldum" menu action.
+      // Do not block this click on a separate downloaded=true polling gate.
 
       // Re-select this task and re-check its exact button after downloads.
       const action = await locateTaskReadButton(task);
@@ -2084,7 +2061,7 @@
       menuMayContainOtherActions: true,
       menuMustContainTanisOldum: true,
       strictSequentialProcessing: true,
-      waitForServerDownloadedTrue: true,
+      waitForServerDownloadedTrue: false,
       waitForServerIsReadTrueBeforeNext: true,
       policyMode: SAFETY_POLICY.MODE,
       taskTypeAllowList: null,

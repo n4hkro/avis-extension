@@ -2,38 +2,65 @@
   "use strict";
 
   // ============================================================
-  // AVIS GLOBAL SAFETY POLICY — MUST NOT BE WEAKENED
+  // AVIS GLOBAL SAFETY POLICY — DEFINITIVE USER RULE
   //
-  // GOAL: download required attachments and bulk-mark AS READ
-  // only for tasks positively verified as informational notices.
+  // A task is eligible ONLY when its task-specific action menu
+  // exposes this exact, visible, enabled acknowledgement control:
   //
-  // HARD EXCLUSIONS: execution, approval, coordination/review,
-  // acceptance, dispatch, and signature workflows are NEVER
-  // eligible for this automation.
+  //   Text:   "Tanış oldum"
+  //   TestId: apps.documents.incoming.header.examineDoc.btn.read
+  //   Role:   ViewTaskReadDocument
   //
-  // FAIL-CLOSED RULE:
-  // - Unknown or ambiguous task types are NEVER processed.
-  // - A title, "IN_WORK" status, checkbox, or row key alone does
-  //   NOT prove that an item is an informational notice.
-  // - Only task types explicitly added to the allow-list after
-  //   server-metadata + UI verification may be processed.
-  // - The three feature switches below express the intended
-  //   capability for allow-listed informational notices ONLY.
-  // - The allow-list is intentionally EMPTY pending verification,
-  //   so no task can currently pass the safety gate.
-  // - These switches do NOT themselves send any write request.
-  // This policy overrides all lower-level configuration.
+  // The server capability actions.read === true is a candidate
+  // signal, NOT by itself sufficient to execute an acknowledgement.
+  // Other capabilities such as submitForReview may also be true;
+  // their presence does NOT cancel a valid read button, but those
+  // actions must NEVER be invoked by this automation.
+  //
+  // ORDER:
+  //   1. Verify exact "Tanış oldum" control for THIS task.
+  //   2. If absent/hidden/disabled/ambiguous: skip completely,
+  //      including attachment downloads.
+  //   3. Download and verify the task attachments.
+  //   4. Only after successful download, invoke "Tanış oldum".
+  //   5. Never invoke "Məlumat üçün göndər", submitForReview,
+  //      examine, sendForExamine, or any other action.
+  //
+  // ALL matching notices must be processed; do not limit to one.
+  // Execution, approval, signature, registration, dispatch, and
+  // other workflow actions are permanently outside this project.
+  //
+  // FAIL-CLOSED: the current GET-only worker does not yet perform
+  // the exact task-specific button check or acknowledgement click.
+  // Until those are implemented and verified, no task is eligible.
   // ============================================================
 
   const SAFETY_POLICY = Object.freeze({
-    MODE: "ALLOWLISTED_INFORMATIONAL_NOTICES_ONLY",
-    ALLOWED_INFORMATIONAL_TASK_TYPES: Object.freeze([]),
+    MODE: "TASK_SPECIFIC_TANIS_OLDUM_ONLY",
+    REQUIRED_READ_BUTTON_TEXT: "Tanış oldum",
+    REQUIRED_READ_BUTTON_TESTID: "apps.documents.incoming.header.examineDoc.btn.read",
+    REQUIRED_READ_BUTTON_ROLE: "ViewTaskReadDocument",
+    SERVER_READ_CAPABILITY_KEY: "read",
+    SERVER_READ_CAPABILITY_IS_ONLY_A_CANDIDATE_SIGNAL: true,
+    OTHER_ACTIONS_DO_NOT_CANCEL_READ_BUTTON: true,
+    NEVER_INVOKE_ACTION_KEYS: Object.freeze([
+      "submitForReview",
+      "examine",
+      "sendForExamine"
+    ]),
+    IF_BUTTON_MISSING: "SKIP_WITHOUT_DOWNLOAD_OR_MUTATION",
+    PROCESS_ALL_MATCHING_NOTICES: true,
+    DOWNLOAD_ATTACHMENTS_BEFORE_ACKNOWLEDGEMENT: true,
+    VERIFY_DOWNLOADS_BEFORE_ACKNOWLEDGEMENT: true,
     ENABLE_ATTACHMENT_DOWNLOADS: true,
     ENABLE_MARK_AS_READ: true,
     ENABLE_BULK_MARK_AS_READ: true,
     ENABLE_TASK_EXECUTION: false,
     ENABLE_APPROVAL: false,
-    ENABLE_SIGNATURE: false
+    ENABLE_SIGNATURE: false,
+    TASK_SPECIFIC_BUTTON_GATE_IMPLEMENTED: false,
+    ACKNOWLEDGEMENT_CLICK_IMPLEMENTED: false,
+    ALLOWED_INFORMATIONAL_TASK_TYPES: Object.freeze([])
   });
 
   // ============================================================
@@ -42,8 +69,8 @@
   // ============================================================
 
   const CONFIG = {
-    // 1 = first eligible task; 0 = all eligible tasks currently in DOM
-    MAX_TASKS: 1,
+    // All eligible notices; the safety policy still gates every task
+    MAX_TASKS: 0,
 
     // true = all attachments; false = main attachment, or first if no main
     DOWNLOAD_ALL_ATTACHMENTS: true,
@@ -1128,10 +1155,12 @@
   async function processTask(task) {
     if (
       SAFETY_POLICY.ENABLE_ATTACHMENT_DOWNLOADS !== true ||
+      SAFETY_POLICY.TASK_SPECIFIC_BUTTON_GATE_IMPLEMENTED !== true ||
+      SAFETY_POLICY.ACKNOWLEDGEMENT_CLICK_IMPLEMENTED !== true ||
       !SAFETY_POLICY.ALLOWED_INFORMATIONAL_TASK_TYPES.includes(task?.taskType)
     ) {
       throw new Error(
-        "SAFETY BLOCK: task type məlumat xarakterli bildiriş kimi təsdiqlənməyib; heç bir emal aparılmadı."
+        "SAFETY BLOCK: bu tapşırıq üçün dəqiq 'Tanış oldum' düyməsi hələ yoxlanılmayıb; heç bir emal aparılmadı."
       );
     }
 
@@ -1412,8 +1441,11 @@
   log("Tənzimləmələr:", CONFIG);
   log("SAFETY POLICY:", SAFETY_POLICY);
   log("TƏHLÜKƏSİZLİK: yalnız GET sorğuları; POST/PUT/PATCH/DELETE yoxdur.");
-  log("MƏQSƏD: yalnız allow-list-dəki məlumat bildirişlərini emal etmək və oxunmuş kimi işarələmək.");
-  log("İcra/təsdiq/imza əməliyyatları daimi deaktivdir; allow-list hazırda boş olduğundan heç bir tapşırıq emal edilməyəcək.");
+  log("QƏTİ QAYDA: yalnız cari tapşırığın dəqiq, görünən və aktiv 'Tanış oldum' düyməsi olduqda emal edilə bilər.");
+  log("Düymə yoxdursa: qoşma endirmə və hər hansı dəyişiklik YOXDUR.");
+  log("Bütün uyğun bildirişlər: əvvəl qoşmalar endirilir/yoxlanır, sonra yalnız 'Tanış oldum' əməliyyatı nəzərdə tutulur.");
+  log("submitForReview / examine / sendForExamine / Məlumat üçün göndər heç vaxt çağırılmır.");
+  log("Düymənin tapşırıq üzrə yoxlanması və acknowledgement hələ qoşulmadığı üçün hazırkı worker fail-closed rejimdədir.");
   log("markAsRead, viewedByDocument, təsdiq və imzalama çağırılmır.");
 
   for (const task of tasks) {
@@ -1454,6 +1486,11 @@
       networkMethodsUsed: ["GET"],
       safetyPolicyMode: SAFETY_POLICY.MODE,
       allowedInformationalTaskTypes: [...SAFETY_POLICY.ALLOWED_INFORMATIONAL_TASK_TYPES],
+      requiredReadButtonText: SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT,
+      requiredReadButtonTestId: SAFETY_POLICY.REQUIRED_READ_BUTTON_TESTID,
+      serverReadCapabilityCandidateKey: SAFETY_POLICY.SERVER_READ_CAPABILITY_KEY,
+      taskSpecificButtonGateImplemented: SAFETY_POLICY.TASK_SPECIFIC_BUTTON_GATE_IMPLEMENTED,
+      acknowledgementClickImplemented: SAFETY_POLICY.ACKNOWLEDGEMENT_CLICK_IMPLEMENTED,
       attachmentDownloadsEnabled: SAFETY_POLICY.ENABLE_ATTACHMENT_DOWNLOADS,
       markAsReadEnabled: SAFETY_POLICY.ENABLE_MARK_AS_READ,
       bulkMarkAsReadEnabled: SAFETY_POLICY.ENABLE_BULK_MARK_AS_READ,

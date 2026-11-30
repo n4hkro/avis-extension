@@ -64,7 +64,7 @@
 
   const CONFIG = {
     // All eligible notices; the safety policy still gates every task
-    MAX_TASKS: 0,
+    MAX_TASKS: 1,
 
     // true = all attachments; false = main attachment, or first if no main
     DOWNLOAD_ALL_ATTACHMENTS: true,

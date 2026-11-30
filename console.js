@@ -8,6 +8,10 @@
   // exposes this exact, visible, enabled acknowledgement control:
   //
   //   Text:   "Tanış oldum"
+  //   TestId: apps.tasks.internalDocumentProcessing.examineDoc.read
+  //   Role:   OutDocExamine
+  //
+  // Legacy incoming-document controls may use:
   //   TestId: apps.documents.incoming.header.examineDoc.btn.read
   //   Role:   ViewTaskReadDocument
   //
@@ -30,9 +34,9 @@
   // Execution, approval, signature, registration, dispatch, and
   // other workflow actions are permanently outside this project.
   //
-  // FAIL-CLOSED: the current GET-only worker does not yet perform
-  // the exact task-specific button check or acknowledgement click.
-  // Until those are implemented and verified, no task is eligible.
+  // FAIL-CLOSED: every acknowledgement requires the exact visible,
+  // enabled, task-specific read control. Missing or ambiguous controls
+  // are skipped without downloading or changing task state.
   // ============================================================
 
   const SAFETY_POLICY = Object.freeze({
@@ -1273,23 +1277,52 @@
     return selectedIds.length === 1 && selectedIds[0] === task.taskId;
   }
 
-  function findExactReadButtons() {
-    const found = new Set();
+  function findExactReadButtons(task) {
+    // Only these two exact UI identifiers are accepted. The first is
+    // confirmed by the current OutDocExamine DOM; the second is the
+    // previously observed incoming-document control.
+    const allowedTestIds = new Set([
+      "apps.tasks.internalDocumentProcessing.examineDoc.read",
+      "apps.documents.incoming.header.examineDoc.btn.read"
+    ]);
 
-    for (const element of document.querySelectorAll(
-      'button,[role="button"],[role="menuitem"],[data-testid]'
-    )) {
-      if (!isVisibleElement(element)) continue;
-      if (normalizedText(element) !== SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT) continue;
+    const candidates = new Set();
 
-      const clickable = element.matches(
-        'button,[role="button"],[role="menuitem"]'
-      ) ? element : (element.closest('button,[role="button"],[role="menuitem"]') || element);
+    for (const element of document.querySelectorAll("[data-testid]")) {
+      const testId = element.getAttribute("data-testid");
+      if (!allowedTestIds.has(testId)) continue;
 
-      if (isVisibleElement(clickable)) found.add(clickable);
+      const clickable = element.matches('button,[role="button"],[role="menuitem"]')
+        ? element
+        : element.closest('button,[role="button"],[role="menuitem"]');
+
+      if (clickable) candidates.add(clickable);
     }
 
-    return [...found];
+    return [...candidates].filter(button => {
+      if (!isVisibleElement(button)) return false;
+      if (normalizedText(button) !== SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT) return false;
+      if (button.disabled || button.getAttribute("aria-disabled") === "true") return false;
+
+      const testId = button.getAttribute("data-testid") ||
+        button.closest("[data-testid]")?.getAttribute("data-testid") || null;
+      const role = button.getAttribute("data-role") ||
+        button.getAttribute("role") ||
+        button.closest("[data-role]")?.getAttribute("data-role") || null;
+
+      if (!allowedTestIds.has(testId)) return false;
+
+      // OutDocExamine uses the task type itself as its role. The legacy
+      // incoming control uses ViewTaskReadDocument for ExamineDoc tasks.
+      const roleMatchesTask = role === task.taskType ||
+        (
+          testId === "apps.documents.incoming.header.examineDoc.btn.read" &&
+          role === "ViewTaskReadDocument" &&
+          ["ExamineDoc", "IntDocExamine"].includes(task.taskType)
+        );
+
+      return roleMatchesTask;
+    });
   }
 
   function buttonMetadata(button) {
@@ -1307,7 +1340,12 @@
   }
 
   function findActionMenuTriggers(row) {
+    // The trigger must belong to this task's own table row.
+    // Do not fall back to unrelated/global dropdowns.
+    if (!row) return [];
+
     const selector = [
+      'button[data-testid="getDropdownIcon"]',
       'button[aria-haspopup="menu"]',
       '[role="button"][aria-haspopup="menu"]',
       'button[data-testid*="action" i]',
@@ -1321,14 +1359,8 @@
       'button[title*="more" i]'
     ].join(",");
 
-    const rowTriggers = row
-      ? [...row.querySelectorAll(selector)].filter(isVisibleElement)
-      : [];
-
-    if (rowTriggers.length) return [...new Set(rowTriggers)];
-
     return [...new Set(
-      [...document.querySelectorAll(selector)].filter(isVisibleElement)
+      [...row.querySelectorAll(selector)].filter(isVisibleElement)
     )];
   }
 
@@ -1346,28 +1378,35 @@
       };
     }
 
-    let buttons = findExactReadButtons();
+    let buttons = findExactReadButtons(task);
 
     if (buttons.length === 0) {
-      const triggers = findActionMenuTriggers(findTaskRow(task));
+      const row = findTaskRow(task);
+      const triggers = findActionMenuTriggers(row);
 
       if (triggers.length !== 1) {
         return {
           button: null,
           reason: triggers.length === 0
-            ? "Əməliyyat menyusunun açarı tapılmadı."
-            : "Əməliyyat menyusunun birdən çox açarı tapıldı."
+            ? "Bu tapşırıq sətrində getDropdownIcon açarı tapılmadı."
+            : "Bu tapşırıq sətrində birdən çox əməliyyat menyusu açarı tapıldı."
         };
       }
 
-      if (triggers[0].disabled ||
-          triggers[0].getAttribute("aria-disabled") === "true") {
-        return { button: null, reason: "Əməliyyat menyusu deaktivdir." };
+      if (
+        triggers[0].disabled ||
+        triggers[0].getAttribute("aria-disabled") === "true"
+      ) {
+        return {
+          button: null,
+          reason: "Əməliyyat menyusu deaktivdir."
+        };
       }
 
       triggers[0].click();
-      await delay(180);
-      buttons = findExactReadButtons();
+      await delay(250);
+
+      buttons = findExactReadButtons(task);
     }
 
     if (buttons.length !== 1) {
@@ -1381,12 +1420,29 @@
 
     const metadata = buttonMetadata(buttons[0]);
 
-    if (metadata.text !== SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT ||
-        metadata.disabled) {
-      return { button: null, reason: '"Tanış oldum" düyməsi aktiv deyil.' };
+    if (
+      metadata.text !== SAFETY_POLICY.REQUIRED_READ_BUTTON_TEXT ||
+      metadata.disabled ||
+      !(
+        metadata.role === task.taskType ||
+        (
+          metadata.testId === "apps.documents.incoming.header.examineDoc.btn.read" &&
+          metadata.role === "ViewTaskReadDocument" &&
+          ["ExamineDoc", "IntDocExamine"].includes(task.taskType)
+        )
+      )
+    ) {
+      return {
+        button: null,
+        reason: '"Tanış oldum" düyməsinin atributları bu tapşırığa uyğun deyil.'
+      };
     }
 
-    return { button: buttons[0], metadata, reason: null };
+    return {
+      button: buttons[0],
+      metadata,
+      reason: null
+    };
   }
 
   async function clickReadConfirmationIfPresent() {

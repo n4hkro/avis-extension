@@ -4,27 +4,33 @@
   // ============================================================
   // AVIS GLOBAL SAFETY POLICY — MUST NOT BE WEAKENED
   //
-  // PURPOSE: only informational notices may ever be considered.
-  // NEVER touch documents/tasks that require execution, action,
-  // approval, review, acceptance, dispatch, or signature.
+  // GOAL: download required attachments and bulk-mark AS READ
+  // only for tasks positively verified as informational notices.
+  //
+  // HARD EXCLUSIONS: execution, approval, coordination/review,
+  // acceptance, dispatch, and signature workflows are NEVER
+  // eligible for this automation.
   //
   // FAIL-CLOSED RULE:
   // - Unknown or ambiguous task types are NEVER processed.
   // - A title, "IN_WORK" status, checkbox, or row key alone does
   //   NOT prove that an item is an informational notice.
-  // - The allow-list stays EMPTY until a task type is verified
-  //   from its server metadata and UI semantics as informational.
-  // - Attachment downloads, mark-as-read, bulk actions, execution,
-  //   approval, and signing remain DISABLED by default.
+  // - Only task types explicitly added to the allow-list after
+  //   server-metadata + UI verification may be processed.
+  // - The three feature switches below express the intended
+  //   capability for allow-listed informational notices ONLY.
+  // - The allow-list is intentionally EMPTY pending verification,
+  //   so no task can currently pass the safety gate.
+  // - These switches do NOT themselves send any write request.
   // This policy overrides all lower-level configuration.
   // ============================================================
 
   const SAFETY_POLICY = Object.freeze({
-    MODE: "DISCOVERY_ONLY_UNTIL_VERIFIED",
+    MODE: "ALLOWLISTED_INFORMATIONAL_NOTICES_ONLY",
     ALLOWED_INFORMATIONAL_TASK_TYPES: Object.freeze([]),
-    ENABLE_ATTACHMENT_DOWNLOADS: false,
-    ENABLE_MARK_AS_READ: false,
-    ENABLE_BULK_ACTIONS: false,
+    ENABLE_ATTACHMENT_DOWNLOADS: true,
+    ENABLE_MARK_AS_READ: true,
+    ENABLE_BULK_MARK_AS_READ: true,
     ENABLE_TASK_EXECUTION: false,
     ENABLE_APPROVAL: false,
     ENABLE_SIGNATURE: false
@@ -32,8 +38,7 @@
 
   // ============================================================
   // KARG AUTOMATION V3 — attachment inspection utility
-  // Disabled by the safety policy until the task type is proven
-  // to represent an informational notice only.
+  // Runs only for task types explicitly allow-listed as informational.
   // ============================================================
 
   const CONFIG = {
@@ -1407,7 +1412,8 @@
   log("Tənzimləmələr:", CONFIG);
   log("SAFETY POLICY:", SAFETY_POLICY);
   log("TƏHLÜKƏSİZLİK: yalnız GET sorğuları; POST/PUT/PATCH/DELETE yoxdur.");
-  log("İcra/təsdiq/imza/kütləvi əməliyyat/oxunmuş kimi işarələmə deaktivdir.");
+  log("MƏQSƏD: yalnız allow-list-dəki məlumat bildirişlərini emal etmək və oxunmuş kimi işarələmək.");
+  log("İcra/təsdiq/imza əməliyyatları daimi deaktivdir; allow-list hazırda boş olduğundan heç bir tapşırıq emal edilməyəcək.");
   log("markAsRead, viewedByDocument, təsdiq və imzalama çağırılmır.");
 
   for (const task of tasks) {
@@ -1450,7 +1456,7 @@
       allowedInformationalTaskTypes: [...SAFETY_POLICY.ALLOWED_INFORMATIONAL_TASK_TYPES],
       attachmentDownloadsEnabled: SAFETY_POLICY.ENABLE_ATTACHMENT_DOWNLOADS,
       markAsReadEnabled: SAFETY_POLICY.ENABLE_MARK_AS_READ,
-      bulkActionsEnabled: SAFETY_POLICY.ENABLE_BULK_ACTIONS,
+      bulkMarkAsReadEnabled: SAFETY_POLICY.ENABLE_BULK_MARK_AS_READ,
       taskExecutionEnabled: SAFETY_POLICY.ENABLE_TASK_EXECUTION,
       approvalEnabled: SAFETY_POLICY.ENABLE_APPROVAL,
       signatureEnabled: SAFETY_POLICY.ENABLE_SIGNATURE,

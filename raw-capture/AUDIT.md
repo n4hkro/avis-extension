@@ -228,3 +228,33 @@ The `feat/raw-capture-tasktype-inventory-v1.4` branch adds a separate, read-only
 - **Normalizer task-row fix:** `analyze-export.cjs` extracts taskType/status from every DOM node carrying `data-row-key`, before the interactive-control filter. It adds `task-rows.json` with grouped route/type/status evidence and a selector candidate. Observation counts can include the same virtualized row in multiple snapshots and must not be interpreted as unique task counts.
 
 Static JavaScript syntax parsing passed for the modified JavaScript files in this branch. This does not establish Chrome runtime behavior. Required work-device checks include dynamic row insertion/re-rendering, table headers with nested/ARIA structures, URL-encoded request bodies, raw JSON bodies at and over the 2 MB cap, and correct capture/export of the new metadata.
+
+## 16. Follow-up review — Raw Capture 1.5.0
+
+Review base: feat/raw-capture-tasktype-label-v1.5 branched from the latest main commit on 2026-12-01. This is a static review only; no AVIS/KARG runtime session was available.
+
+### Changes made
+
+1. TaskType visual label placement. The root AVIS extension already had tasktype-badges.js from PR #8. Its previous host selection always chose the first td/gridcell, which could be a narrow checkbox column. The updated selector skips known selection cells and checkbox-only cells, then chooses the first non-selection cell with visible text (falling back to the first remaining data cell). Label text remains lowercase, green, small, aria-hidden, and read-only.
+2. Extensionless client bundles. The Raw Capture page collector now also proposes extensionless resources when Resource Timing marks them as script/style resources or they are referenced by script/stylesheet/modulepreload/script-preload tags. This covers bundlers that serve /assets/chunk-name without .js or .css.
+3. Defense in depth. The bridge and worker accept extensionless asset paths only as candidates; the worker continues enforcing HTTPS, exact approved origins, API/file/download/attachment path exclusions, byte limits, and the JavaScript/CSS/JSON/SVG/WASM/font MIME allowlist. Non-static MIME responses are rejected.
+4. Resource Timing capacity. The page requests a 2,000-entry Resource Timing buffer before taking the first snapshot to reduce loss of later lazy-loaded bundles.
+
+### Remaining limits and risks
+
+- The asset candidate message carries URLs rather than a cryptographically authenticated initiator type. The MAIN-world page can theoretically send a forged message; the worker HTTPS/origin/path/MIME checks are the enforcement boundary. Captured bytes still come only from explicitly approved origins and supported MIME types.
+- Extensionless asset retrieval is not verified against the live portal. Some servers may return unsupported MIME types or require query parameters; query strings are deliberately stripped by the existing bridge and worker, so signed/query-dependent assets may not download.
+- Resource Timing still has browser-specific visibility, timing-buffer, and TAO limitations. A 2,000-entry buffer is an improvement, not completeness.
+- The taskType label still depends on data-row-key or React props/fiber fields. React internals can change between portal builds; data-row-key remains the preferred stable source.
+- The normalizer task row inventory remains an observation log, not a unique task database. Virtualized rows can recur across snapshots.
+- Raw source maps/JSON and visible labels can reveal internal technical details or personal information. Export review and approved private storage remain mandatory.
+
+### Work-device validation checklist
+
+- Confirm the label is visible on AVIS and KARG task rows with and without a leading selection checkbox.
+- Confirm one label per row after sort, filter, pagination, lazy loading, and React row replacement.
+- Confirm ExamineDoc, IntDocExamine, OutDocExamine, AdminDocReview, and unknown taskType strings render as lowercase text without affecting row clicks.
+- Confirm .js, .mjs, .css, source maps, and extensionless script/style URLs are captured only for approved origins.
+- Confirm HTML, binary document attachments, file-storage responses, API paths, and unsupported MIME types are not stored as static assets.
+- Confirm large assets are rejected at the existing 8 MB/file and 100 MB/session limits.
+- Inspect JSON export and ZIP locally for personal labels and sensitive data before sharing with an agent.

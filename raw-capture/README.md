@@ -17,9 +17,10 @@ Chrome Manifest V3 extension. Portalda analiz və avtomatlaşdırma aparmır; AV
 ## Toplanan məlumat
 
 - DOM node ağacı, parent-child əlaqələri, görünmə statusu, təhlükəsiz atributlar, test ID-lər və interaktiv UI etiketləri.
-- Menyu, düymə, link, tab, checkbox, radio, select və form nəzarətlərinə click/change hadisələri.
+- Menyu, düymə, link, tab və form nəzarətlərinə click/change/submit, input (dəyərsiz), focus in/out, təhlükəsiz klaviatura naviqasiyası, pointer-enter və scroll hadisələri.
+- Açıq Shadow DOM ağacları və eyni-origin iframe sənədləri ayrıca frame qeydləri ilə müşahidə olunur; iframe URL-ləri və çərçivə metadata-sı snapshot-a daxil edilir.
 - Form adları və field metadata-sı; daxil edilən dəyərlər saxlanmır.
-- Fetch/XHR metodları, URL origin/path şablonları, query parametr adları, header adları, body field adları və JSON request/response key/type sxemləri.
+- Fetch/XHR metodları, URL origin/path şablonları, query parametr adları və dəyərsiz inferred tipləri, header adları, body field adları və JSON request/response key/type sxemləri.
 - Chrome `webRequest` lifecycle hadisələri: before-request, headers, completed və error; requestId eyni sorğunun mərhələlərini əlaqələndirməyə kömək edir.
 - WebSocket/EventSource URL metadata-sı; mesaj payload-ları saxlanmır.
 - SPA route dəyişiklikləri (pushState, replaceState, hashchange, popstate), Resource Timing, script/style siyahıları, storage key adları, IndexedDB DB ad/version və service worker metadata-sı.
@@ -38,7 +39,7 @@ Extension heç bir düyməni avtomatik klikləmir, state dəyişdirən API çağ
 ## Limitlər — tam sayt dump-ı deyil
 
 - Backend source code, verilənlər bazası, server-side route-lar və çağırılmamış endpoint-lər brauzerdən əldə edilmir.
-- DOM traversal cari document ilə məhdudlaşır; iframe-lərin daxili DOM-u və Shadow DOM ağacları ayrıca gəzilmir. Bu sahələrdəki UI elementləri natamam qala bilər.
+- Yalnız açıq Shadow DOM və capture origin-i ilə uyğun gələn/host icazəsi olan iframe-lər gəzilir. Closed Shadow DOM və icazəsiz cross-origin iframe-lərin daxili UI-sı əldə edilmir.
 - Açılmamış route, submenu, modal və ya istifadə olunmamış UI vəziyyəti inventarda olmayacaq.
 - Eyni-origin statik fayllar endirilir. Başqa origin/CDN resursları metadata-da görünə bilər, amma raw faylları avtomatik götürülmür.
 - WebSocket/EventSource mesajları və API response body-ləri saxlanmır.

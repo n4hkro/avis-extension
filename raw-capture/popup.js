@@ -62,6 +62,7 @@ async function start(){
   ]);
   await chrome.scripting.executeScript({target:{tabId:tab.id,allFrames:true},world:"MAIN",files:["capture-main.js"],injectImmediately:true});
   await chrome.scripting.executeScript({target:{tabId:tab.id,allFrames:true},world:"ISOLATED",files:["bridge.js"],injectImmediately:true});
+  try{await sendFrameCommand("START");}catch{}
   try{await chrome.tabs.sendMessage(tab.id,{type:"START_CAPTURE"});}catch{}
   say("Capture başladı. Menyuları aç və bölmələrə özün keç.");
  }catch(e){

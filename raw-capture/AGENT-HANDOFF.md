@@ -115,7 +115,8 @@ Keep the raw export immutable. Generate derived files separately:
 | `api-endpoints.json` | Deduplicated endpoint/method inventory |
 | `api-contracts.json` | Request/response schemas and observed variants |
 | `assets-index.json` | URL-to-file mapping, MIME, size and bundle/source-map relations |
-| `task-rows.json` | Task type/status groups extracted from `data-row-key`, route and evidence references |\n| `coverage.json` | Which routes, task types, statuses, menus, table states and roles were actually visited |
+| `task-rows.json` | Task type/status groups extracted from `data-row-key`, route and evidence references |
+| `coverage.json` | Which routes, task types, statuses, menus, table states and roles were actually visited |
 | `unknowns.md` | Missing evidence, unobserved branches and questions for the next work-device session |
 
 Stable selector priority should be:

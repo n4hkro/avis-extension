@@ -286,3 +286,6 @@ node analyze-export.cjs avis_raw_inventory.json avis-agent-inventory
 \`\`\`
 
 The normalizer does not execute bundles or send network requests. It builds endpoint templates from observed methods/paths, retains schema variants and evidence IDs, produces selector candidates (not validated selectors), and marks 5-second interaction-to-network correlation as inferred. To keep large exports manageable, it retains at most five later snapshot IDs and forty later network record IDs per interaction; a \`truncated\` flag indicates that the evidence window contained more.
+
+
+The generated \`site-map.json\` also contains \`navigationLinks[]\` extracted from observed anchor \`href\` attributes (source route → target origin/path). This is an observed link target, not proof that the target was successfully opened. Button-driven route transitions are still represented as separate route/interactions evidence and should not be promoted to a certain parent-child edge without confirmation. Endpoint method labels are conventions: a GET may still have unusual side effects and must not be assumed safe solely from its verb.

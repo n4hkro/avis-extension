@@ -28,8 +28,15 @@
     ENABLE_SIGNATURE: false
   });
 
+  const SUPPORTED_TASK_TYPES = new Set([
+    "AdminDocReview",
+    "ExamineDoc",
+    "IntDocExamine",
+    "OutDocExamine"
+  ]);
+
   const CONFIG = {
-    // All eligible notices; the safety policy still gates every task
+    // All eligible notices of supported task types
     MAX_TASKS: 0,
 
     // true = all attachments; false = main attachment, or first if no main
@@ -294,28 +301,155 @@
     eligibleTasks.map(task => [task.taskId, task])
   ).values()];
 
-  const tasks = CONFIG.MAX_TASKS > 0
-    ? uniqueTasks.slice(0, CONFIG.MAX_TASKS)
-    : uniqueTasks;
+  const supportedTasks = uniqueTasks.filter(task =>
+    SUPPORTED_TASK_TYPES.has(task.taskType)
+  );
 
-  console.table(discovered.map(task => ({
+  const unsupportedTasks = uniqueTasks.filter(task =>
+    !SUPPORTED_TASK_TYPES.has(task.taskType)
+  );
+
+  const unknownTypeSummary = [...new Set(
+    unsupportedTasks.map(task => task.taskType)
+  )].map(taskType => {
+    const items = unsupportedTasks.filter(task => task.taskType === taskType);
+
+    return {
+      taskType,
+      count: items.length,
+      examples: items.slice(0, 4).map(task => task.title)
+    };
+  });
+
+  const tasks = CONFIG.MAX_TASKS > 0
+    ? supportedTasks.slice(0, CONFIG.MAX_TASKS)
+    : supportedTasks;
+
+  // Keep unknown task types out of every processing queue and expose the
+  // discovery summary for diagnostics without sending requests for them.
+  window.__AVIS_V8_UNKNOWN_TYPES__ = unknownTypeSummary;
+
+  function showUnknownTaskTypeNotice(unknownGroups, supportedCount) {
+    if (!unknownGroups.length) return;
+
+    const oldNotice = document.getElementById("avis-unknown-tasktype-notice");
+    oldNotice?.remove();
+
+    const panel = document.createElement("section");
+    panel.id = "avis-unknown-tasktype-notice";
+    panel.setAttribute("role", "alert");
+    panel.setAttribute("aria-live", "assertive");
+
+    panel.style.cssText = [
+      "position:fixed",
+      "top:18px",
+      "right:18px",
+      "z-index:2147483647",
+      "width:min(440px,calc(100vw - 36px))",
+      "max-height:calc(100vh - 36px)",
+      "overflow:auto",
+      "box-sizing:border-box",
+      "padding:18px",
+      "border:1px solid #d97706",
+      "border-left:6px solid #d97706",
+      "border-radius:12px",
+      "background:#fffdf5",
+      "color:#292524",
+      "box-shadow:0 12px 36px rgba(0,0,0,.24)",
+      "font:14px/1.45 Arial,sans-serif"
+    ].join(";");
+
+    const header = document.createElement("div");
+    header.style.cssText =
+      "display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:8px";
+
+    const heading = document.createElement("strong");
+    heading.textContent = "Yeni bildiriş növü aşkarlandı";
+    heading.style.cssText = "font-size:16px;line-height:1.3";
+
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "Bağla";
+    close.setAttribute("aria-label", "Bildirişi bağla");
+    close.style.cssText =
+      "border:0;border-radius:6px;padding:6px 9px;background:#e7e5e4;color:#292524;cursor:pointer;font-weight:600";
+    close.addEventListener("click", () => panel.remove());
+
+    header.append(heading, close);
+    panel.appendChild(header);
+
+    const message = document.createElement("p");
+    message.textContent =
+      "Bu taskType-lar tanınmır. Onlar üçün heç bir sorğu göndərilməyəcək və heç bir əməliyyat aparılmayacaq.";
+    message.style.cssText = "margin:0 0 12px";
+    panel.appendChild(message);
+
+    const list = document.createElement("ul");
+    list.style.cssText = "margin:0 0 12px;padding-left:20px";
+
+    for (const group of unknownGroups) {
+      const item = document.createElement("li");
+      item.style.cssText = "margin:0 0 9px";
+
+      const type = document.createElement("code");
+      type.textContent = group.taskType;
+      type.style.cssText =
+        "font-weight:700;color:#9a3412;overflow-wrap:anywhere";
+
+      const count = document.createElement("span");
+      count.textContent = " — " + group.count + " bildiriş";
+      item.append(type, count);
+
+      if (group.examples.length) {
+        const examples = document.createElement("div");
+        examples.textContent =
+          "Nümunə: " + group.examples.join(" ; ");
+        examples.style.cssText =
+          "margin-top:3px;color:#57534e;font-size:12px";
+        item.appendChild(examples);
+      }
+
+      list.appendChild(item);
+    }
+
+    panel.appendChild(list);
+
+    const footer = document.createElement("p");
+    footer.textContent =
+      "Tanınmış 4 növə aid " + supportedCount +
+      " bildiriş emal ediləcək. Naməlum növlərə aid " +
+      unknownGroups.reduce((sum, group) => sum + group.count, 0) +
+      " bildiriş ötürülüb.";
+    footer.style.cssText =
+      "margin:0;padding-top:10px;border-top:1px solid #e7e5e4;font-weight:600";
+    panel.appendChild(footer);
+
+    document.body.appendChild(panel);
+  }
+
+  showUnknownTaskTypeNotice(unknownTypeSummary, tasks.length);
+
+  console.table(supportedTasks.map(task => ({
     title: task.title,
     taskType: task.taskType,
     documentId: task.documentId,
     taskId: task.taskId,
-    status: task.taskStatus,
-    candidateForButtonCheck: Boolean(task.taskType && task.documentId && task.taskId)
+    status: task.taskStatus
   })));
 
-  log("Tapılan tapşırıq sətrləri (bütün statuslar):", discovered.length);
-  log("Düymə yoxlamasına namizəd tapşırıqlar:", uniqueTasks.length);
-  log("Yoxlanılacaq:", tasks.length);
+  log("Tapılan tapşırıq sətrləri:", discovered.length);
+  log("Dəstəklənən tapşırıqlar:", supportedTasks.length);
+  log("Emal ediləcək:", tasks.length);
 
-  if (!tasks.length) {
+  if (!tasks.length && !unsupportedTasks.length) {
     const detailHint = location.pathname.includes("incoming-document")
       ? "Hazırda sənədin detal səhifəsindəsiniz. Tapşırıqlarım cədvəlinə qayıdın və ya həmin tapşırığın siyahı sətrini DOM-da görünən edin."
       : "Səhifədə data-row-key tapılmadı. Tapşırıqlarım cədvəlinin tam yükləndiyini yoxlayın.";
     fail("Səhifədə yoxlanıla bilən tapşırıq sətri aşkar edilmədi. " + detailHint);
+  }
+
+  if (!tasks.length && unsupportedTasks.length) {
+    log("Dəstəklənən taskType yoxdur. Naməlum növlər heç bir əməliyyata daxil edilmədən ötürüləcək.");
   }
 
   // ------------------------------------------------------------
@@ -1247,6 +1381,28 @@
   async function processTask(preflight) {
     const task = preflight.task;
 
+    if (!SUPPORTED_TASK_TYPES.has(task.taskType)) {
+      return {
+        title: task.title,
+        taskType: task.taskType,
+        documentId: task.documentId,
+        taskId: task.taskId,
+        files: [],
+        counts: {
+          attachmentsReturned: 0,
+          selectedAttachments: 0,
+          downloadTriggered: 0,
+          failed: 0,
+          confidentialSkipped: 0,
+          duplicateSkipped: 0,
+          missingFileId: 0,
+          unverified: 0
+        },
+        status: "UNSUPPORTED_TASK_TYPE_SKIPPED",
+        error: null
+      };
+    }
+
     const taskResult = {
       title: task.title,
       taskType: task.taskType,
@@ -1568,6 +1724,9 @@
     confidentialSkipped: allFiles.filter(x => x.status === "CONFIDENTIAL_SKIPPED").length,
     duplicateSkipped: allFiles.filter(x => x.status === "DUPLICATE_ATTACHMENT_SKIPPED").length,
     skippedAlreadyRead: skippedPreflights.length,
+    skippedUnknownTaskCount: unsupportedTasks.length,
+    unknownTaskTypes: unknownTypeSummary,
+    supportedTaskTypes: [...SUPPORTED_TASK_TYPES],
     downloadIncomplete: taskResults.filter(x => x.status === "DOWNLOAD_INCOMPLETE").length,
     alreadyDownloadedBeforeRun: taskResults.filter(x => x.serverDownloadedState === "ALREADY_DOWNLOADED_BEFORE_RUN").length,
     serverFlagChangedToTrue: taskResults.filter(x => x.serverDownloadedState === "CHANGED_TO_TRUE_DURING_RUN").length,
@@ -1587,7 +1746,8 @@
       strictSequentialProcessing: true,
       waitForServerDownloadedTrue: false,
       policyMode: SAFETY_POLICY.MODE,
-      taskTypeAllowList: null,
+      taskTypeAllowList: [...SUPPORTED_TASK_TYPES],
+      unknownTaskTypesSkipped: unknownTypeSummary,
       stopQueueOnEligibleTaskFailure: true,
       attachmentDownloadsEnabled: true,
       taskExecutionEnabled: false,
@@ -1596,6 +1756,7 @@
       otherWorkflowActionsInvoked: false
     },
     summary,
+    unknownTaskTypesSkipped: unknownTypeSummary,
     results: taskResults
   };
 

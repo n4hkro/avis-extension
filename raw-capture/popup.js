@@ -11,49 +11,61 @@ async function getState(){return (await chrome.runtime.sendMessage({type:"STATE"
 function fmt(n){return n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(1)+" MB";}
 async function refresh(){
 try{
-const s=await getState();
-$("origin").textContent=s?.origin||"Aktiv portal tabı yoxlanılır…";
-if(s?.sid){
-const [records,assets]=await Promise.all([count("records",s.sid),count("assets",s.sid)]);
-$("records").textContent=records;
-$("assets").textContent=assets;
-$("bytes").textContent=fmt(s.bytes||0);
-}else{
-$("records").textContent="0";$("assets").textContent="0";$("bytes").textContent="0 B";
+ const s=await getState();
+ $("origin").textContent=s?.origin||"Aktiv portal tabı yoxlanılır…";
+ if(s?.sid){
+  const [records,assets]=await Promise.all([count("records",s.sid),count("assets",s.sid)]);
+  $("records").textContent=records;
+  $("assets").textContent=assets;
+  $("bytes").textContent=fmt(s.bytes||0);
+ }else{
+  $("records").textContent="0";
+  $("assets").textContent="0";
+  $("bytes").textContent="0 B";
+ }
+ $("start").disabled=Boolean(s?.sid);
+ $("stop").disabled=!s?.active;
+ $("snapshot").disabled=!s?.active;
+ $("json").disabled=!s?.sid;
+ $("zip").disabled=!s?.sid;
+ $("clear").disabled=!s?.sid||Boolean(s?.active);
+ say(s?.active
+  ?"Capture aktivdir — portal bölmələrini özün gəz."
+  :s?.sid
+   ?"Capture dayandırılıb; əvvəlcə JSON/ZIP ixrac et və ya sessiyanı sil, sonra yenisini başlat."
+   :"Hazırdır.");
+}catch(e){say("Status xətası: "+e.message);}
 }
-$("start").disabled=Boolean(s?.sid);
-$("stop").disabled=!s?.active;
-$("snapshot").disabled=!s?.active;
-$("json").disabled=!s?.sid;
-$("zip").disabled=!s?.sid;
-$("clear").disabled=!s?.sid||Boolean(s?.active);
-say(s?.active?"Capture aktivdir — portal bölmələrini özün gəz.":s?.sid?"Capture dayandırılıb; əvvəlcə JSON/ZIP ixrac et və ya sessiyanı sil, sonra yeniasync function start(){
-$("start").disabled=true;
-let sessionStarted=false;
-try{
-const {tab,origin}=await tabInfo();
-if(!await chrome.permissions.request({origins:[origin+"/*"]}))throw Error("Origin icazəsi verilmədi.");
-const r=await chrome.runtime.sendMessage({type:"START",origin});
-if(!r?.ok)throw Error(r?.error||"Başlama xətası.");
-sessionStarted=true;
-try{await chrome.scripting.unregisterContentScripts({ids:IDS});}catch{}
-await chrome.scripting.registerContentScripts([
-{id:IDS[0],matches:[origin+"/*"],js:["capture-main.js"],runAt:"document_start",persistAcrossSessions:true,world:"MAIN"},
-{id:IDS[1],matches:[origin+"/*"],js:["bridge.js"],runAt:"document_start",persistAcrossSessions:true,world:"ISOLATED"}
-]);
-await chrome.scripting.executeScript({target:{tabId:tab.id},world:"MAIN",files:["capture-main.js"],injectImmediately:true});
-await chrome.scripting.executeScript({target:{tabId:tab.id},world:"ISOLATED",files:["bridge.js"],injectImmediately:true});
-say("Capture başladı. Menyuları aç və bölmələrə özün keç.");
-}catch(e){
-try{await chrome.scripting.unregisterContentScripts({ids:IDS});}catch{}
-if(sessionStarted){
-try{await chrome.runtime.sendMessage({type:"STOP"});}catch{}
-try{const current=await getState();if(current?.sid){await erase(current.sid);await chrome.storage.local.remove("capState");}}catch{}
-}
-say(e.message||String(e));
-$("start").disabled=false;
-}
-await refresh();
+async function start(){
+ $("start").disabled=true;
+ let sessionStarted=false;
+ try{
+  const {tab,origin}=await tabInfo();
+  if(!await chrome.permissions.request({origins:[origin+"/*"]}))throw Error("Origin icazəsi verilmədi.");
+  const r=await chrome.runtime.sendMessage({type:"START",origin});
+  if(!r?.ok)throw Error(r?.error||"Başlama xətası.");
+  sessionStarted=true;
+  try{await chrome.scripting.unregisterContentScripts({ids:IDS});}catch{}
+  await chrome.scripting.registerContentScripts([
+   {id:IDS[0],matches:[origin+"/*"],js:["capture-main.js"],runAt:"document_start",persistAcrossSessions:true,world:"MAIN"},
+   {id:IDS[1],matches:[origin+"/*"],js:["bridge.js"],runAt:"document_start",persistAcrossSessions:true,world:"ISOLATED"}
+  ]);
+  await chrome.scripting.executeScript({target:{tabId:tab.id},world:"MAIN",files:["capture-main.js"],injectImmediately:true});
+  await chrome.scripting.executeScript({target:{tabId:tab.id},world:"ISOLATED",files:["bridge.js"],injectImmediately:true});
+  say("Capture başladı. Menyuları aç və bölmələrə özün keç.");
+ }catch(e){
+  try{await chrome.scripting.unregisterContentScripts({ids:IDS});}catch{}
+  if(sessionStarted){
+   try{await chrome.runtime.sendMessage({type:"STOP"});}catch{}
+   try{
+    const current=await getState();
+    if(current?.sid){await erase(current.sid);await chrome.storage.local.remove("capState");}
+   }catch{}
+  }
+  say(e.message||String(e));
+  $("start").disabled=false;
+ }
+ await refresh();
 }
 async function stop(){try{await chrome.runtime.sendMessage({type:"STOP"});try{await chrome.scripting.unregisterContentScripts({ids:IDS});}catch{}say("Capture dayandırıldı.");}catch(e){say(e.message||String(e));}await refresh();}
 async function snap(){try{const {tab}=await tabInfo();await chrome.tabs.sendMessage(tab.id,{type:"SNAPSHOT"});say("Snapshot sorğusu göndərildi.");}catch(e){say(e.message||String(e));}}

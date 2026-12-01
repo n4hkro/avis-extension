@@ -77,9 +77,9 @@ const assetCandidatesSeen=new Set();
 function collectAssetCandidate(raw,scriptLike,files){
 try{
 const u=new URL(raw,location.href),p=u.pathname,lower=p.toLowerCase();
-if(u.protocol!=="https:"||!p||p.endsWith("/")||/(?:^|\\/)api(?:\\/|$)/i.test(p)||lower.includes("file-storage")||lower.includes("/download/")||lower.includes("attachment"))return;
-const knownExtension=/\\.(?:m?js|cjs|css|map|json|svg|wasm|woff2?|ttf|otf|eot)$/i.test(p);
-const extensionless=!/\\.[^/]+$/.test(p);
+if(u.protocol!=="https:"||!p||p.endsWith("/")||/(?:^|\/)api(?:\/|$)/i.test(p)||lower.includes("file-storage")||lower.includes("/download/")||lower.includes("attachment"))return;
+const knownExtension=/\.(?:m?js|cjs|css|map|json|svg|wasm|woff2?|ttf|otf|eot)$/i.test(p);
+const extensionless=!/\.[^/]+$/.test(p);
 if(!knownExtension&&!(scriptLike&&extensionless))return;
 const url=u.href;
 if(!assetCandidatesSeen.has(url)){assetCandidatesSeen.add(url);files.push(url);}

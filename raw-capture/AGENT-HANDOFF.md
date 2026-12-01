@@ -188,43 +188,39 @@ These are code-review findings, not runtime test results. Their practical impact
 
 ### P1 — cross-origin browser network visibility
 
-The manifest declares `webRequest` and allows optional HTTPS hosts, but the popup requests permission only for the active portal origin. Chrome requires host access to both the requested URL and the request initiator for sub-resource `webRequest` events. Consequently, browser-level lifecycle records for a separate API/CDN origin may be absent. Page-world Fetch/XHR hooks can still observe calls made through those APIs, but that does not make the browser-level stream complete.
+The 1.3.0 branch adds a popup control for a user-initiated permission request to one exact, port-free HTTPS origin. Approved origins persist across sessions and are recorded in session metadata. The worker scopes browser request events to the original capture tab and retains cross-origin events only from explicitly approved request origins. Static resources from approved external hosts can be downloaded with `credentials: "omit"` so portal cookies are not sent to them. Page-world Fetch/XHR hooks can observe many cross-origin calls even before browser host permission is granted, subject to browser behavior.
 
-**Follow-up:** after discovering a real external origin, offer a clearly labeled, user-initiated permission request for that exact origin. Do not request all HTTPS hosts by default. Record granted origins in the session metadata.
+**Remaining caveat:** wildcard host access is not requested. Add each required API/CDN origin explicitly, then refresh/revisit the page so the extension sees its resource entries again.
 
 ### P1 — Stop/resume and frame targeting
 
-The scripts are registered/injected with `allFrames: true`, but popup `tabs.sendMessage` calls target the default frame (the main frame) unless a frame id is supplied. The worker's inactive session state prevents further records from being stored after Stop, but child-frame page hooks may continue running. The popup also disables Start whenever a session id exists, so the MAIN-world `START` command is not exposed as a usable resume operation.
+The 1.3.0 branch stores the originating `tabId` in the session. Page records, asset requests and browser request events are scoped to that tab. Stop, manual snapshot and start commands are posted to every matching frame in the original tab via `allFrames: true`.
 
-The session state does not store the originating tab id. Stop and manual snapshot use whichever tab is active when the popup is opened, which may differ from the tab where capture began.
-
-**Follow-up:** persist the target tab id; explicitly message/inject each intended frame; implement a true Resume control or remove the resume claim; show whether every frame acknowledged Stop. Test navigation, tab switching and same-origin multiple-tab behavior.
+A dedicated Resume button is still not implemented: after stopping, export the current session and clear it before starting a new one. The frame broadcast only reaches frames for which the extension has host access; cross-origin iframe internals remain unknown unless their origin is separately authorized and the scripts are configured for it.
 
 ### P1 — raw asset privacy and memory limits
 
 Static assets are fetched by the extension worker using same-origin credentials. The extension intentionally includes JSON and source maps, which may contain internal configuration, private paths or user-specific information. The README warns about sharing, but the JSON export cannot itself show the contents of ZIP assets.
 
-The worker checks an asset's size after reading the full `arrayBuffer` when the server omits `Content-Length`. The nominal 8 MB per-file limit therefore does not always prevent a larger response from being buffered first.
+The 1.3.0 branch reads static assets as streams with a hard limit of the smaller of the remaining session budget and the 8 MB per-file limit. If a readable stream is unavailable, the asset is skipped rather than read through an unbounded `arrayBuffer()`. Downloads are serialized to avoid races in the aggregate byte counter. Asset IDs are URL hashes and ZIP paths are redacted with collision-resistant suffixes.
 
-**Follow-up:** stream-read with a hard byte cap, provide explicit JSON/source-map capture choices, and surface skipped/failed assets with reasons. Inspect ZIP contents before external sharing.
+**Remaining follow-up:** provide explicit JSON/source-map capture choices and persist a structured list of skipped/failed assets with reasons. Raw source maps and JSON remain potentially sensitive.
 
 ### P2 — incomplete page-world network instrumentation
 
-The Fetch hook reads `init.body`; a body held inside a `Request` object may not be described. `sendBeacon`, service-worker/shared-worker fetches and other non-window transports are not directly instrumented by the current page hook. Browser events may partially cover them only where host permissions allow.
+The 1.3.0 branch adds value-free `sendBeacon` metadata and bounded inspection of JSON/URL-encoded bodies supplied through a `Request` object. It still does not instrument ServiceWorker/SharedWorker fetch internals, every browser transport, or WebSocket/EventSource message payloads. Request and response values remain omitted; body schemas are capped and partial.
 
-**Follow-up:** add value-free `sendBeacon` metadata; safely inspect cloned Request bodies within strict size limits if feasible; document worker/service-worker coverage as separate. Do not store raw payload values.
+**Follow-up:** treat worker/service-worker traffic as separate coverage and rely on browser request events only when the proper host permission and original-tab context are present.
 
 ### P2 — UI semantics and delegated controls
 
-The DOM snapshot records element structure and selected labels, not arbitrary text nodes or layout geometry. Table cell/header text is not comprehensively represented by the current `label()` filter. The click observer only emits an interaction when the target or an ancestor matches its known interactive selector; custom clickable `div` elements without role/tabindex/ARIA attributes may be missed.
+The DOM snapshot records element structure and selected labels, not arbitrary text nodes or layout geometry. Table cell/header text is not comprehensively represented. The 1.3.0 click selector also recognizes `data-testid`, `data-action` and inline-click handler elements; custom controls without semantic or marker attributes can still be missed.
 
 **Follow-up:** capture table headers separately (not personal row data), capture a limited ancestor chain for any real click without storing full row text, and optionally add safe geometry/accessibility metadata. Keep value redaction strict.
 
 ### P2 — postMessage bridge trust
 
-The MAIN-world/isolated-world bridge uses a predictable `window.postMessage` channel string. The portal page itself can emit messages on that channel, so the bridge should validate message shape, record kind, size and allowed fields before forwarding. Treat page-supplied bridge messages as untrusted input.
-
-**Follow-up:** add strict schema validation and message-size limits, and make the protocol resistant to accidental page collisions. Never trust page messages as extension commands.
+The MAIN-world/isolated-world bridge still uses a predictable `window.postMessage` channel. The 1.3.0 version validates record shape/size, rate-limits records and asset URLs, and bounds the startup queue. However, page JS can still deliberately post a forged observation using the known channel. `ingestSource: "main-world-bridge"` marks that provenance but is not proof of authenticity. Treat these records as page-provided observations, not cryptographically authenticated facts. Browser `webRequest` records are produced in the extension worker and provide a separate transport-level trace.
 
 ### P2 — coverage and redaction boundaries
 

@@ -41,9 +41,9 @@
   function isSelectionCell(cell){
     const role=String(cell.getAttribute?.("role")||"").toLowerCase();
     const className=typeof cell.className==="string"?cell.className:"";
-    const selectionClass=/(?:^|\\s)(?:ant-table-selection-column|selection-cell|select-cell)(?:\\s|$)/i.test(className);
+    const selectionClass=/(?:^|\s)(?:ant-table-selection-column|selection-cell|select-cell)(?:\s|$)/i.test(className);
     const control=cell.querySelector?.('input[type="checkbox"],input[type="radio"],[role="checkbox"],[role="radio"]');
-    const text=String(cell.innerText||cell.textContent||"").replace(/\\s+/g,"").trim();
+    const text=String(cell.innerText||cell.textContent||"").replace(/\s+/g,"").trim();
     return role==="checkbox"||role==="radio"||selectionClass||Boolean(control&&!text);
   }
 

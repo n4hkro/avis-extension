@@ -21,9 +21,6 @@ if (!input) {
 function unique(values) {
   return [...new Set(values.filter(v => v !== undefined && v !== null && v !== ""))];
 }
-function stableJson(value) {
-  return JSON.stringify(value, Object.keys(value || {}).sort());
-}
 function cleanRoute(page) {
   return {
     origin: page?.origin || null,
@@ -102,6 +99,8 @@ function mdEscape(value) {
   const taskTypes = new Set();
   const taskStatuses = new Set();
   const routeVisits = [];
+  const navigationLinks = [];
+  const navigationLinkKeys = new Set();
   const unknownNotes = [];
 
   for (let i = 0; i < records.length; i++) {
@@ -146,6 +145,22 @@ function mdEscape(value) {
         if (!isControl(node)) continue;
         const attrs = node.attributes || {};
         const parent = Number.isInteger(node.parentIndex) && node.parentIndex >= 0 ? nodes[node.parentIndex] : null;
+        if (String(node.tag || "").toLowerCase() === "a" && attrs.href && typeof attrs.href === "object" && attrs.href.origin && attrs.href.path) {
+          const link = {
+            fromRoute: route,
+            label: node.label || null,
+            target: { origin: attrs.href.origin, path: attrs.href.path, queryKeys: unique(attrs.href.queryKeys || []) },
+            evidenceId,
+            frameId: baseEvidence.frameId,
+            selectorCandidates: selectorCandidates(node),
+            status: "observed-anchor-href"
+          };
+          const linkKey = JSON.stringify([routeKey(route), link.target.origin, link.target.path, link.target.queryKeys, link.label]);
+          if (!navigationLinkKeys.has(linkKey)) {
+            navigationLinkKeys.add(linkKey);
+            navigationLinks.push(link);
+          }
+        }
         const keyParts = [
           route.origin, route.path, route.hashRoute || "",
           String(node.tag || ""), attrs["data-testid"] || "", attrs.id || "",
@@ -228,7 +243,7 @@ function mdEscape(value) {
             phases: [],
             requestIds: [],
             evidence: [],
-            methodRisk: /^(POST|PUT|PATCH|DELETE)$/.test(req.method) ? "potentially-state-changing" : /^(GET|HEAD|OPTIONS)$/.test(req.method) ? "read-only-method" : "unknown"
+            methodRisk: /^(POST|PUT|PATCH|DELETE)$/.test(req.method) ? "potentially-state-changing" : /^(GET|HEAD|OPTIONS)$/.test(req.method) ? "read-method-by-convention-not-verified" : "unknown"
           });
           contracts.set(key, { endpointKey: key, requestVariants: [], responseVariants: [], caveats: [] });
         }
@@ -317,7 +332,8 @@ function mdEscape(value) {
         evidence: unique(p.evidence)
       })),
       ...[...routes.values()].filter(r => !pages.has(routeKey(r.route)))
-    ].sort((a, b) => routeKey(a.route).localeCompare(routeKey(b.route)))
+    ].sort((a, b) => routeKey(a.route).localeCompare(routeKey(b.route))),
+    navigationLinks
   };
   const pagesOut = {
     format: "AVIS_AGENT_PAGES_V1",
@@ -340,7 +356,7 @@ function mdEscape(value) {
   };
   const endpointsOut = {
     format: "AVIS_AGENT_ENDPOINTS_V1",
-    note: "POST/PUT/PATCH/DELETE are potentially state-changing by method class, not proof of business mutation.",
+    note: "HTTP method classes are conventions only: POST/PUT/PATCH/DELETE may change state; GET/HEAD/OPTIONS are normally read methods but still require runtime verification.",
     endpoints: [...endpoints.values()].map(e => ({ ...e, evidence: unique(e.evidence) }))
   };
   const contractsOut = {

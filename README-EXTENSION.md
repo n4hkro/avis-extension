@@ -17,6 +17,10 @@ Bu extension repodakı tam V11 `console.js` emal məntiqini Chrome/Chromium brau
 5. AVIS/KARG portalına daxil olun və `/member/tasks` tapşırıqlar səhifəsini açın.
 6. Extension ikonuna klikləyin, taskType-ları seçin, say və fasiləni təyin edin, **Emalı başlat** düyməsini basın.
 
+## Bildiriş siyahısında taskType göstəricisi
+
+Extension panelini `/member/tasks` səhifəsində açdıqda hər tapşırıq sətrinin ilk xanasının solunda həmin sətrin `data-row-key`/React row key məlumatından çıxarılan taskType kiçik, yaşıl və kiçik hərflərlə göstərilir. Etiket yalnız vizual məlumatdır: API çağırmır, tapşırığın məzmununu dəyişmir və React cədvəli yenilənəndə `MutationObserver` ilə yenidən tətbiq olunur.
+
 ## Parametrlər
 
 - **Task type:** `AdminDocReview`, `ExamineDoc`, `IntDocExamine`, `OutDocExamine` növlərindən biri və ya bir neçəsi.

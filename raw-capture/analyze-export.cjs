@@ -27,7 +27,9 @@ function cleanRoute(page) {
     path: page?.path || "/",
     hashRoute: page?.hashRoute || null,
     queryKeys: unique(page?.queryKeys || []),
-    hashQueryKeys: unique(page?.hashQueryKeys || [])
+    queryParamTypes: page?.queryParamTypes || {},
+    hashQueryKeys: unique(page?.hashQueryKeys || []),
+    hashQueryParamTypes: page?.hashQueryParamTypes || {}
   };
 }
 function routeKey(route) {
@@ -98,6 +100,7 @@ function mdEscape(value) {
   const transports = {};
   const taskTypes = new Set();
   const taskStatuses = new Set();
+  const taskRows = new Map();
   const routeVisits = [];
   const navigationLinks = [];
   const navigationLinkKeys = new Set();
@@ -142,8 +145,35 @@ function mdEscape(value) {
 
       const nodes = Array.isArray(d.dom?.nodes) ? d.dom.nodes : [];
       for (const node of nodes) {
-        if (!isControl(node)) continue;
         const attrs = node.attributes || {};
+        const rawRowKey = attrs["data-row-key"];
+        if (typeof rawRowKey === "string") {
+          const parts = rawRowKey.split("#");
+          const taskType = parts[0] || "";
+          const taskStatus = parts.length > 1 ? parts[parts.length - 1] : "";
+          if (/^[A-Za-z][A-Za-z0-9_-]*$/.test(taskType) && taskStatus) {
+            taskTypes.add(taskType);
+            taskStatuses.add(taskStatus);
+            const taskRowKey = [routeKey(route), taskType, taskStatus].join("|");
+            if (!taskRows.has(taskRowKey)) {
+              taskRows.set(taskRowKey, {
+                route,
+                taskType,
+                taskStatus,
+                selectorCandidate: '[data-row-key^="' + taskType + '#"]',
+                keySegmentCount: parts.length,
+                snapshotObservations: 0,
+                evidence: [],
+                frameIds: []
+              });
+            }
+            const taskRow = taskRows.get(taskRowKey);
+            taskRow.snapshotObservations++;
+            taskRow.evidence.push(evidenceId);
+            if (baseEvidence.frameId !== null) taskRow.frameIds.push(baseEvidence.frameId);
+          }
+        }
+        if (!isControl(node)) continue;
         const parent = Number.isInteger(node.parentIndex) && node.parentIndex >= 0 ? nodes[node.parentIndex] : null;
         if (String(node.tag || "").toLowerCase() === "a" && attrs.href && typeof attrs.href === "object" && attrs.href.origin && attrs.href.path) {
           const link = {
@@ -184,11 +214,6 @@ function mdEscape(value) {
         const item = controls.get(ckey);
         item.visibleInSnapshots += node.visible ? 1 : 0;
         item.evidence.push(evidenceId);
-        if (attrs["data-row-key"]) {
-          const parts = String(attrs["data-row-key"]).split("#");
-          if (parts[0]) taskTypes.add(parts[0]);
-          if (parts.length > 1 && parts[parts.length - 1]) taskStatuses.add(parts[parts.length - 1]);
-        }
       }
       for (const frame of d.frames || []) {
         if (frame.sameOrigin === false) unknownNotes.push("Cross-origin iframe observed but its DOM is not proven captured: " + evidenceId);
@@ -201,7 +226,9 @@ function mdEscape(value) {
         path: d.path || "/",
         hashRoute: d.hashRoute,
         queryKeys: d.queryKeys,
-        hashQueryKeys: d.hashQueryKeys
+        queryParamTypes: d.queryParamTypes,
+        hashQueryKeys: d.hashQueryKeys,
+        hashQueryParamTypes: d.hashQueryParamTypes
       });
       const key = routeKey(route);
       if (!routes.has(key)) routes.set(key, { route, evidence: [], firstSeen: baseEvidence.time, lastSeen: baseEvidence.time });
@@ -373,6 +400,15 @@ function mdEscape(value) {
       time: a.time || null
     }))
   };
+  const taskRowsOut = {
+    format: "AVIS_AGENT_TASK_ROWS_V1",
+    note: "Task types/statuses are extracted from row-key metadata, including rows that are not interactive controls. Observation counts may include the same virtualized row in multiple snapshots.",
+    rows: [...taskRows.values()].map(row => ({
+      ...row,
+      evidence: unique(row.evidence),
+      frameIds: unique(row.frameIds)
+    }))
+  };
   const coverageOut = {
     format: "AVIS_AGENT_COVERAGE_V1",
     session: inventory.session || null,
@@ -385,6 +421,7 @@ function mdEscape(value) {
     endpoints: endpoints.size,
     transports,
     assets: assetsOut.assets.length,
+    taskRowGroups: taskRows.size,
     observedTaskTypes: [...taskTypes].sort(),
     observedTaskStatuses: [...taskStatuses].sort(),
     coverageStatement: "This report describes only what the captured account/session actually exposed. Missing items remain unknown."
@@ -426,6 +463,7 @@ function mdEscape(value) {
     "api-endpoints.json": endpointsOut,
     "api-contracts.json": contractsOut,
     "assets-index.json": assetsOut,
+    "task-rows.json": taskRowsOut,
     "coverage.json": coverageOut
   };
   await fs.mkdir(outputDir, { recursive: true });
@@ -442,7 +480,10 @@ function mdEscape(value) {
     controls: controls.size,
     interactions: interactions.length,
     endpoints: endpoints.size,
-    assets: assetsOut.assets.length
+    assets: assetsOut.assets.length,
+    taskRowGroups: taskRows.size,
+    observedTaskTypes: [...taskTypes].sort(),
+    observedTaskStatuses: [...taskStatuses].sort()
   }, null, 2));
 })().catch(error => {
   console.error("Analysis failed: " + (error?.stack || error));

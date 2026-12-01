@@ -90,6 +90,17 @@ async function refreshStatus() {
       showStatus("Səhifənin vəziyyəti oxunmadı.");
       return;
     }
+    if (state.isTasksPage) {
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          world: "MAIN",
+          files: ["tasktype-badges.js"]
+        });
+      } catch (badgeError) {
+        console.warn("[AVIS] taskType etiketləri əlavə edilmədi:", badgeError);
+      }
+    }
     if (state.running) {
       showStatus("Emal davam edir. Dayandır düyməsi cari təhlükəsiz nöqtədə növbəti əməliyyatı saxlayacaq.");
       startButton.disabled = true;
@@ -130,6 +141,13 @@ async function startProcessing() {
       throw new Error("AVIS/KARG daxilində /member/tasks səhifəsini açın və sessiyanı aktiv saxlayın.");
     }
     if (pageState.running) throw new Error("Bu tabda emal artıq davam edir.");
+
+    // Install the read-only taskType labels independently of processing.
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: "MAIN",
+      files: ["tasktype-badges.js"]
+    });
 
     const config = {
       taskTypes: settings.taskTypes,

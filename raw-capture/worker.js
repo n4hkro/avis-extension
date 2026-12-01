@@ -99,17 +99,63 @@ function requestDescriptor(raw) {
   }
 }
 
+function jsonValueSchema(value, depth = 0, state = { nodes: 0 }) {
+  const type = value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
+  if (depth > 8 || state.nodes++ >= 2000) return { type, truncated: true };
+  if (type === "array") {
+    const items = value.slice(0, 4).map(item => jsonValueSchema(item, depth + 1, state));
+    const unique = [...new Map(items.map(item => [JSON.stringify(item), item])).values()];
+    return { type, items: unique };
+  }
+  if (type === "object") {
+    const keys = Object.keys(value);
+    const properties = {};
+    for (const key of keys.slice(0, 200)) {
+      properties[key] = jsonValueSchema(value[key], depth + 1, state);
+    }
+    return { type, properties, truncated: keys.length > 200 || state.nodes >= 2000 };
+  }
+  return { type };
+}
+
+function requestBodyJsonSchema(raw, byteLength) {
+  const limit = 2 * 1024 * 1024;
+  if (!Array.isArray(raw) || !byteLength || byteLength > limit) return null;
+  try {
+    const chunks = raw.map(part => {
+      const bytes = part?.bytes;
+      if (bytes instanceof ArrayBuffer) return new Uint8Array(bytes);
+      if (ArrayBuffer.isView(bytes)) return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      return new Uint8Array(0);
+    });
+    const merged = new Uint8Array(byteLength);
+    let offset = 0;
+    for (const chunk of chunks) {
+      if (offset + chunk.byteLength > merged.byteLength) return null;
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    if (offset !== byteLength) return null;
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(merged);
+    return jsonValueSchema(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}
+
 function requestBodyDescriptor(body) {
   if (!body) return null;
   const formKeys = body.formData ? Object.keys(body.formData) : [];
-  const rawBytes = Array.isArray(body.raw)
-    ? body.raw.reduce((total, part) => total + (part?.bytes?.byteLength || 0), 0)
-    : 0;
+  const raw = Array.isArray(body.raw) ? body.raw : [];
+  const rawBytes = raw.reduce((total, part) => total + (part?.bytes?.byteLength || 0), 0);
+  const jsonSchema = formKeys.length ? null : requestBodyJsonSchema(raw, rawBytes);
   return {
     error: body.error || null,
+    encoding: formKeys.length ? "formdata" : jsonSchema ? "json" : raw.length ? "raw-or-unrecognized" : "unknown",
     formFieldNames: formKeys,
-    rawPartCount: Array.isArray(body.raw) ? body.raw.length : 0,
+    rawPartCount: raw.length,
     rawByteLength: rawBytes,
+    jsonSchema,
     valuesOmitted: true
   };
 }

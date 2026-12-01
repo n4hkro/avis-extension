@@ -215,3 +215,16 @@ The updated JavaScript files and Manifest JSON were syntax-checked after the ini
 ### Remaining coverage gaps
 
 Raw Capture still does not collect backend source code, uncalled endpoints, full API response values, WebSocket/EventSource message payloads, ServiceWorker/SharedWorker internal fetches, closed Shadow DOM, complete arbitrary DOM text/layout, or routes hidden by roles not present in the tested account. External origins must be explicitly allowed. JSON/source maps and visible labels may still expose sensitive internal or personal information; review exports locally before passing them to an agent.
+
+
+## 15. 2026-12-01 follow-up: Raw Capture 1.4.0 and taskType row labels
+
+The `feat/raw-capture-tasktype-inventory-v1.4` branch adds a separate, read-only visual taskType label to the main AVIS/KARG assistant and improves the passive inventory:
+
+- **Task list labels:** the root extension now injects `tasktype-badges.js` when its popup is opened on `/member/tasks`. It reads `data-row-key` or exposed React row-key props, then inserts the lower-case taskType as a small green label at the start of the first table cell. A MutationObserver reapplies labels after client-side table updates. It does not call the API or change task state.
+- **Table metadata:** Raw Capture snapshots now contain a `tables[]` summary for HTML tables and ARIA grids/tables, including column-header labels, safe attributes, visibility, visible row count and a virtualization hint. Data-cell contents are not copied.
+- **Route query types:** route snapshots include inferred value types for query parameters in both normal and hash routes; parameter values remain omitted.
+- **Browser request JSON schemas:** the worker attempts to parse small (≤ 2 MB) raw JSON request bodies from `webRequest` metadata transiently and stores only a bounded key/type schema. Form field names and byte counts remain metadata only.
+- **Normalizer task-row fix:** `analyze-export.cjs` extracts taskType/status from every DOM node carrying `data-row-key`, before the interactive-control filter. It adds `task-rows.json` with grouped route/type/status evidence and a selector candidate. Observation counts can include the same virtualized row in multiple snapshots and must not be interpreted as unique task counts.
+
+Static JavaScript syntax parsing passed for the modified JavaScript files in this branch. This does not establish Chrome runtime behavior. Required work-device checks include dynamic row insertion/re-rendering, table headers with nested/ARIA structures, URL-encoded request bodies, raw JSON bodies at and over the 2 MB cap, and correct capture/export of the new metadata.

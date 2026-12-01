@@ -34,7 +34,7 @@ Bu alət saytın bütün mümkün vəziyyətlərini özü kəşf etmir. Tam inve
 
 JWT, Authorization/Cookie dəyərləri, storage values, input values, request/response body dəyərləri, API response body-ləri, sənəd/qoşma binary-ləri və inline script mətnləri saxlanmır. JSON payload-ları yalnız key/type schema kimi yazılır. Uzun UUID, rəqəm və opaque ID-lər URL path-lərdə maskalanır. Bununla belə, görünən menyu/düymə/link etiketləri və bəzi HTML atributları saxlanır; orada əməkdaş, istifadəçi və ya vergi ödəyici adı ola bilər. Export-u başqa yerə göndərməzdən əvvəl yoxla və mümkün olduqda sınaq məlumatlarından istifadə et. ZIP-dəki raw JS/source map/JSON faylları da daxili endpoint və konfiqurasiya adlarını göstərə bilər; onları ictimai yerə paylaşma.
 
-Extension heç bir düyməni avtomatik klikləmir, state dəyişdirən API çağırmır və request-ləri bloklamır/dəyişdirmir. Statik faylları ZIP-ə daxil etmək üçün eyni origin-dən ayrıca GET edir; session yalnız HTTPS origin ilə işləyir.
+Extension heç bir düyməni avtomatik klikləmir, state dəyişdirən API çağırmır və request-ləri bloklamır/dəyişdirmir. **Dayandır** page hook-larını və MutationObserver-i pause edir; eyni açıq səhifədə sonradan yenidən başlama mümkündür. Statik faylları ZIP-ə daxil etmək üçün eyni origin-dən ayrıca GET edir; session yalnız HTTPS origin ilə işləyir.
 
 ## Limitlər — tam sayt dump-ı deyil
 

@@ -1,6 +1,6 @@
 # AVIS Raw Capture — Agent Handoff & Inventory Specification
 
-**Status:** static code review of `fix/raw-capture-hardening-2026-12-01` / Raw Capture 1.3.0, 2026-12-01  
+**Status:** static code review of `feat/raw-capture-tasktype-inventory-v1.4` / Raw Capture 1.4.0, 2026-12-01  
 **Purpose:** define how a downstream coding agent should turn capture exports into a reliable AVIS/KARG extension specification.  
 **Runtime status:** no live AVIS/KARG browser session was available during this review. Do not treat this document as proof that a route, selector, or endpoint was exercised in production.
 
@@ -40,7 +40,7 @@ A record wrapper contains an IndexedDB-generated `id`, `sessionId`, storage `tim
 
 | `data.kind` | Important fields | Interpretation |
 |---|---|---|
-| `dom-snapshot` | `reason`, `page`, `dom.nodes[]`, `frames[]`, `scripts[]`, `stylesheets[]`, `resources[]`, `runtime` | DOM/control inventory at one point in time |
+| `dom-snapshot` | `reason`, `page`, `dom.nodes[]`, `tables[]`, `frames[]`, `scripts[]`, `stylesheets[]`, `resources[]`, `runtime` | DOM/control inventory and safe table-header metadata at one point in time |
 | `user-interaction` | `event`, `time`, `target`, optional `form`, `control`, `key` | User action metadata; no typed field value |
 | `route-change` | `via`, `path`, `time` | SPA history/hash transition |
 | `network` | `transport`, `request`, `response`, `startedAt`, `durationMs` | Page-world Fetch/XHR, `sendBeacon`, or WebSocket/EventSource metadata |
@@ -58,7 +58,7 @@ A node may contain:
 - optional `label`;
 - optional `formControl`.
 
-The snapshot is not a full HTML serialization. It does not contain arbitrary text nodes, computed layout, pixel coordinates, full CSS cascade, or a complete accessibility tree. Build control identity from several signals: `tag`, `role`, `data-testid`, `id`, `name`, safe `aria-*` attributes, label, parent chain, route and frame. Do not bind an automation to visible text alone.
+The snapshot is not a full HTML serialization. It does not contain arbitrary text nodes, data-cell contents, computed layout, pixel coordinates, full CSS cascade, or a complete accessibility tree. `tables[]` captures header labels and structural metadata only; it deliberately avoids copying table row values. Build control identity from several signals: `tag`, `role`, `data-testid`, `id`, `name`, safe `aria-*` attributes, label, parent chain, route and frame. Do not bind an automation to visible text alone.
 
 ### Network schemas
 
@@ -74,7 +74,7 @@ The schema collector is intentionally lossy:
 
 For JSON string bodies, the collector derives a schema. FormData/URLSearchParams retain field names only. Text bodies retain only encoding/length. Blob/ArrayBuffer retain type/size. The 1.3.0 Fetch hook also clones a `Request` object and derives a value-free schema for JSON and URL-encoded body content types, with a hard 2 MB stream-read cap. Multipart and binary Request bodies remain descriptor-only.
 
-Browser-level request body records retain form field names and raw-part counts/byte lengths, not the raw values. They do not provide an API response-body schema. The bridge caps records at 2 MB, records at 3,000/minute, asset URLs at 300/minute, and its startup queue at 50 messages.
+Browser-level request body records retain form field names and raw-part counts/byte lengths, not the raw values. In 1.4.0, parseable JSON raw bodies up to 2 MB also produce a bounded key/type schema; the raw JSON values are discarded and are never written to the export. Browser-level events still do not provide an API response-body schema. The bridge caps records at 2 MB, records at 3,000/minute, asset URLs at 300/minute, and its startup queue at 50 messages.
 
 ### Asset metadata
 
@@ -115,7 +115,7 @@ Keep the raw export immutable. Generate derived files separately:
 | `api-endpoints.json` | Deduplicated endpoint/method inventory |
 | `api-contracts.json` | Request/response schemas and observed variants |
 | `assets-index.json` | URL-to-file mapping, MIME, size and bundle/source-map relations |
-| `coverage.json` | Which routes, task types, statuses, menus, table states and roles were actually visited |
+| `task-rows.json` | Task type/status groups extracted from `data-row-key`, route and evidence references |\n| `coverage.json` | Which routes, task types, statuses, menus, table states and roles were actually visited |
 | `unknowns.md` | Missing evidence, unobserved branches and questions for the next work-device session |
 
 Stable selector priority should be:
@@ -208,13 +208,13 @@ The 1.3.0 branch reads static assets as streams with a hard limit of the smaller
 
 ### P2 — incomplete page-world network instrumentation
 
-The 1.3.0 branch adds value-free `sendBeacon` metadata and bounded inspection of JSON/URL-encoded bodies supplied through a `Request` object. It still does not instrument ServiceWorker/SharedWorker fetch internals, every browser transport, or WebSocket/EventSource message payloads. Request and response values remain omitted; body schemas are capped and partial.
+The 1.3.0 branch adds value-free `sendBeacon` metadata and bounded inspection of JSON/URL-encoded bodies supplied through a `Request` object. 1.4.0 also attempts value-free JSON schema extraction from browser-level raw request-body bytes. It still does not instrument ServiceWorker/SharedWorker fetch internals, every browser transport, or WebSocket/EventSource message payloads. Request and response values remain omitted; body schemas are capped and partial.
 
 **Follow-up:** treat worker/service-worker traffic as separate coverage and rely on browser request events only when the proper host permission and original-tab context are present.
 
 ### P2 — UI semantics and delegated controls
 
-The DOM snapshot records element structure and selected labels, not arbitrary text nodes or layout geometry. Table cell/header text is not comprehensively represented. The 1.3.0 click selector also recognizes `data-testid`, `data-action` and inline-click handler elements; custom controls without semantic or marker attributes can still be missed.
+The DOM snapshot records element structure and selected labels, not arbitrary text nodes or layout geometry. 1.4.0 captures HTML table/ARIA grid column headers only; arbitrary data-cell text remains omitted. The 1.3.0 click selector also recognizes `data-testid`, `data-action` and inline-click handler elements; custom controls without semantic or marker attributes can still be missed.
 
 **Follow-up:** capture table headers separately (not personal row data), capture a limited ancestor chain for any real click without storing full row text, and optionally add safe geometry/accessibility metadata. Keep value redaction strict.
 
@@ -289,3 +289,14 @@ The normalizer does not execute bundles or send network requests. It builds endp
 
 
 The generated \`site-map.json\` also contains \`navigationLinks[]\` extracted from observed anchor \`href\` attributes (source route → target origin/path). This is an observed link target, not proof that the target was successfully opened. Button-driven route transitions are still represented as separate route/interactions evidence and should not be promoted to a certain parent-child edge without confirmation. Endpoint method labels are conventions: a GET may still have unusual side effects and must not be assumed safe solely from its verb.
+
+
+## 9. Raw Capture 1.4.0 additions
+
+- DOM snapshots include `tables[]`: visible HTML table/ARIA grid metadata, column header text, safe attributes, visible row count and a virtualization hint. Arbitrary table cell values are not captured.
+- Route snapshots include query parameter type maps for ordinary and hash routes. Query values are omitted.
+- The browser `webRequest` request-body descriptor attempts bounded JSON parsing for raw bodies up to 2 MB and persists only a key/type schema. Unparseable, binary or oversized bodies remain length/type metadata only.
+- The offline normalizer extracts `data-row-key` task types/statuses from all DOM nodes before filtering for interactive controls. It adds `task-rows.json`; grouped observation counts can repeat across snapshots and are not unique task counts.
+- The separate root extension adds passive green lower-case taskType labels on task rows when its popup is opened on `/member/tasks`. This is a UI-only addition and is not part of the Raw Capture extension.
+
+Static syntax checks passed for the modified JavaScript sources in this branch. Browser runtime testing is still outstanding. A runtime export must be inspected to verify that table metadata, request schemas, badge placement, and observer behavior match the live portal.

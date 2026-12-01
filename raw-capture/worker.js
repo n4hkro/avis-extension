@@ -4,7 +4,7 @@ function openDb(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,VERSION
 const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);}),done=t=>new Promise((ok,no)=>{t.oncomplete=ok;t.onerror=()=>no(t.error);t.onabort=()=>no(t.error);});
 const state=async()=>(await chrome.storage.local.get("capState")).capState||null,save=async s=>chrome.storage.local.set({capState:s});
 function redact(p){return String(p||"").replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/ig,"{uuid}").replace(/\b[0-9]{7,}\b/g,"{number}").replace(/\b[A-Za-z0-9_-]{18,}\b/g,"{opaque-id}");}
-async function record(data,sender){const s=await state();if(!s?.active)return {ignored:true};let o="";try{o=new URL(sender.url).origin;}catch{}if(o!==s.origin)return {ignored:true};const d=await openDb();try{const t=d.transaction("records","readonly"),n=await req(t.objectStore("records").index("sessionId").count(s.sid));if(n>=MAX_RECORDS)return {limit:"records"};const w=d.transaction("records","readwrite");w.objectStore("records").add({sessionId:s.sid,time:new Date().toISOString(),frameId:sender.frameId??null,tabId:sender.tab?.id??null,page:o+redact(new URL(sender.url).pathname),data});await done(w);s.records=n+1;await save(s);return {ok:true};}finally{d.close();}}
+async function record(data,sender){const s=await state();if(!s?.active)return {ignored:true};if(sender.tab?.id!==s.tabId)return {ignored:true,reason:"outside-session-tab"};let o="";try{o=new URL(sender.url).origin;}catch{}if(o!==s.origin)return {ignored:true};const d=await openDb();try{const t=d.transaction("records","readonly"),n=await req(t.objectStore("records").index("sessionId").count(s.sid));if(n>=MAX_RECORDS)return {limit:"records"};const w=d.transaction("records","readwrite");w.objectStore("records").add({sessionId:s.sid,time:new Date().toISOString(),frameId:sender.frameId??null,tabId:sender.tab?.id??null,page:o+redact(new URL(sender.url).pathname),data});await done(w);s.records=n+1;await save(s);return {ok:true};}finally{d.close();}}
 function assetUrl(raw,origin,allowedOrigins=[origin]){try{const u=new URL(raw,origin);if(u.protocol!=="https:"||!allowedOrigins.includes(u.origin))return null;const p=u.pathname;if(p.includes("/api/")||p.includes("file-storage")||p.includes("/download/")||p.includes("/attachment"))return null;if(!/\.(?:m?js|cjs|css|map|json|svg|wasm|woff2?|ttf|otf|eot)$/i.test(p))return null;u.search="";u.hash="";return u.href;}catch{return null;}}
 async function readLimitedBytes(response,limit){
  const reader=response.body?.getReader?.();
@@ -38,7 +38,7 @@ if(m?.type==="ADD_ORIGIN"){
  }
  return {ok:true,state:s,allowedOrigins:approved};
 }
-if(m?.type==="STATE")return {state:await state()};if(m?.type==="RECORD")return record(m.data,sender);if(m?.type==="ASSETS"){const out=[];for(const u of (m.urls||[]).slice(0,100))out.push(await asset(u));return {ok:true,out};}return {ignored:true};}
+if(m?.type==="STATE")return {state:await state()};if(m?.type==="RECORD")return record(m.data,sender);if(m?.type==="ASSETS"){const s=await state();if(!s?.active||sender.tab?.id!==s.tabId)return {ignored:true,reason:"outside-session-tab"};const out=[];for(const u of (m.urls||[]).slice(0,100))out.push(await asset(u));return {ok:true,out};}return {ignored:true};}
 chrome.runtime.onMessage.addListener((m,s,reply)=>{handle(m,s).then(reply).catch(e=>reply({ok:false,error:String(e?.message||e)}));return true;});
 chrome.runtime.onStartup.addListener(async()=>{
 const s=await state();
@@ -114,8 +114,9 @@ async function saveWebRequestEvent(details, phase) {
   let initiatorOrigin = null;
   try { initiatorOrigin = details.initiator ? new URL(details.initiator).origin : null; } catch {}
   const allowedOrigins = s.allowedOrigins || [s.origin];
+  if (Number.isInteger(s.tabId) && details.tabId !== s.tabId) return;
   if (!allowedOrigins.includes(requestUrl.origin)) return;
-  if (requestUrl.origin !== s.origin && initiatorOrigin !== s.origin) return;
+  if (requestUrl.origin !== s.origin && initiatorOrigin !== s.origin && details.tabId !== s.tabId) return;
 
   const record = {
     kind: "browser-network-event",

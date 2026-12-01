@@ -31,13 +31,14 @@ Bu alət saytın bütün mümkün vəziyyətlərini özü kəşf etmir. Tam inve
 
 ## Məxfilik və təhlükəsizlik
 
-JWT, Authorization/Cookie dəyərləri, storage values, input values, request/response body dəyərləri, API response body-ləri, sənəd/qoşma binary-ləri və inline script mətnləri saxlanmır. JSON payload-ları yalnız key/type schema kimi yazılır. Uzun UUID, rəqəm və opaque ID-lər URL path-lərdə maskalanır. Bununla belə, görünən menyu/düymə/link etiketləri və bəzi HTML atributları saxlanır; orada əməkdaş, istifadəçi və ya vergi ödəyici adı ola bilər. Export-u başqa yerə göndərməzdən əvvəl yoxla və mümkün olduqda sınaq məlumatlarından istifadə et.
+JWT, Authorization/Cookie dəyərləri, storage values, input values, request/response body dəyərləri, API response body-ləri, sənəd/qoşma binary-ləri və inline script mətnləri saxlanmır. JSON payload-ları yalnız key/type schema kimi yazılır. Uzun UUID, rəqəm və opaque ID-lər URL path-lərdə maskalanır. Bununla belə, görünən menyu/düymə/link etiketləri və bəzi HTML atributları saxlanır; orada əməkdaş, istifadəçi və ya vergi ödəyici adı ola bilər. Export-u başqa yerə göndərməzdən əvvəl yoxla və mümkün olduqda sınaq məlumatlarından istifadə et. ZIP-dəki raw JS/source map/JSON faylları da daxili endpoint və konfiqurasiya adlarını göstərə bilər; onları ictimai yerə paylaşma.
 
 Extension heç bir düyməni avtomatik klikləmir, state dəyişdirən API çağırmır və request-ləri bloklamır/dəyişdirmir. Statik faylları ZIP-ə daxil etmək üçün eyni origin-dən ayrıca GET edir; session yalnız HTTPS origin ilə işləyir.
 
 ## Limitlər — tam sayt dump-ı deyil
 
 - Backend source code, verilənlər bazası, server-side route-lar və çağırılmamış endpoint-lər brauzerdən əldə edilmir.
+- DOM traversal cari document ilə məhdudlaşır; iframe-lərin daxili DOM-u və Shadow DOM ağacları ayrıca gəzilmir. Bu sahələrdəki UI elementləri natamam qala bilər.
 - Açılmamış route, submenu, modal və ya istifadə olunmamış UI vəziyyəti inventarda olmayacaq.
 - Eyni-origin statik fayllar endirilir. Başqa origin/CDN resursları metadata-da görünə bilər, amma raw faylları avtomatik götürülmür.
 - WebSocket/EventSource mesajları və API response body-ləri saxlanmır.

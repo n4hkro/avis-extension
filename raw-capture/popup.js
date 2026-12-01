@@ -3,13 +3,57 @@ const IDS=["avis-raw-main","avis-raw-bridge"],DB="avis_raw_capture",V=1,$=id=>do
 function say(m){$("status").textContent=m;}
 async function tabInfo(){const [t]=await chrome.tabs.query({active:true,currentWindow:true});if(!t?.id||!t.url)throw Error("Aktiv tab tapılmadı.");const u=new URL(t.url);if(u.protocol!=="https:")throw Error("HTTPS portal səhifəsini aç.");return {tab:t,origin:u.origin};}
 function openDb(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,V);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});}
-async function all(name,sid){const d=await openDb();try{const r=d.transaction(name,"readonly").objectStore(name).index("sessionId").getAll(sid);return await new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result||[]);r.onerror=()=>no(r.error);});}finally{d.close();}}
+async function all(name,sid){const d=await openDb();try{const r=d.transaction(name,"readonly").objectStore(name).index("sessionId").getAll(sid);return await new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result||[]);r.onerror=()=>no(r.error);});}finally{d.close();}}\nasync function count(name,sid){const d=await openDb();try{const r=d.transaction(name,"readonly").objectStore(name).index("sessionId").count(sid);return await new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result||0);r.onerror=()=>no(r.error);});}finally{d.close();}}
 async function one(sid){const d=await openDb();try{const r=d.transaction("sessions","readonly").objectStore("sessions").get(sid);return await new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});}finally{d.close();}}
 async function erase(sid){const d=await openDb();try{for(const n of ["records","assets"]){const rt=d.transaction(n,"readonly"),ks=await new Promise((ok,no)=>{const r=rt.objectStore(n).index("sessionId").getAllKeys(sid);r.onsuccess=()=>ok(r.result||[]);r.onerror=()=>no(r.error);});const w=d.transaction(n,"readwrite");ks.forEach(k=>w.objectStore(n).delete(k));await new Promise((ok,no)=>{w.oncomplete=ok;w.onerror=()=>no(w.error);});}const t=d.transaction("sessions","readwrite");t.objectStore("sessions").delete(sid);await new Promise((ok,no)=>{t.oncomplete=ok;t.onerror=()=>no(t.error);});}finally{d.close();}}
 async function getState(){return (await chrome.runtime.sendMessage({type:"STATE"}))?.state||null;}
 function fmt(n){return n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(1)+" MB";}
-async function refresh(){try{const s=await getState();$("origin").textContent=s?.origin||"Aktiv portal tabı yoxlanılır…";if(s?.sid){const [r,a]=await Promise.all([all("records",s.sid),all("assets",s.sid)]);$("records").textContent=r.length;$("assets").textContent=a.length;$("bytes").textContent=fmt(a.reduce((n,x)=>n+x.bytes,0));}else{$("records").textContent="0";$("assets").textContent="0";$("bytes").textContent="0 B";}$("start").disabled=!!s?.active;$("stop").disabled=!s?.active;$("snapshot").disabled=!s?.active;$("json").disabled=!s?.sid;$("zip").disabled=!s?.sid;$("clear").disabled=!s?.sid||!!s?.active;say(s?.active?"Capture aktivdir — portal bölmələrini özün gəz.":s?.sid?"Capture dayandırılıb; ixrac edə bilərsən.":"Hazırdır.");}catch(e){say("Status xətası: "+e.message);}}
-async function start(){$("start").disabled=true;try{const {tab,origin}=await tabInfo();if(!await chrome.permissions.request({origins:[origin+"/*"]}))throw Error("Origin icazəsi verilmədi.");const r=await chrome.runtime.sendMessage({type:"START",origin});if(!r?.ok)throw Error(r?.error||"Başlama xətası.");try{await chrome.scripting.unregisterContentScripts({ids:IDS});}catch{}await chrome.scripting.registerContentScripts([{id:IDS[0],matches:[origin+"/*"],js:["capture-main.js"],runAt:"document_start",persistAcrossSessions:true,world:"MAIN"},{id:IDS[1],matches:[origin+"/*"],js:["bridge.js"],runAt:"document_start",persistAcrossSessions:true,world:"ISOLATED"}]);await chrome.scripting.executeScript({target:{tabId:tab.id},world:"MAIN",files:["capture-main.js"],injectImmediately:true});await chrome.scripting.executeScript({target:{tabId:tab.id},world:"ISOLATED",files:["bridge.js"],injectImmediately:true});say("Capture başladı. Menyuları aç və bölmələrə özün keç.");}catch(e){say(e.message||String(e));$("start").disabled=false;}await refresh();}
+async function refresh(){
+try{
+const s=await getState();
+$("origin").textContent=s?.origin||"Aktiv portal tabı yoxlanılır…";
+if(s?.sid){
+const [records,assets]=await Promise.all([count("records",s.sid),count("assets",s.sid)]);
+$("records").textContent=records;
+$("assets").textContent=assets;
+$("bytes").textContent=fmt(s.bytes||0);
+}else{
+$("records").textContent="0";$("assets").textContent="0";$("bytes").textContent="0 B";
+}
+$("start").disabled=Boolean(s?.sid);
+$("stop").disabled=!s?.active;
+$("snapshot").disabled=!s?.active;
+$("json").disabled=!s?.sid;
+$("zip").disabled=!s?.sid;
+$("clear").disabled=!s?.sid||Boolean(s?.active);
+say(s?.active?"Capture aktivdir — portal bölmələrini özün gəz.":s?.sid?"Capture dayandırılıb; əvvəlcə JSON/ZIP ixrac et və ya sessiyanı sil, sonra yeniasync function start(){
+$("start").disabled=true;
+let sessionStarted=false;
+try{
+const {tab,origin}=await tabInfo();
+if(!await chrome.permissions.request({origins:[origin+"/*"]}))throw Error("Origin icazəsi verilmədi.");
+const r=await chrome.runtime.sendMessage({type:"START",origin});
+if(!r?.ok)throw Error(r?.error||"Başlama xətası.");
+sessionStarted=true;
+try{await chrome.scripting.unregisterContentScripts({ids:IDS});}catch{}
+await chrome.scripting.registerContentScripts([
+{id:IDS[0],matches:[origin+"/*"],js:["capture-main.js"],runAt:"document_start",persistAcrossSessions:true,world:"MAIN"},
+{id:IDS[1],matches:[origin+"/*"],js:["bridge.js"],runAt:"document_start",persistAcrossSessions:true,world:"ISOLATED"}
+]);
+await chrome.scripting.executeScript({target:{tabId:tab.id},world:"MAIN",files:["capture-main.js"],injectImmediately:true});
+await chrome.scripting.executeScript({target:{tabId:tab.id},world:"ISOLATED",files:["bridge.js"],injectImmediately:true});
+say("Capture başladı. Menyuları aç və bölmələrə özün keç.");
+}catch(e){
+try{await chrome.scripting.unregisterContentScripts({ids:IDS});}catch{}
+if(sessionStarted){
+try{await chrome.runtime.sendMessage({type:"STOP"});}catch{}
+try{const current=await getState();if(current?.sid){await erase(current.sid);await chrome.storage.local.remove("capState");}}catch{}
+}
+say(e.message||String(e));
+$("start").disabled=false;
+}
+await refresh();
+}
 async function stop(){try{await chrome.runtime.sendMessage({type:"STOP"});try{await chrome.scripting.unregisterContentScripts({ids:IDS});}catch{}say("Capture dayandırıldı.");}catch(e){say(e.message||String(e));}await refresh();}
 async function snap(){try{const {tab}=await tabInfo();await chrome.tabs.sendMessage(tab.id,{type:"SNAPSHOT"});say("Snapshot sorğusu göndərildi.");}catch(e){say(e.message||String(e));}}
 function download(blob,name){const u=URL.createObjectURL(blob),a=document.createElement("a");a.href=u;a.download=name;a.hidden=true;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);}

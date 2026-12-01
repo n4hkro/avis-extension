@@ -275,3 +275,14 @@ These changes have passed a static JavaScript syntax check in the GitHub branch,
 7. ZIP opens successfully, asset filenames are unique, and exported record/asset counts match the popup.
 
 Treat any failed check as an unknown/bug, not as a reason to invent portal behavior. Do not run business-state-changing actions to validate capture instrumentation.
+
+
+### Offline normalizer
+
+\`analyze-export.cjs\` converts \`avis_raw_inventory.json\` into the derived files listed in section 4. Run it with Node.js:
+
+\`\`\`bash
+node analyze-export.cjs avis_raw_inventory.json avis-agent-inventory
+\`\`\`
+
+The normalizer does not execute bundles or send network requests. It builds endpoint templates from observed methods/paths, retains schema variants and evidence IDs, produces selector candidates (not validated selectors), and marks 5-second interaction-to-network correlation as inferred. To keep large exports manageable, it retains at most five later snapshot IDs and forty later network record IDs per interaction; a \`truncated\` flag indicates that the evidence window contained more.

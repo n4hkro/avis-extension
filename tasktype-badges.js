@@ -38,16 +38,30 @@
     return null;
   }
 
+  function isSelectionCell(cell){
+    const role=String(cell.getAttribute?.("role")||"").toLowerCase();
+    const className=typeof cell.className==="string"?cell.className:"";
+    const selectionClass=/(?:^|\\s)(?:ant-table-selection-column|selection-cell|select-cell)(?:\\s|$)/i.test(className);
+    const control=cell.querySelector?.('input[type="checkbox"],input[type="radio"],[role="checkbox"],[role="radio"]');
+    const text=String(cell.innerText||cell.textContent||"").replace(/\\s+/g,"").trim();
+    return role==="checkbox"||role==="radio"||selectionClass||Boolean(control&&!text);
+  }
+
   function rowHost(element){
     const row=element.closest?.("tr,[role='row']")||
       element.closest?.("[data-row-key]")||element;
+    let cells=[];
     if(row.matches?.("tr")){
-      return [...row.children].find(child=>child.tagName==="TD")||row;
+      cells=[...row.children].filter(child=>child.tagName==="TD"||child.tagName==="TH");
+    }else if(row.matches?.("[role='row']")){
+      cells=[...row.children].filter(child=>{
+        const role=String(child.getAttribute?.("role")||"").toLowerCase();
+        return role==="gridcell"||role==="cell"||role==="rowheader";
+      });
     }
-    if(row.matches?.("[role='row']")){
-      return [...row.children].find(child=>child.getAttribute("role")==="gridcell")||row;
-    }
-    return row;
+    const usable=cells.filter(cell=>!isSelectionCell(cell));
+    return usable.find(cell=>String(cell.innerText||cell.textContent||"").trim())||
+      usable[0]||cells[0]||row;
   }
 
   function ensureStyle(){

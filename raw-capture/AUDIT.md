@@ -87,7 +87,7 @@ MAIN world kodu səhifənin JS mühitində işləyir, bridge isə extension-un i
 - **UI hadisələrinin genişləndirilməsi:** input (dəyərsiz), focus-in/out, təhlükəsiz klaviatura naviqasiyası, pointer-enter və scroll müşahidəsi.
 - **Query parametr tipləri:** parametr dəyəri yazılmadan `empty/boolean/number/uuid/date-time/opaque/string` kimi tip təsnifatı əlavə edilib.
 - **Network konteksti:** browser-level qeydlərə tabId və request-i başladan document URL şablonu əlavə edilib; content-script qeydlərinə də tabId yazılır.
-- **Stop/Resume lifecycle:** Stop bridge vasitəsilə MAIN world hook-larını pause edir, mutation observer-i ayırır və Fetch/XHR response schema emalını dayandırır; Start eyni açıq səhifədə onları yenidən aktivləşdirir.
+- **Stop lifecycle (qismən):** MAIN world hook-larında STOP/START mesajlarını qəbul edən mexanizm var. Lakin popup Stop zamanı tabs.sendMessage ilə yalnız default/main frame-ə müraciət edir; allFrames child-frame hook-larının hamısına ayrıca stop təsdiqi göndərilmir. Worker session-u inactive etdiyinə görə sonrakı rekordlar saxlanmır, amma child-frame hook-ları işləməyə davam edə bilər. Popup mövcud session id olduqda Start düyməsini deaktiv etdiyindən real Resume UI əməliyyatı hazırda yoxdur. Bu səbəbdən eyni səhifədə Resume dəstəyi tamamlanmış funksiya kimi qəbul edilməməlidir.
 - **Row key məxfiliyi:** `data-row-key` daxilindəki orta ID hissələri uzunluqdan asılı olmayaraq maskalanır; ilk (task type kimi) və son status hissəsi saxlanır.
 
 ## 6. API və şəbəkə qeydlərinin düzgün şərhi
@@ -174,3 +174,24 @@ Agent yalnız capture-dan çıxan müşahidə olunmuş selector və API davranı
 ## 12. Yekun qiymətləndirmə
 
 Raw Capture 1.2.0 bu repo üçün daha faydalı **client-side reverse-engineering inventory** yaradır. Ən vacib qalan iş texniki koddan çox capture keyfiyyətidir: bütün route-ları, menyuları, filtrləri, state-ləri və səlahiyyət fərqlərini həqiqi portal sessiyasında sistemli gəzmək və export-u yoxlamaq. Bu audit statik kod baxışıdır; AVIS/KARG canlı mühitində Chrome ilə runtime sınağı aparılmayıb.
+
+
+## 13. 2026-12-01 follow-up: implementation-level gaps
+
+Bu bölmə əvvəlki auditdəki əhatə təsvirini real kodun popup/bridge/worker axını ilə tutuşdurduqdan sonra əlavə edilib. Bunlar canlı AVIS/KARG runtime sınağı deyil, main branch kodundan çıxarılan nəticələrdir.
+
+1. **Cross-origin webRequest host icazələri:** Manifest webRequest permission və https://*/* optional host pattern-i elan edir, amma popup Start zamanı yalnız cari portal origin-i üçün icazə istəyir. Chrome subresource webRequest hadisəsi üçün həm sorğunun requested URL-inə, həm də initiator origin-ə host access tələb edir. Başqa hostdakı API/CDN çağırışlarının browser-level lifecycle qeydləri buna görə natamam qala bilər. Page-world Fetch/XHR wrapper-i öz səhifəsinin Fetch/XHR çağırışlarını görə bilər, lakin bu bütün browser trafikinin əvəzi deyil. Rəsmi qayda: https://developer.chrome.com/docs/extensions/reference/api/webRequest
+
+2. **Stop/Resume və frame hədəflənməsi:** popup-un tabs.sendMessage çağırışları frame id verilmədikdə main frame-ə yönəlir. Kod isə content script-ləri allFrames: true ilə qeyd edir. Worker active=false olduqdan sonra child frame-lərdən gələn qeydlər saxlanmır, lakin page hook-ları işlək qala bilər. Popup mövcud session id olduqda Start düyməsini bağlayır; capture-main.js daxilindəki START mesajı popup-dan real Resume kimi istifadə edilə bilmir. Session metadata-sında başlanğıc tabId də saxlanmır; Stop və manual snapshot popup açılan anda aktiv tab-a göndərilir. Tab dəyişdirilməsi və çoxframe ssenarilərində bu davranış ayrıca yoxlanmalıdır.
+
+3. **Fetch/XHR əhatəsi:** Fetch hook əsasən init.body-ni təsvir edir; body Request obyektinin daxilindədirsə schema itə bilər. navigator.sendBeacon, ServiceWorker/SharedWorker kontekstlərindəki fetch və digər window xarici transport-lar birbaşa page hook ilə instrumentasiya edilmir. webRequest yalnız lazımi host icazələri olduqda metadata verə bilər.
+
+4. **UI əhatəsi:** DOM snapshot tam HTML/text serialization və layout ölçüləri deyil. label() bütün cədvəl başlıqlarının və cell mətninin saxlanmasına zəmanət vermir. Click listener yalnız məlum interaktiv selector-ə uyğun gələn target/ancestor tapdıqda event yazır; role/tabindex/ARIA olmayan custom clickable div elementləri qaça bilər.
+
+5. **Bridge input trust:** bridge.js proqnozlaşdırıla bilən window.postMessage channel string-i qəbul edir. Portal səhifəsinin öz JS-i də eyni channel ilə saxta record göndərə bilər. Bridge gələn record-un kind/schema/ölçüsünü tam doğrulamır. Gələcək kod dəyişikliyində message validation və ölçü limiti tətbiq edilməlidir.
+
+6. **Asset memory limit:** worker.js Content-Length yoxdursa response-u əvvəlcə bütöv arrayBuffer() edir və 8 MB limiti sonra yoxlayır. Beləliklə limit həmin cavabın əvvəlcədən yaddaşa yüklənməsinin qarşısını tam almır. Raw JSON/source map faylları həssas konfiqurasiya və ya istifadəçi məlumatı daşıya bilər; extension onları eyni-origin credentials ilə GET edir.
+
+7. **Məxfilik redaksiyası:** path redaction UUID-like, 7+ rəqəmli və uzun opaque string nümunələrinə əsaslanır. Qısa və qeyri-standart ID-lər qala bilər. Label və bəzi HTML atributları da şəxsi/vergi ödəyici məlumatı saxlaya bilər. JSON/ZIP ixracı paylaşılmadan öncə yoxlanmalıdır.
+
+Tam data modeli, export parsing qaydası, API correlation, iş cihazında capture playbook-u və agent üçün normallaşdırılmış output tələbləri AGENT-HANDOFF.md sənədinə köçürülüb.

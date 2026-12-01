@@ -2,19 +2,25 @@
   "use strict";
 
   // ============================================================
-  // AVIS ATTACHMENT-DOWNLOAD POLICY
+  // AVIS ATTACHMENT-DOWNLOAD + NARROW READ-ACTION POLICY
   //
-  // The script processes discovered tasks sequentially:
-  //   1. Skip tasks confirmed as read by a supported task-info endpoint.
-  //   2. Download and verify every attachment for the current task.
-  //   3. Continue only after the current task's attachments complete.
+  // Processing is sequential: complete one supported task before the next.
+  // Unknown taskTypes are only shown in the in-page notice and are never
+  // queried, downloaded, or mutated.
   //
-  // AdminDocReview uses the dedicated review-status endpoint:
-  // GET /tasks/exec/review/{taskNumber} -> downloaded.
-  // After the MAIN_SIGN attachment is downloaded, the script confirms it
-  // with PUT /tasks/review/downloaded/{taskNumber}, polls downloaded=true,
-  // then (when permitted by the actions endpoint) marks it read using the
-  // portal's reviewComplete action. No approval/signature actions are run.
+  // AdminDocReview:
+  //   Download MAIN_SIGN -> PUT review/downloaded -> verify downloaded=true
+  //   -> PUT review/complete only when reviewComplete=true.
+  //
+  // ExamineDoc (KARG incoming execution):
+  //   Download all selected attachments -> verify readTaskInfo.downloaded=true
+  //   -> POST /incoming/tasks/exec/{taskId}/markAsRead with {comment:""}
+  //   -> verify readTaskInfo.isRead=true.
+  //
+  // IntDocExamine / OutDocExamine retain their separate status and attachment
+  // handling. Their mark-as-read mutations are not inferred from the KARG API.
+  // sendToRead / sendForExamine (routing to other employees) is never invoked.
+  // No approval, execution, registration, dispatch, or signature action runs.
   // ============================================================
 
   const SAFETY_POLICY = Object.freeze({
@@ -62,9 +68,12 @@
 
     VERIFY_SERVER_STATUS: true,
 
-    // AdminDocReview: after MAIN_SIGN download is server-confirmed,
-    // use the portal's ADMIN_DOC_REVIEW_READ / reviewComplete action.
+    // AdminDocReview: use reviewComplete only after downloaded=true.
     MARK_ADMIN_DOC_REVIEW_AS_READ: true,
+
+    // ExamineDoc: use the KARG markAsRead mutation only after
+    // every selected attachment succeeds and readTaskInfo.downloaded=true.
+    MARK_EXAMINE_DOC_AS_READ: true,
 
     REQUEST_RETRIES: 1,
     SERVER_STATUS_POLL_ATTEMPTS: 8,
@@ -75,7 +84,7 @@
     URL_REVOKE_DELAY_MS: 60000
   };
 
-  const TAG = "[AVIS V10]";
+  const TAG = "[AVIS V11]";
   const startedAt = new Date().toISOString();
   const taskResults = [];
   const processedTasks = new Set();
@@ -150,7 +159,7 @@
   }
 
   // ------------------------------------------------------------
-  // 3. GET-ONLY API HELPERS
+  // 3. API HELPERS — GET plus narrowly scoped read mutations
   // ------------------------------------------------------------
 
   async function apiGet(path, accept = "application/json", extraHeaders = {}) {
@@ -229,6 +238,52 @@
     }
 
     const response = await fetch(new URL(path, location.origin), options);
+    if (!response.ok) {
+      fail(`${label}: HTTP ${response.status}`);
+    }
+
+    const contentType = response.headers.get("content-type") || "";
+    let data = null;
+
+    try {
+      const text = await response.text();
+      if (text) {
+        if (contentType.includes("application/json") || contentType.includes("+json")) {
+          data = JSON.parse(text);
+        } else {
+          data = { responseLength: text.length };
+        }
+      }
+    } catch {
+      data = { responseParseError: true };
+    }
+
+    return {
+      status: response.status,
+      contentType,
+      data
+    };
+  }
+
+  // Single-shot POST helper reserved for the confirmed ExamineDoc
+  // markAsRead endpoint. No retry is used for state-changing requests.
+  async function apiPost(path, body, label) {
+    const requestId = makeRequestId();
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      "x-authorization": `Bearer ${token}`,
+      "X-Request-Id": requestId,
+      Accept: "application/json",
+      "Content-Type": "application/json"
+    };
+
+    const response = await fetch(new URL(path, location.origin), {
+      method: "POST",
+      credentials: "same-origin",
+      headers,
+      body: JSON.stringify(body)
+    });
+
     if (!response.ok) {
       fail(`${label}: HTTP ${response.status}`);
     }
@@ -1506,6 +1561,28 @@
     };
   }
 
+  async function waitForServerRead(task) {
+    let last = { data: null, path: null, error: null };
+
+    for (let attempt = 0; attempt < CONFIG.SERVER_STATUS_POLL_ATTEMPTS; attempt++) {
+      last = await getTaskInfoOptional(task);
+
+      if (last.data?.isRead === true) {
+        return { confirmed: true, ...last, attempts: attempt + 1 };
+      }
+
+      if (attempt + 1 < CONFIG.SERVER_STATUS_POLL_ATTEMPTS) {
+        await delay(CONFIG.SERVER_STATUS_POLL_INTERVAL_MS);
+      }
+    }
+
+    return {
+      confirmed: false,
+      ...last,
+      attempts: CONFIG.SERVER_STATUS_POLL_ATTEMPTS
+    };
+  }
+
   async function markAdminDocReviewMainAttachmentDownloaded(task) {
     const context = await ensureAdminDocReviewContext(task);
     const path =
@@ -1550,6 +1627,34 @@
     return {
       action: "ADMIN_DOC_REVIEW_READ",
       method: "PUT",
+      path,
+      httpStatus: response.status,
+      accepted: true
+    };
+  }
+
+  async function markExamineDocRead(task) {
+    if (task.taskType !== "ExamineDoc") {
+      fail("KARG markAsRead yalnız ExamineDoc üçün nəzərdə tutulub.");
+    }
+
+    const path =
+      "/api/karg/public/v1/incoming/tasks/exec/" +
+      encodeURIComponent(task.taskId) +
+      "/markAsRead";
+
+    // The UI hook passes { taskId, approvalRequestDto: { comment } }.
+    // The generated API endpoint sends approvalRequestDto itself as the body,
+    // therefore the actual HTTP body is { comment: "" }.
+    const response = await apiPost(
+      path,
+      { comment: "" },
+      "ExamineDoc KARG markAsRead"
+    );
+
+    return {
+      action: "EXAMINEDOC_MARK_AS_READ",
+      method: "POST",
       path,
       httpStatus: response.status,
       accepted: true
@@ -1939,6 +2044,82 @@
           taskResult.status = "DOWNLOAD_COMPLETE";
         }
 
+      } else if (task.taskType === "ExamineDoc") {
+        // Do not send markAsRead unless the KARG status endpoint confirms
+        // the downloaded flag after the selected attachments were fetched.
+        const statusBeforeRead = await getTaskInfoOptional(task);
+
+        if (statusBeforeRead.data?.isRead === true) {
+          taskResult.after = {
+            downloaded: statusBeforeRead.data.downloaded ?? null,
+            isRead: true,
+            taskStatus: statusBeforeRead.data.task?.status ?? null
+          };
+          taskResult.status = "ALREADY_READ";
+          return taskResult;
+        }
+
+        const serverDownload = await waitForServerDownloaded(task);
+        taskResult.downloadConfirmation = {
+          statusEndpoint: serverDownload.path || taskInfoPaths(task)[0] || null,
+          confirmed: serverDownload.confirmed,
+          downloaded: serverDownload.data?.downloaded ?? null,
+          attempts: serverDownload.attempts ?? 0,
+          error: serverDownload.error || null
+        };
+
+        if (!serverDownload.confirmed) {
+          taskResult.status = "SERVER_DOWNLOAD_UNCONFIRMED";
+          taskResult.error =
+            "Qoşmalar endirildi, lakin KARG readTaskInfo downloaded=true təsdiq etmədi. " +
+            "markAsRead göndərilmədi.";
+          return taskResult;
+        }
+
+        if (CONFIG.MARK_EXAMINE_DOC_AS_READ) {
+          const readStatusBeforeMutation = await getTaskInfoOptional(task);
+
+          if (readStatusBeforeMutation.data?.isRead === true) {
+            taskResult.after = {
+              downloaded: readStatusBeforeMutation.data.downloaded ?? null,
+              isRead: true,
+              taskStatus: readStatusBeforeMutation.data.task?.status ?? null
+            };
+            taskResult.status = "ALREADY_READ";
+            return taskResult;
+          }
+
+          const mutation = await markExamineDocRead(task);
+          const serverRead = await waitForServerRead(task);
+
+          taskResult.readConfirmation = {
+            ...mutation,
+            confirmed: serverRead.confirmed,
+            isRead: serverRead.data?.isRead ?? null,
+            attempts: serverRead.attempts ?? 0,
+            statusEndpoint: serverRead.path || taskInfoPaths(task)[0] || null,
+            error: serverRead.error || null
+          };
+
+          taskResult.after = {
+            downloaded: serverRead.data?.downloaded ?? null,
+            isRead: serverRead.data?.isRead ?? null,
+            taskStatus: serverRead.data?.task?.status ?? null,
+            taskType: serverRead.data?.task?.type ?? null
+          };
+
+          if (!serverRead.confirmed) {
+            taskResult.status = "SERVER_READ_UNCONFIRMED";
+            taskResult.error =
+              "KARG markAsRead POST-u qəbul edildi, lakin readTaskInfo isRead=true təsdiq etmədi.";
+            return taskResult;
+          }
+
+          taskResult.status = "READ_MARKED";
+        } else {
+          taskResult.status = "DOWNLOAD_COMPLETE";
+        }
+
       } else {
         taskResult.status = "DOWNLOAD_COMPLETE";
       }
@@ -1956,11 +2137,13 @@
   // 12. MAIN EXECUTION — STRICTLY SEQUENTIAL ATTACHMENT DOWNLOADS
   // ------------------------------------------------------------
 
-  log("AVIS V10 BAŞLADI");
+  log("AVIS V11 BAŞLADI");
   log("Tənzimləmələr:", CONFIG);
   log("SAFETY POLICY:", SAFETY_POLICY);
   log("AdminDocReview: Task Management → /tasks/exec/review/{taskNumber} → downloaded=true.");
-  log("AdminDocReview: MAIN_SIGN endirildikdən sonra server təsdiqi, sonra reviewComplete ilə ADMIN_DOC_REVIEW_READ.");
+  log("AdminDocReview: MAIN_SIGN -> downloaded=true -> reviewComplete ilə oxunma təsdiqi.");
+  log("ExamineDoc: bütün qoşmalar -> readTaskInfo.downloaded=true -> POST markAsRead -> isRead=true təsdiqi.");
+  log("ExamineDoc sendToRead/sendForExamine yönləndirməsi heç vaxt çağırılmır.");
   log("isNew və MainDocExaminedByUser oxunma statusu kimi istifadə edilmir.");
   log("Ardıcıllıq: bir tapşırıq → bütün qoşmaların endirilməsi və yoxlanması → növbəti tapşırıq.");
   log("Uyğun bildirişdə xəta olarsa, sonrakı bildirişə keçid dayandırılır.");
@@ -2068,7 +2251,19 @@
     unknownTaskTypes: unknownTypeSummary,
     supportedTaskTypes: [...SUPPORTED_TASK_TYPES],
     downloadIncomplete: taskResults.filter(x => x.status === "DOWNLOAD_INCOMPLETE").length,
-    adminDocReviewReadMarked: taskResults.filter(x => x.status === "READ_MARKED").length,
+    readMarkedTotal: taskResults.filter(x => x.status === "READ_MARKED").length,
+    adminDocReviewReadMarked: taskResults.filter(
+      x => x.taskType === "AdminDocReview" && x.status === "READ_MARKED"
+    ).length,
+    examineDocReadMarked: taskResults.filter(
+      x => x.taskType === "ExamineDoc" && x.status === "READ_MARKED"
+    ).length,
+    examineDocServerDownloadUnconfirmed: taskResults.filter(
+      x => x.taskType === "ExamineDoc" && x.status === "SERVER_DOWNLOAD_UNCONFIRMED"
+    ).length,
+    examineDocServerReadUnconfirmed: taskResults.filter(
+      x => x.taskType === "ExamineDoc" && x.status === "SERVER_READ_UNCONFIRMED"
+    ).length,
     adminDocReviewServerDownloadConfirmed: taskResults.filter(
       x => x.taskType === "AdminDocReview" && x.downloadConfirmation?.confirmed === true
     ).length,
@@ -2093,12 +2288,15 @@
   };
 
   const run = {
-    version: "AVIS V10 — ADMIN DOC REVIEW SERVER DOWNLOAD CONFIRMATION + READ ACTION",
+    version: "AVIS V11 — EXAMINEDOC MARK-AS-READ + ADMIN DOC REVIEW READ",
     startedAt,
     completedAt: new Date().toISOString(),
     config: { ...CONFIG },
     safety: {
-      networkMethodsUsedByScript: ["GET", "PUT"],
+      networkMethodsUsedByScript: ["GET", "POST", "PUT"],
+      postEndpointsUsedOnlyForExamineDocRead: [
+        "/api/karg/public/v1/incoming/tasks/exec/{taskId}/markAsRead"
+      ],
       putEndpointsUsedOnlyForAdminDocReview: [
         "/api/order/public/v1/tasks/review/downloaded/{taskNumber}",
         "/api/order/public/v1/tasks/review/complete/{taskNumber}"
@@ -2106,6 +2304,10 @@
       strictSequentialProcessing: true,
       waitForServerDownloadedTrue: true,
       adminDocReviewReadActionEnabled: CONFIG.MARK_ADMIN_DOC_REVIEW_AS_READ,
+      examineDocReadActionEnabled: CONFIG.MARK_EXAMINE_DOC_AS_READ,
+      examineDocReadRequiresServerDownloadedTrue: true,
+      examineDocReadRequiresServerIsReadTrueAfterMutation: true,
+      sendToReadOrSendForExamineInvoked: false,
       policyMode: SAFETY_POLICY.MODE,
       taskTypeAllowList: [...SUPPORTED_TASK_TYPES],
       unknownTaskTypesSkipped: unknownTypeSummary,
@@ -2125,13 +2327,14 @@
   window.__KARG_V3_RUN__ = run; // Backward-compatible alias
   window.__AVIS_V6_RUN__ = run; // Backward-compatible alias
   window.__AVIS_V8_RUN__ = run;
-  window.__AVIS_V10_RUN__ = run;
+  window.__AVIS_V10_RUN__ = run; // Backward-compatible alias
+  window.__AVIS_V11_RUN__ = run;
   window.__AVIS_V9_RUN__ = run;
   window.__AVIS_V7_RUN__ = run; // Backward-compatible alias
 
   console.log("");
   console.log("==========================================");
-  console.log("AVIS V10 — EMAL TAMAMLANDI");
+  console.log("AVIS V11 — EMAL TAMAMLANDI");
   console.log("==========================================");
 
   console.table(taskResults.map(task => ({
@@ -2164,7 +2367,7 @@
 
   console.log("========== SUMMARY ==========");
   console.table([summary]);
-  log("Tam hesabat: window.__KARG_V3_RUN__");
+  log("Tam hesabat: window.__AVIS_V11_RUN__ (həmçinin köhnə alias-lar saxlanılıb).");
   log("Task nəticələri: window.documentDownloadResults");
   log("AVIS V10 işi bitirdi.");
 

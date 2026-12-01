@@ -2342,12 +2342,15 @@
     documentId: task.documentId,
     taskId: task.taskId,
     beforeDownloaded: task.before?.downloaded,
+    beforeIsRead: task.before?.isRead,
     downloaded: task.counts.downloadTriggered,
     failed: task.counts.failed,
     confidentialSkipped: task.counts.confidentialSkipped,
     missingFileId: task.counts.missingFileId,
     status: task.status,
     downloadConfirmation: task.downloadConfirmation || null,
+    readConfirmation: task.readConfirmation || null,
+    after: task.after || null,
     error: task.error || null
   })));
 
@@ -2369,6 +2372,6 @@
   console.table([summary]);
   log("Tam hesabat: window.__AVIS_V11_RUN__ (həmçinin köhnə alias-lar saxlanılıb).");
   log("Task nəticələri: window.documentDownloadResults");
-  log("AVIS V10 işi bitirdi.");
+  log("AVIS V11 işi bitirdi.");
 
 })();

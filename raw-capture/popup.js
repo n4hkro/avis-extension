@@ -47,11 +47,11 @@ async function start(){
   sessionStarted=true;
   try{await chrome.scripting.unregisterContentScripts({ids:IDS});}catch{}
   await chrome.scripting.registerContentScripts([
-   {id:IDS[0],matches:[origin+"/*"],js:["capture-main.js"],runAt:"document_start",persistAcrossSessions:true,world:"MAIN"},
-   {id:IDS[1],matches:[origin+"/*"],js:["bridge.js"],runAt:"document_start",persistAcrossSessions:true,world:"ISOLATED"}
+   {id:IDS[0],matches:[origin+"/*"],js:["capture-main.js"],runAt:"document_start",persistAcrossSessions:true,allFrames:true,world:"MAIN"},
+   {id:IDS[1],matches:[origin+"/*"],js:["bridge.js"],runAt:"document_start",persistAcrossSessions:true,allFrames:true,world:"ISOLATED"}
   ]);
-  await chrome.scripting.executeScript({target:{tabId:tab.id},world:"MAIN",files:["capture-main.js"],injectImmediately:true});
-  await chrome.scripting.executeScript({target:{tabId:tab.id},world:"ISOLATED",files:["bridge.js"],injectImmediately:true});
+  await chrome.scripting.executeScript({target:{tabId:tab.id,allFrames:true},world:"MAIN",files:["capture-main.js"],injectImmediately:true});
+  await chrome.scripting.executeScript({target:{tabId:tab.id,allFrames:true},world:"ISOLATED",files:["bridge.js"],injectImmediately:true});
   say("Capture başladı. Menyuları aç və bölmələrə özün keç.");
  }catch(e){
   try{await chrome.scripting.unregisterContentScripts({ids:IDS});}catch{}

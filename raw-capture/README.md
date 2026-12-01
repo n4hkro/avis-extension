@@ -56,3 +56,16 @@ Extension heç bir düyməni avtomatik klikləmir, state dəyişdirən API çağ
 - **ZIP**: yuxarıdakılar və yüklənmiş statik resursların raw faylları (`assets/` altında).
 
 `temp.json` kimi Webpack dependency trace faylları ayrıca analiz artefaktlarıdır; onlar bu extension-un capture export-u sayılmır.
+
+
+## Agent üçün export-u normallaşdırmaq
+
+\`node\` quraşdırılmış kompüterdə capture JSON faylını repodakı offline analizatorla strukturlaşdır:
+
+\`\`\`bash
+node analyze-export.cjs avis_raw_inventory.json avis-agent-inventory
+\`\`\`
+
+Alət heç bir şəbəkə sorğusu etmir və capture asset-lərinin JavaScript kodunu icra etmir. Aşağıdakı faylları yaradır: \`site-map.json\`, \`pages.json\`, \`controls.json\`, \`interactions.json\`, \`api-endpoints.json\`, \`api-contracts.json\`, \`assets-index.json\`, \`coverage.json\` və \`unknowns.md\`. ZIP-dəki raw JS/CSS/source map faylları ayrıca yoxlanmalı və paylaşılmadan əvvəl həssas məlumat baxımından nəzərdən keçirilməlidir.
+
+Selector-lar yalnız namizəddir; agent onları canlı portalda unikal və düzgün vəziyyətdə yoxlamalıdır. Interaction → network əlaqəsi 5 saniyəlik zaman pəncərəsinə əsaslanan ehtimaldır, qəti request ID korrelyasiyası deyil.

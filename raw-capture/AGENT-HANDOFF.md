@@ -1,6 +1,6 @@
 # AVIS Raw Capture — Agent Handoff & Inventory Specification
 
-**Status:** static code review of `main` / Raw Capture 1.2.0, 2026-12-01  
+**Status:** static code review of `fix/raw-capture-hardening-2026-12-01` / Raw Capture 1.3.0, 2026-12-01  
 **Purpose:** define how a downstream coding agent should turn capture exports into a reliable AVIS/KARG extension specification.  
 **Runtime status:** no live AVIS/KARG browser session was available during this review. Do not treat this document as proof that a route, selector, or endpoint was exercised in production.
 
@@ -29,12 +29,12 @@ The JSON top-level shape is:
 |---|---|
 | `format` | `AVIS_RAW_CAPTURE_V1` |
 | `exportedAt` | Export timestamp |
-| `session` | Session id, origin, start/stop times and counters |
+| `session` | Session id, portal origin, original tab id, explicitly approved extra origins, start/stop times and counters |
 | `records[]` | One stored observation per record |
 | `assets[]` | Metadata for raw client files in the ZIP |
 | `policy` | Notes about intentionally omitted payload values |
 
-A record wrapper contains an IndexedDB-generated `id`, `sessionId`, storage `time`, `frameId`, `tabId`, a redacted `page` path and the observation in `data`.
+A record wrapper contains an IndexedDB-generated `id`, `sessionId`, storage `time`, `frameId`, `tabId`, a redacted `page` path, optional `ingestSource` provenance metadata and the observation in `data`. `ingestSource: "main-world-bridge"` identifies page-world observations; it is not a cryptographic authenticity proof.
 
 ### Record kinds
 
@@ -43,7 +43,7 @@ A record wrapper contains an IndexedDB-generated `id`, `sessionId`, storage `tim
 | `dom-snapshot` | `reason`, `page`, `dom.nodes[]`, `frames[]`, `scripts[]`, `stylesheets[]`, `resources[]`, `runtime` | DOM/control inventory at one point in time |
 | `user-interaction` | `event`, `time`, `target`, optional `form`, `control`, `key` | User action metadata; no typed field value |
 | `route-change` | `via`, `path`, `time` | SPA history/hash transition |
-| `network` | `transport`, `request`, `response`, `startedAt`, `durationMs` | Page-world Fetch/XHR or WebSocket/EventSource metadata |
+| `network` | `transport`, `request`, `response`, `startedAt`, `durationMs` | Page-world Fetch/XHR, `sendBeacon`, or WebSocket/EventSource metadata |
 | `browser-network-event` | `source`, `phase`, `requestId`, `method`, `resourceType`, `url`, `documentUrl`, frame/tab ids, headers, status/error | Chrome `webRequest` lifecycle metadata |
 
 Unknown `kind` values must be preserved rather than discarded; a future capture version may add new record types.
@@ -69,12 +69,12 @@ The schema collector is intentionally lossy:
 - maximum depth: 8 levels;
 - maximum object keys: 200;
 - array samples: first 4 elements, with duplicate schemas removed;
-- JSON response parsing is skipped when declared `Content-Length` is above 2 MB;
+- JSON request/response inspection is stream-capped at 2 MB; response parsing is skipped when that cap is exceeded; XHR schema traversal has a node budget;
 - payload values are not stored.
 
-For JSON string bodies, the collector derives a schema. FormData/URLSearchParams retain field names only. Text bodies retain only encoding/length. Blob/ArrayBuffer retain type/size. A body supplied through a `Request` object may be missing because the current Fetch hook primarily inspects `init.body`.
+For JSON string bodies, the collector derives a schema. FormData/URLSearchParams retain field names only. Text bodies retain only encoding/length. Blob/ArrayBuffer retain type/size. The 1.3.0 Fetch hook also clones a `Request` object and derives a value-free schema for JSON and URL-encoded body content types, with a hard 2 MB stream-read cap. Multipart and binary Request bodies remain descriptor-only.
 
-Browser-level request body records retain form field names and raw-part counts/byte lengths, not the raw values. They do not provide an API response-body schema.
+Browser-level request body records retain form field names and raw-part counts/byte lengths, not the raw values. They do not provide an API response-body schema. The bridge caps records at 2 MB, records at 3,000/minute, asset URLs at 300/minute, and its startup queue at 50 messages.
 
 ### Asset metadata
 

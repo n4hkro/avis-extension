@@ -20,9 +20,10 @@ async function sendFrameCommand(command){
 function fmt(n){return n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(1)+" MB";}
 async function refresh(){
 try{
- const s=await getState();
+ const s=await getState(),savedHosts=await chrome.storage.local.get("approvedOrigins");
  $("origin").textContent=s?.origin||"Aktiv portal tabı yoxlanılır…";
- $("allowedHosts").textContent=s?.allowedOrigins?.length?"İcazəli origin-lər: "+s.allowedOrigins.join(", "):"Əlavə host icazəsi yoxdur.";
+ const hosts=[...new Set([...(s?.allowedOrigins||[]),...(Array.isArray(savedHosts.approvedOrigins)?savedHosts.approvedOrigins:[])])];
+ $("allowedHosts").textContent=hosts.length?"İcazəli origin-lər: "+hosts.join(", "):"Əlavə host icazəsi yoxdur.";
  if(s?.sid){
   const [records,assets]=await Promise.all([count("records",s.sid),count("assets",s.sid)]);
   $("records").textContent=records;
@@ -89,7 +90,6 @@ async function zipExport(){try{const s=await getState();if(!s?.sid)throw Error("
 async function clear(){const s=await getState();if(!s?.sid||!confirm("Bu capture session silinsin?"))return;try{try{await sendFrameCommand("STOP");}catch{}await chrome.runtime.sendMessage({type:"STOP"});try{await chrome.scripting.unregisterContentScripts({ids:IDS});}catch{}await erase(s.sid);await chrome.storage.local.remove("capState");say("Məlumatlar silindi.");}catch(e){say(e.message||String(e));}await refresh();}
 async function allowOrigin(){
  try{
-  if(!await getState())throw Error("Əvvəlcə capture başladılmalıdır.");
   const raw=$("extraOrigin").value.trim();if(!raw)throw Error("HTTPS origin daxil et.");
   const u=new URL(raw);if(u.protocol!=="https:"||u.pathname!=="/"||u.search||u.hash||u.port)throw Error("Port-suz dəqiq HTTPS origin yaz: https://api.example.az");
   const origin=u.origin;

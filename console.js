@@ -1208,20 +1208,24 @@
   // ------------------------------------------------------------
 
   function taskInfoPaths(task) {
-    const internal = "/api/internal/public/v1/tasks/acquaintce/" +
-      encodeURIComponent(task.taskId);
-    const karg = "/api/karg/public/v1/incoming/tasks/exec/" +
-      encodeURIComponent(task.taskId) + "/readTaskInfo";
+    const taskId = encodeURIComponent(task.taskId);
 
-    // The read-state endpoint for AdminDocReview has not been verified.
-    // Do not probe unrelated APIs or infer its read state.
-    if (task.taskType === "AdminDocReview") return [];
+    // Endpoints observed in the AVIS browser's own GET requests.
+    // AdminDocReview's /info route is confirmed, but its read/download
+    // status fields and semantics are not yet verified.
+    const routes = {
+      AdminDocReview:
+        "/api/order/public/v1/tasks/" + taskId + "/info",
+      ExamineDoc:
+        "/api/karg/public/v1/incoming/tasks/exec/" + taskId + "/readTaskInfo",
+      IntDocExamine:
+        "/api/internal/public/v1/tasks/acquaintce/" + taskId,
+      OutDocExamine:
+        "/api/outgoing/public/v1/tasks/acquaintance/" + taskId
+    };
 
-    if (task.taskType === "ExamineDoc") return [karg, internal];
-    if (task.taskType === "IntDocExamine") return [internal];
-    if (task.taskType === "OutDocExamine") return [internal, karg];
-
-    return [];
+    const path = routes[task.taskType];
+    return path ? [path] : [];
   }
 
   function attachmentPaths(task) {
@@ -1279,13 +1283,36 @@
   }
 
   async function getTaskInfoAny(task) {
-    return apiJsonFromCandidates(
+    const result = await apiJsonFromCandidates(
       taskInfoPaths(task),
       "Task Info",
       data => data && typeof data === "object" &&
         !Array.isArray(data) &&
-        ("isRead" in data || "downloaded" in data || "task" in data)
+        (
+          "isRead" in data ||
+          "downloaded" in data ||
+          "isDownloaded" in data ||
+          "task" in data
+        )
     );
+
+    // OutDocExamine returns isDownloaded, while the other confirmed
+    // endpoints use downloaded. Normalize it for the shared processing
+    // logic, retaining the original isDownloaded field in the report.
+    if (
+      result.data &&
+      typeof result.data === "object" &&
+      !Array.isArray(result.data) &&
+      result.data.downloaded === undefined &&
+      result.data.isDownloaded !== undefined
+    ) {
+      result.data = {
+        ...result.data,
+        downloaded: result.data.isDownloaded
+      };
+    }
+
+    return result;
   }
 
   async function getTaskInfoOptional(task) {
@@ -1621,7 +1648,7 @@
   log("Tənzimləmələr:", CONFIG);
   log("SAFETY POLICY:", SAFETY_POLICY);
   log("Bütün tapşırıqlar yoxlanılır; oxunmuş status yalnız təsdiqlənmiş Task Info cavabında nəzərə alınır.");
-  log("AdminDocReview üçün read-state API məlum olmadığından status UNKNOWN qalacaq.");
+  log("AdminDocReview /info endpoint-i aşkar edilib; read/download status sahələri hələ təsdiqlənməyib.");
   log("Ardıcıllıq: bir tapşırıq → bütün qoşmaların endirilməsi və yoxlanması → növbəti tapşırıq.");
   log("Uyğun bildirişdə xəta olarsa, sonrakı bildirişə keçid dayandırılır.");
 
@@ -1728,23 +1755,24 @@
     unknownTaskTypes: unknownTypeSummary,
     supportedTaskTypes: [...SUPPORTED_TASK_TYPES],
     downloadIncomplete: taskResults.filter(x => x.status === "DOWNLOAD_INCOMPLETE").length,
-    alreadyDownloadedBeforeRun: taskResults.filter(x => x.serverDownloadedState === "ALREADY_DOWNLOADED_BEFORE_RUN").length,
-    serverFlagChangedToTrue: taskResults.filter(x => x.serverDownloadedState === "CHANGED_TO_TRUE_DURING_RUN").length,
-    serverFlagStillFalse: taskResults.filter(x => x.serverDownloadedState === "STILL_FALSE_AFTER_RUN").length,
-    serverStatusUnknown: taskResults.filter(x => x.serverDownloadedState === "SERVER_STATUS_UNKNOWN").length,
+    serverDownloadedTrueBeforeRun: taskResults.filter(x => x.before?.downloaded === true).length,
+    serverDownloadedFalseBeforeRun: taskResults.filter(x => x.before?.downloaded === false).length,
+    serverDownloadedStatusUnknownBeforeRun: taskResults.filter(
+      x => x.before?.downloaded !== true && x.before?.downloaded !== false
+    ).length,
     haltedOnTask: haltedOnTask,
     sequentialProcessing: true
   };
 
   const run = {
-    version: "AVIS V8 — FOUR-TYPE SEQUENTIAL ATTACHMENT DOWNLOADS",
+    version: "AVIS V9 — FOUR-TYPE STATUS ENDPOINTS + SEQUENTIAL ATTACHMENT DOWNLOADS",
     startedAt,
     completedAt: new Date().toISOString(),
     config: { ...CONFIG },
     safety: {
       networkMethodsUsedByScript: ["GET"],
       strictSequentialProcessing: true,
-      waitForServerDownloadedTrue: false,
+      waitForServerDownloadedTrue: false, // Post-download state transition is not yet measured.
       policyMode: SAFETY_POLICY.MODE,
       taskTypeAllowList: [...SUPPORTED_TASK_TYPES],
       unknownTaskTypesSkipped: unknownTypeSummary,
@@ -1776,7 +1804,6 @@
     documentId: task.documentId,
     taskId: task.taskId,
     beforeDownloaded: task.before?.downloaded,
-    serverDownloadedState: task.serverDownloadedState,
     downloaded: task.counts.downloadTriggered,
     failed: task.counts.failed,
     confidentialSkipped: task.counts.confidentialSkipped,

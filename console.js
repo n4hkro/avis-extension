@@ -9,9 +9,12 @@
   //   2. Download and verify every attachment for the current task.
   //   3. Continue only after the current task's attachments complete.
   //
-  // AdminDocReview read-state lookup is not yet verified; its attachment
-  // downloads are supported, but its read state is reported as unknown.
-  // No task-menu, confirmation, approval, signature, or read actions run.
+  // AdminDocReview uses the dedicated review-status endpoint:
+  // GET /tasks/exec/review/{taskNumber} -> downloaded.
+  // After the MAIN_SIGN attachment is downloaded, the script confirms it
+  // with PUT /tasks/review/downloaded/{taskNumber}, polls downloaded=true,
+  // then (when permitted by the actions endpoint) marks it read using the
+  // portal's reviewComplete action. No approval/signature actions are run.
   // ============================================================
 
   const SAFETY_POLICY = Object.freeze({
@@ -58,6 +61,11 @@
     MAX_VERIFY_SIZE_BYTES: 100 * 1024 * 1024,
 
     VERIFY_SERVER_STATUS: true,
+
+    // AdminDocReview: after MAIN_SIGN download is server-confirmed,
+    // use the portal's ADMIN_DOC_REVIEW_READ / reviewComplete action.
+    MARK_ADMIN_DOC_REVIEW_AS_READ: true,
+
     REQUEST_RETRIES: 1,
     SERVER_STATUS_POLL_ATTEMPTS: 8,
     SERVER_STATUS_POLL_INTERVAL_MS: 650,
@@ -195,6 +203,57 @@
     }
 
     return response.json();
+  }
+
+  // Narrowly scoped PUT helper for the two AdminDocReview operations
+  // explicitly exposed by the portal's order-api bundle. No retry is used
+  // for mutations to avoid accidentally repeating a state transition.
+  async function apiPut(path, body, label) {
+    const requestId = makeRequestId();
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      "x-authorization": `Bearer ${token}`,
+      "X-Request-Id": requestId,
+      Accept: "application/json"
+    };
+
+    const options = {
+      method: "PUT",
+      credentials: "same-origin",
+      headers
+    };
+
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      options.body = JSON.stringify(body);
+    }
+
+    const response = await fetch(new URL(path, location.origin), options);
+    if (!response.ok) {
+      fail(`${label}: HTTP ${response.status}`);
+    }
+
+    const contentType = response.headers.get("content-type") || "";
+    let data = null;
+
+    try {
+      const text = await response.text();
+      if (text) {
+        if (contentType.includes("application/json") || contentType.includes("+json")) {
+          data = JSON.parse(text);
+        } else {
+          data = { responseLength: text.length };
+        }
+      }
+    } catch {
+      data = { responseParseError: true };
+    }
+
+    return {
+      status: response.status,
+      contentType,
+      data
+    };
   }
 
   async function optionalApiJson(path, label) {
@@ -1207,15 +1266,66 @@
   // 11. ALL-TYPE TASK PROCESSING
   // ------------------------------------------------------------
 
-  function taskInfoPaths(task) {
+  async function ensureAdminDocReviewContext(task, forceRefresh = false) {
+    if (!forceRefresh && task.adminDocReviewContext?.taskNumber) {
+      return task.adminDocReviewContext;
+    }
+
     const taskId = encodeURIComponent(task.taskId);
 
-    // Endpoints observed in the AVIS browser's own GET requests.
-    // AdminDocReview's /info route is confirmed, but its read/download
-    // status fields and semantics are not yet verified.
+    // The portal's task-management response supplies the taskNumber used
+    // by the review API. Do not assume taskId === taskNumber for every row.
+    const taskManagement = await apiJson(
+      "/api/task-management/public/v1/task/" + taskId,
+      "AdminDocReview Task Management"
+    );
+
+    const taskData = taskManagement?.task;
+    const taskNumber = taskData?.taskNumber;
+
+    if (taskNumber === undefined || taskNumber === null || String(taskNumber) === "") {
+      fail("AdminDocReview Task Management cavabında task.taskNumber tapılmadı.");
+    }
+
+    // This is the exact Actions route observed when the AdminDocReview
+    // screen opens. reviewComplete is the portal's ADMIN_DOC_REVIEW_READ
+    // action; sendForReaders is a different action and is never invoked.
+    const actions = await apiJson(
+      "/api/order/public/v1/tasks/adminDocReview/" +
+      encodeURIComponent(taskNumber) + "/actions",
+      "AdminDocReview Actions"
+    );
+
+    const lastAction = taskData.lastAction || {};
+
+    task.taskNumber = String(taskNumber);
+    task.adminDocReviewContext = {
+      taskNumber: String(taskNumber),
+      taskIdMatchesTaskNumber: String(task.taskId) === String(taskNumber),
+      taskStatus: taskData.status ?? null,
+      isNew: taskData.isNew ?? null,
+      isErroneous: taskData.isErroneous ?? null,
+      lastActionCode: lastAction.code ?? null,
+      lastActionTs: lastAction.actionTs ?? null,
+      actions: {
+        sendForReaders: actions?.sendForReaders ?? null,
+        reviewComplete: actions?.reviewComplete ?? null
+      }
+    };
+
+    return task.adminDocReviewContext;
+  }
+
+  function taskInfoPaths(task) {
+    const taskId = encodeURIComponent(task.taskId);
+    const taskNumber = encodeURIComponent(task.taskNumber || task.taskId);
+
+    // AdminDocReview's dedicated review-status query is the same
+    // getReviewByTask query consumed by the portal's ORDER review flow.
+    // The response exposes data.downloaded (not isRead/isNew).
     const routes = {
       AdminDocReview:
-        "/api/order/public/v1/tasks/" + taskId + "/info",
+        "/api/order/public/v1/tasks/exec/review/" + taskNumber,
       ExamineDoc:
         "/api/karg/public/v1/incoming/tasks/exec/" + taskId + "/readTaskInfo",
       IntDocExamine:
@@ -1283,6 +1393,35 @@
   }
 
   async function getTaskInfoAny(task) {
+    if (task.taskType === "AdminDocReview") {
+      const context = await ensureAdminDocReviewContext(task);
+      const result = await apiJsonFromCandidates(
+        taskInfoPaths(task),
+        "AdminDocReview Review Status",
+        data => data && typeof data === "object" &&
+          !Array.isArray(data) &&
+          ("downloaded" in data || "isDownloaded" in data)
+      );
+
+      if (
+        result.data.downloaded === undefined &&
+        result.data.isDownloaded !== undefined
+      ) {
+        result.data = {
+          ...result.data,
+          downloaded: result.data.isDownloaded
+        };
+      }
+
+      result.data = {
+        ...result.data,
+        taskNumber: context.taskNumber,
+        adminDocReviewContext: context
+      };
+
+      return result;
+    }
+
     const result = await apiJsonFromCandidates(
       taskInfoPaths(task),
       "Task Info",
@@ -1316,6 +1455,17 @@
   }
 
   async function getTaskInfoOptional(task) {
+    // AdminDocReview needs Task Management first to resolve taskNumber,
+    // then the dedicated ORDER review status endpoint.
+    if (task.taskType === "AdminDocReview") {
+      try {
+        return await getTaskInfoAny(task);
+      } catch (error) {
+        warn("AdminDocReview server status yoxlanmadı:", task.taskId, error.message);
+        return { data: null, path: null, error: error.message };
+      }
+    }
+
     const paths = taskInfoPaths(task);
 
     if (!paths.length) {
@@ -1356,6 +1506,56 @@
     };
   }
 
+  async function markAdminDocReviewMainAttachmentDownloaded(task) {
+    const context = await ensureAdminDocReviewContext(task);
+    const path =
+      "/api/order/public/v1/tasks/review/downloaded/" +
+      encodeURIComponent(context.taskNumber);
+
+    const response = await apiPut(
+      path,
+      undefined,
+      "AdminDocReview main attachment downloaded təsdiqi"
+    );
+
+    return {
+      method: "PUT",
+      path,
+      httpStatus: response.status
+    };
+  }
+
+  async function markAdminDocReviewRead(task) {
+    const context = await ensureAdminDocReviewContext(task);
+
+    if (context.actions?.reviewComplete !== true) {
+      fail(
+        "AdminDocReview Actions cavabında reviewComplete=true deyil; " +
+        "oxunma əməliyyatı göndərilmədi."
+      );
+    }
+
+    const path =
+      "/api/order/public/v1/tasks/review/complete/" +
+      encodeURIComponent(context.taskNumber);
+
+    // The portal's own ADMIN_DOC_REVIEW_READ handler sends
+    // approvalRequestDto: { comment: "" }. This is not approval/signature.
+    const response = await apiPut(
+      path,
+      { comment: "" },
+      "AdminDocReview oxunmuş kimi qeyd etmə"
+    );
+
+    return {
+      action: "ADMIN_DOC_REVIEW_READ",
+      method: "PUT",
+      path,
+      httpStatus: response.status,
+      accepted: true
+    };
+  }
+
   async function getAttachmentsAny(task) {
     const result = await apiJsonFromCandidates(
       attachmentPaths(task),
@@ -1370,13 +1570,22 @@
       ? result.data
       : result.data.attachmentFiles;
 
-    const normalizedAttachments = attachments.map(file => ({
-      ...file,
-      name: file?.name ?? file?.fileName ?? null,
-      confidential:
-        file?.confidential ?? file?.isConfidential ?? false,
-      main: file?.main === true
-    }));
+    const normalizedAttachments = attachments.map(file => {
+      const attachmentType = String(file?.attachmentType || "").toUpperCase();
+      const adminDocReviewMain =
+        task.taskType === "AdminDocReview" &&
+        attachmentType === "MAIN_SIGN";
+
+      return {
+        ...file,
+        name: file?.name ?? file?.fileName ?? null,
+        confidential:
+          file?.confidential ?? file?.isConfidential ?? false,
+        // AdminDocReview's observed primary attachment is MAIN_SIGN.
+        // Keep the ordinary main=true flag for the other task types.
+        main: file?.main === true || adminDocReviewMain
+      };
+    });
 
     return {
       ...result,
@@ -1435,12 +1644,19 @@
       taskType: task.taskType,
       documentId: task.documentId,
       taskId: task.taskId,
+      taskNumber: task.taskNumber || null,
       before: preflight.before
         ? {
             downloaded: preflight.before.downloaded ?? null,
-            isRead: preflight.before.isRead ?? null
+            isRead: preflight.before.isRead ?? null,
+            taskNumber: preflight.before.taskNumber ?? task.taskNumber ?? null,
+            adminDocReviewContext:
+              preflight.before.adminDocReviewContext || null
           }
         : null,
+      downloadConfirmation: null,
+      readConfirmation: null,
+      after: null,
       files: [],
       counts: {
         attachmentsReturned: 0,
@@ -1584,19 +1800,31 @@
 
           await triggerDownload(blob, fileName);
 
+          const sha256 = bytesToHex(
+            await digestBytes(
+              new Uint8Array(await blob.arrayBuffer()),
+              "SHA-256"
+            )
+          );
+
           taskResult.files.push({
             fileName,
             fileId: file.fileId,
             main: file.main === true,
+            attachmentType: file.attachmentType ?? null,
+            origin: file.origin ?? null,
+            serverFileHash: file.fileHash ?? null,
+            serverFileHashLength:
+              file.fileHash == null ? null : String(file.fileHash).length,
+            fileHashAlgorithmStatus: "NOT_DETERMINED",
+            isConfidential: file.isConfidential ?? null,
+            confidential: file.confidential === true,
+            asanImzaSign: file.asanImzaSign ?? null,
+            pageCount: file.pageCount ?? file.pagesCount ?? null,
             contentType,
             size: blob.size,
             verification,
-            sha256: bytesToHex(
-              await digestBytes(
-                new Uint8Array(await blob.arrayBuffer()),
-                "SHA-256"
-              )
-            ),
+            sha256,
             status: "DOWNLOAD_TRIGGERED"
           });
 
@@ -1606,6 +1834,13 @@
           taskResult.files.push({
             fileName: file.name,
             fileId: file.fileId,
+            main: file.main === true,
+            attachmentType: file.attachmentType ?? null,
+            origin: file.origin ?? null,
+            serverFileHash: file.fileHash ?? null,
+            isConfidential: file.isConfidential ?? null,
+            confidential: file.confidential === true,
+            asanImzaSign: file.asanImzaSign ?? null,
             status: "FILE_ERROR",
             error: fileError.message
           });
@@ -1629,7 +1864,84 @@
         return taskResult;
       }
 
-      taskResult.status = "DOWNLOAD_COMPLETE";
+      if (task.taskType === "AdminDocReview") {
+        // Only MAIN_SIGN is accepted as the AdminDocReview primary file.
+        // Do not notify the server or mark read if it was not downloaded.
+        const mainFileSucceeded = taskResult.files.some(file =>
+          file.main === true && file.status === "DOWNLOAD_TRIGGERED"
+        );
+
+        if (!mainFileSucceeded) {
+          taskResult.status = "MAIN_ATTACHMENT_NOT_CONFIRMED";
+          taskResult.error =
+            "AdminDocReview üçün MAIN_SIGN əsas qoşması uğurla endirilmədi və ya müəyyən edilmədi.";
+          return taskResult;
+        }
+
+        const statusBeforeConfirmation = await getTaskInfoOptional(task);
+        let mutationResult = null;
+
+        if (statusBeforeConfirmation.data?.downloaded !== true) {
+          mutationResult = await markAdminDocReviewMainAttachmentDownloaded(task);
+        }
+
+        const serverConfirmation = await waitForServerDownloaded(task);
+
+        taskResult.downloadConfirmation = {
+          statusEndpoint: serverConfirmation.path ||
+            (task.taskNumber
+              ? "/api/order/public/v1/tasks/exec/review/" +
+                encodeURIComponent(task.taskNumber)
+              : null),
+          mutationSent: Boolean(mutationResult),
+          mutationEndpoint: mutationResult?.path || null,
+          mutationHttpStatus: mutationResult?.httpStatus ?? null,
+          alreadyDownloadedBeforeConfirmation:
+            statusBeforeConfirmation.data?.downloaded === true,
+          confirmed: serverConfirmation.confirmed,
+          downloaded: serverConfirmation.data?.downloaded ?? null,
+          attempts: serverConfirmation.attempts ?? 0,
+          error: serverConfirmation.error || null
+        };
+
+        if (!serverConfirmation.confirmed) {
+          taskResult.status = "SERVER_DOWNLOAD_UNCONFIRMED";
+          taskResult.error =
+            "Əsas fayl endirildi, lakin server downloaded=true təsdiq etmədi. " +
+            "Oxunma əməliyyatı göndərilmədi.";
+          return taskResult;
+        }
+
+        if (CONFIG.MARK_ADMIN_DOC_REVIEW_AS_READ) {
+          const readConfirmation = await markAdminDocReviewRead(task);
+          taskResult.readConfirmation = readConfirmation;
+
+          // Refresh metadata after the read action for an auditable result.
+          try {
+            const updatedContext = await ensureAdminDocReviewContext(task, true);
+            taskResult.after = {
+              taskStatus: updatedContext.taskStatus,
+              isNew: updatedContext.isNew,
+              lastActionCode: updatedContext.lastActionCode,
+              lastActionTs: updatedContext.lastActionTs,
+              reviewCompleteAvailable:
+                updatedContext.actions?.reviewComplete ?? null
+            };
+          } catch (refreshError) {
+            taskResult.after = {
+              verification: "NOT_RECHECKED",
+              error: refreshError.message
+            };
+          }
+
+          taskResult.status = "READ_MARKED";
+        } else {
+          taskResult.status = "DOWNLOAD_COMPLETE";
+        }
+
+      } else {
+        taskResult.status = "DOWNLOAD_COMPLETE";
+      }
 
     } catch (error) {
       taskResult.status = "TASK_ERROR";
@@ -1647,8 +1959,9 @@
   log("AVIS V8 BAŞLADI");
   log("Tənzimləmələr:", CONFIG);
   log("SAFETY POLICY:", SAFETY_POLICY);
-  log("Bütün tapşırıqlar yoxlanılır; oxunmuş status yalnız təsdiqlənmiş Task Info cavabında nəzərə alınır.");
-  log("AdminDocReview /info endpoint-i aşkar edilib; read/download status sahələri hələ təsdiqlənməyib.");
+  log("AdminDocReview: Task Management → /tasks/exec/review/{taskNumber} → downloaded=true.");
+  log("AdminDocReview: MAIN_SIGN endirildikdən sonra server təsdiqi, sonra reviewComplete ilə ADMIN_DOC_REVIEW_READ.");
+  log("isNew və MainDocExaminedByUser oxunma statusu kimi istifadə edilmir.");
   log("Ardıcıllıq: bir tapşırıq → bütün qoşmaların endirilməsi və yoxlanması → növbəti tapşırıq.");
   log("Uyğun bildirişdə xəta olarsa, sonrakı bildirişə keçid dayandırılır.");
 
@@ -1693,7 +2006,7 @@
 
     log("BİLDİRİŞ NƏTİCƏSİ:", task.title, result.status);
 
-    if (!["DOWNLOAD_COMPLETE", "ALREADY_READ"].includes(result.status)) {
+    if (!["DOWNLOAD_COMPLETE", "READ_MARKED", "ALREADY_READ"].includes(result.status)) {
       haltedOnTask = {
         title: task.title,
         taskType: task.taskType,
@@ -1755,6 +2068,21 @@
     unknownTaskTypes: unknownTypeSummary,
     supportedTaskTypes: [...SUPPORTED_TASK_TYPES],
     downloadIncomplete: taskResults.filter(x => x.status === "DOWNLOAD_INCOMPLETE").length,
+    adminDocReviewReadMarked: taskResults.filter(x => x.status === "READ_MARKED").length,
+    adminDocReviewServerDownloadConfirmed: taskResults.filter(
+      x => x.taskType === "AdminDocReview" && x.downloadConfirmation?.confirmed === true
+    ).length,
+    adminDocReviewServerDownloadUnconfirmed: taskResults.filter(
+      x => x.taskType === "AdminDocReview" && x.status === "SERVER_DOWNLOAD_UNCONFIRMED"
+    ).length,
+    adminDocReviewMainAttachmentNotConfirmed: taskResults.filter(
+      x => x.taskType === "AdminDocReview" && x.status === "MAIN_ATTACHMENT_NOT_CONFIRMED"
+    ).length,
+    adminDocReviewReadActionUnavailable: taskResults.filter(
+      x => x.taskType === "AdminDocReview" &&
+        x.status === "TASK_ERROR" &&
+        /reviewComplete=true/.test(x.error || "")
+    ).length,
     serverDownloadedTrueBeforeRun: preflightResults.filter(x => x.before?.downloaded === true).length,
     serverDownloadedFalseBeforeRun: preflightResults.filter(x => x.before?.downloaded === false).length,
     serverDownloadedStatusUnknownBeforeRun: preflightResults.filter(
@@ -1765,14 +2093,19 @@
   };
 
   const run = {
-    version: "AVIS V9 — FOUR-TYPE STATUS ENDPOINTS + SEQUENTIAL ATTACHMENT DOWNLOADS",
+    version: "AVIS V10 — ADMIN DOC REVIEW SERVER DOWNLOAD CONFIRMATION + READ ACTION",
     startedAt,
     completedAt: new Date().toISOString(),
     config: { ...CONFIG },
     safety: {
-      networkMethodsUsedByScript: ["GET"],
+      networkMethodsUsedByScript: ["GET", "PUT"],
+      putEndpointsUsedOnlyForAdminDocReview: [
+        "/api/order/public/v1/tasks/review/downloaded/{taskNumber}",
+        "/api/order/public/v1/tasks/review/complete/{taskNumber}"
+      ],
       strictSequentialProcessing: true,
-      waitForServerDownloadedTrue: false, // Post-download state transition is not yet measured.
+      waitForServerDownloadedTrue: true,
+      adminDocReviewReadActionEnabled: CONFIG.MARK_ADMIN_DOC_REVIEW_AS_READ,
       policyMode: SAFETY_POLICY.MODE,
       taskTypeAllowList: [...SUPPORTED_TASK_TYPES],
       unknownTaskTypesSkipped: unknownTypeSummary,
@@ -1792,11 +2125,13 @@
   window.__KARG_V3_RUN__ = run; // Backward-compatible alias
   window.__AVIS_V6_RUN__ = run; // Backward-compatible alias
   window.__AVIS_V8_RUN__ = run;
+  window.__AVIS_V10_RUN__ = run;
+  window.__AVIS_V9_RUN__ = run;
   window.__AVIS_V7_RUN__ = run; // Backward-compatible alias
 
   console.log("");
   console.log("==========================================");
-  console.log("AVIS V8 — EMAL TAMAMLANDI");
+  console.log("AVIS V10 — EMAL TAMAMLANDI");
   console.log("==========================================");
 
   console.table(taskResults.map(task => ({

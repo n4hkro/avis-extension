@@ -5,12 +5,13 @@
   // AVIS ATTACHMENT-DOWNLOAD POLICY
   //
   // The script processes discovered tasks sequentially:
-  //   1. Skip tasks already marked as read by the server.
+  //   1. Skip tasks confirmed as read by a supported task-info endpoint.
   //   2. Download and verify every attachment for the current task.
-  //   3. Continue to the next task only after the current task's
-  //      attachment processing has completed successfully.
+  //   3. Continue only after the current task's attachments complete.
   //
-  // No task-menu or confirmation-dialog actions are performed.
+  // AdminDocReview read-state lookup is not yet verified; its attachment
+  // downloads are supported, but its read state is reported as unknown.
+  // No task-menu, confirmation, approval, signature, or read actions run.
   // ============================================================
 
   const SAFETY_POLICY = Object.freeze({
@@ -59,7 +60,7 @@
     URL_REVOKE_DELAY_MS: 60000
   };
 
-  const TAG = "[AVIS V7]";
+  const TAG = "[AVIS V8]";
   const startedAt = new Date().toISOString();
   const taskResults = [];
   const processedTasks = new Set();
@@ -1077,28 +1078,40 @@
       encodeURIComponent(task.taskId);
     const karg = "/api/karg/public/v1/incoming/tasks/exec/" +
       encodeURIComponent(task.taskId) + "/readTaskInfo";
-    return task.taskType === "ExamineDoc" ? [karg, internal] : [internal, karg];
+
+    // The read-state endpoint for AdminDocReview has not been verified.
+    // Do not probe unrelated APIs or infer its read state.
+    if (task.taskType === "AdminDocReview") return [];
+
+    if (task.taskType === "ExamineDoc") return [karg, internal];
+    if (task.taskType === "IntDocExamine") return [internal];
+    if (task.taskType === "OutDocExamine") return [internal, karg];
+
+    return [];
   }
 
   function attachmentPaths(task) {
-    const outgoing = "/api/outgoing/public/v1/documents/" +
-      encodeURIComponent(task.documentId) + "/attachmentFiles";
-    const internal = "/api/internal/public/v1/documents/" +
-      encodeURIComponent(task.documentId) + "/attachmentFiles";
-    const kargIncoming = "/api/karg/public/v1/incoming/documents/" +
-      encodeURIComponent(task.documentId) + "/attachmentFiles";
+    const documentId = encodeURIComponent(task.documentId);
 
-    // Proven by browser traces:
-    // OutDocExamine -> /api/outgoing/public/v1/documents/{id}/attachmentFiles
-    // ExamineDoc    -> /api/karg/public/v1/incoming/documents/{id}/attachmentFiles
-    // For other task types, try only these known attachment API families.
-    const preferred = task.taskType === "OutDocExamine"
-      ? [outgoing, internal, kargIncoming]
-      : task.taskType === "ExamineDoc"
-        ? [kargIncoming, internal, outgoing]
-        : [outgoing, kargIncoming, internal];
+    // All four routes below were confirmed by successful HTTP 200
+    // attachment-list requests observed in the user's AVIS browser.
+    const routes = {
+      AdminDocReview:
+        "/api/order/public/v1/primary/" + documentId + "/attachmentFiles",
+      ExamineDoc:
+        "/api/karg/public/v1/incoming/documents/" + documentId + "/attachmentFiles",
+      IntDocExamine:
+        "/api/internal/public/v1/documents/" + documentId + "/attachmentFiles",
+      OutDocExamine:
+        "/api/outgoing/public/v1/documents/" + documentId + "/attachmentFiles"
+    };
 
-    return [...new Set(preferred)];
+    const path = routes[task.taskType];
+    if (!path) {
+      throw new Error("Naməlum taskType üçün qoşma API-si yoxdur: " + task.taskType);
+    }
+
+    return [path];
   }
 
   async function apiJsonFromCandidates(paths, label, validator) {
@@ -1142,6 +1155,16 @@
   }
 
   async function getTaskInfoOptional(task) {
+    const paths = taskInfoPaths(task);
+
+    if (!paths.length) {
+      return {
+        data: null,
+        path: null,
+        error: "Bu taskType üçün oxunma statusu API-si hələ təsdiqlənməyib."
+      };
+    }
+
     try {
       return await getTaskInfoAny(task);
     } catch (error) {
@@ -1173,11 +1196,33 @@
   }
 
   async function getAttachmentsAny(task) {
-    return apiJsonFromCandidates(
+    const result = await apiJsonFromCandidates(
       attachmentPaths(task),
       "Attachment Files",
-      data => Array.isArray(data?.attachmentFiles)
+      data => Array.isArray(data) || Array.isArray(data?.attachmentFiles)
     );
+
+    // AdminDocReview returns the attachment array directly and uses
+    // fileName/isConfidential; the other three types return
+    // { attachmentFiles: [...] } and usually use name/confidential.
+    const attachments = Array.isArray(result.data)
+      ? result.data
+      : result.data.attachmentFiles;
+
+    const normalizedAttachments = attachments.map(file => ({
+      ...file,
+      name: file?.name ?? file?.fileName ?? null,
+      confidential:
+        file?.confidential ?? file?.isConfidential ?? false,
+      main: file?.main === true
+    }));
+
+    return {
+      ...result,
+      data: {
+        attachmentFiles: normalizedAttachments
+      }
+    };
   }
 
   async function preflightTask(task) {
@@ -1416,10 +1461,11 @@
   // 12. MAIN EXECUTION — STRICTLY SEQUENTIAL ATTACHMENT DOWNLOADS
   // ------------------------------------------------------------
 
-  log("AVIS V7 BAŞLADI");
+  log("AVIS V8 BAŞLADI");
   log("Tənzimləmələr:", CONFIG);
   log("SAFETY POLICY:", SAFETY_POLICY);
-  log("Bütün tapşırıqlar yoxlanılır; serverdə artıq oxunmuş olanlar ötürülür.");
+  log("Bütün tapşırıqlar yoxlanılır; oxunmuş status yalnız təsdiqlənmiş Task Info cavabında nəzərə alınır.");
+  log("AdminDocReview üçün read-state API məlum olmadığından status UNKNOWN qalacaq.");
   log("Ardıcıllıq: bir tapşırıq → bütün qoşmaların endirilməsi və yoxlanması → növbəti tapşırıq.");
   log("Uyğun bildirişdə xəta olarsa, sonrakı bildirişə keçid dayandırılır.");
 
@@ -1532,7 +1578,7 @@
   };
 
   const run = {
-    version: "AVIS V7 — SEQUENTIAL ATTACHMENT DOWNLOADS",
+    version: "AVIS V8 — FOUR-TYPE SEQUENTIAL ATTACHMENT DOWNLOADS",
     startedAt,
     completedAt: new Date().toISOString(),
     config: { ...CONFIG },
@@ -1556,11 +1602,12 @@
   window.documentDownloadResults = taskResults;
   window.__KARG_V3_RUN__ = run; // Backward-compatible alias
   window.__AVIS_V6_RUN__ = run; // Backward-compatible alias
-  window.__AVIS_V7_RUN__ = run;
+  window.__AVIS_V8_RUN__ = run;
+  window.__AVIS_V7_RUN__ = run; // Backward-compatible alias
 
   console.log("");
   console.log("==========================================");
-  console.log("AVIS V7 — EMAL TAMAMLANDI");
+  console.log("AVIS V8 — EMAL TAMAMLANDI");
   console.log("==========================================");
 
   console.table(taskResults.map(task => ({
@@ -1596,6 +1643,6 @@
   console.table([summary]);
   log("Tam hesabat: window.__KARG_V3_RUN__");
   log("Task nəticələri: window.documentDownloadResults");
-  log("AVIS V7 işi bitirdi.");
+  log("AVIS V8 işi bitirdi.");
 
 })();

@@ -1755,9 +1755,9 @@
     unknownTaskTypes: unknownTypeSummary,
     supportedTaskTypes: [...SUPPORTED_TASK_TYPES],
     downloadIncomplete: taskResults.filter(x => x.status === "DOWNLOAD_INCOMPLETE").length,
-    serverDownloadedTrueBeforeRun: taskResults.filter(x => x.before?.downloaded === true).length,
-    serverDownloadedFalseBeforeRun: taskResults.filter(x => x.before?.downloaded === false).length,
-    serverDownloadedStatusUnknownBeforeRun: taskResults.filter(
+    serverDownloadedTrueBeforeRun: preflightResults.filter(x => x.before?.downloaded === true).length,
+    serverDownloadedFalseBeforeRun: preflightResults.filter(x => x.before?.downloaded === false).length,
+    serverDownloadedStatusUnknownBeforeRun: preflightResults.filter(
       x => x.before?.downloaded !== true && x.before?.downloaded !== false
     ).length,
     haltedOnTask: haltedOnTask,

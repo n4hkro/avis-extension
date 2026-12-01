@@ -301,3 +301,36 @@ The generated \`site-map.json\` also contains \`navigationLinks[]\` extracted fr
 - The separate root extension adds passive green lower-case taskType labels on task rows when its popup is opened on `/member/tasks`. This is a UI-only addition and is not part of the Raw Capture extension.
 
 Static syntax checks passed for the modified JavaScript sources in this branch. Browser runtime testing is still outstanding. A runtime export must be inspected to verify that table metadata, request schemas, badge placement, and observer behavior match the live portal.
+
+
+## 10. Seed API flows found in the existing root extension source
+
+This is a **source-code inventory of the current root `console.js`**, not a claim that these are all AVIS APIs. Keep these entries tagged `source-static` until the Raw Capture extension observes the corresponding call in a live session. Path IDs below are placeholders; actual IDs and values are intentionally not copied into this document.
+
+| Task type / purpose | Method | Path template | Notes |
+|---|---|---|---|
+| AdminDocReview task context | GET | `/api/task-management/public/v1/task/{taskId}` | The response is used to read `task.taskNumber`; the root code does not assume taskId equals taskNumber. |
+| AdminDocReview actions | GET | `/api/order/public/v1/tasks/adminDocReview/{taskNumber}/actions` | Reads `reviewComplete`; `sendForReaders` is not invoked. |
+| AdminDocReview status | GET | `/api/order/public/v1/tasks/exec/review/{taskNumber}` | Dedicated review/downloaded status query. |
+| ExamineDoc (KARG) read/download status | GET | `/api/karg/public/v1/incoming/tasks/exec/{taskId}/readTaskInfo` | Distinguishes `downloaded` from `isRead`. |
+| IntDocExamine status | GET | `/api/internal/public/v1/tasks/acquaintce/{taskId}` | Separate internal-task status route. Preserve the exact spelling `acquaintce` found in source. |
+| OutDocExamine status | GET | `/api/outgoing/public/v1/tasks/acquaintance/{taskId}` | Separate outgoing-task status route. |
+| AdminDocReview attachment list | GET | `/api/order/public/v1/primary/{documentId}/attachmentFiles` | Attachment metadata, then file storage for the binary. |
+| ExamineDoc attachment list | GET | `/api/karg/public/v1/incoming/documents/{documentId}/attachmentFiles` | KARG incoming attachment metadata. |
+| IntDocExamine attachment list | GET | `/api/internal/public/v1/documents/{documentId}/attachmentFiles` | Internal document attachment metadata. |
+| OutDocExamine attachment list | GET | `/api/outgoing/public/v1/documents/{documentId}/attachmentFiles` | Outgoing document attachment metadata. |
+| Attachment binary | GET | `/api/file-storage/public/v2/file?fileId={fileId}` | Uses `Accept: */*`; binary is downloaded by the root assistant, not by Raw Capture. |
+| AdminDocReview main attachment downloaded flag | PUT | `/api/order/public/v1/tasks/review/downloaded/{taskNumber}` | Current source sends no body; then polls the GET status route for `downloaded=true`. |
+| AdminDocReview read completion | PUT | `/api/order/public/v1/tasks/review/complete/{taskNumber}` | Body shape in source: `{ "comment": "" }`; only sent when the actions response has `reviewComplete === true`. |
+| ExamineDoc mark as read | POST | `/api/karg/public/v1/incoming/tasks/exec/{taskId}/markAsRead` | Body shape in source: `{ "comment": "" }`; only after attachments succeed and server reports `downloaded=true`, followed by verification of `isRead=true`. |
+
+The current root helper attaches `Authorization`, `x-authorization`, `X-Request-Id` and `Accept` headers to GET requests. The bearer token is read from the page's `localStorage["aztax-jwt"]`; request IDs are generated through the portal's Webpack runtime module. These are runtime credentials: **never copy token values or request IDs into an inventory, issue, log, or agent prompt**. Raw Capture records header names only and deliberately omits credential values.
+
+Important distinctions for the future agent:
+
+- A successful local file download does not itself prove the portal's server-side `downloaded` flag is true.
+- `downloaded` and `isRead` are separate states; do not treat them as synonyms.
+- The root code has a narrow read-status policy for AdminDocReview and ExamineDoc. It does not establish equivalent mutations for IntDocExamine or OutDocExamine.
+- A GET label is not proof that an endpoint is side-effect-free. Re-verify effects and permission requirements in an authorized test context before automation.
+- Do not infer additional methods, request bodies, role access, or endpoint families from these templates. Add them only with evidence records from Raw Capture or explicit source call sites.
+

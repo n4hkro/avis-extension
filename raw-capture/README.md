@@ -11,7 +11,7 @@ Ayrıca Chrome Manifest V3 extension. Analiz və avtomatlaşdırma aparmır; por
 6. Dayandır, JSON və ya ZIP ixrac et.
 
 ## Qeydə alınır
-DOM ağacı və atributlar; menyu/düymə/link/label başlıqları; istifadəçi klikləri; form field adları; Fetch/XHR metodları və endpoint-ləri; request header adları; body field name/type sxemləri; response status/MIME/ölçü və JSON schema; WebSocket/EventSource URL-ləri; resource timing; SPA route dəyişiklikləri; storage key adları (values yox); IndexedDB DB adları/version; service worker metadata-sı.
+DOM ağacı və atributlar; menyu/düymə/link/label başlıqları; istifadəçi klikləri; form field adları; Chrome webRequest ilə brauzer səviyyəsində request lifecycle (before-request, headers, completed, error); Chrome webRequest, Fetch/XHR metodları və endpoint-ləri; request/response header adları; body field name/type sxemləri; response status/MIME/ölçü və JSON schema; WebSocket/EventSource URL-ləri; resource timing; SPA route dəyişiklikləri; storage key adları (values yox); IndexedDB DB adları/version; service worker metadata-sı.
 
 ZIP-ə eyni origin-də yüklənmiş JS/MJS/CSS/source map/WASM/font faylları raw byte-ları ilə əlavə olunur. Limit: 500 fayl, 8 MB/fayl, cəmi 100 MB.
 

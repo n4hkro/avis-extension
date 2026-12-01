@@ -1,0 +1,176 @@
+# AVIS Raw Capture — dərin texniki audit
+
+**Yoxlanmış branch bazası:** `main`, 2026-12-01 tarixli `21c8f6b25b431fab7f286600d03c0f88d41b3eb3` commit-i  
+**Bu auditdə hazırlanmış dəyişiklik:** Raw Capture 1.2.0, `fix/raw-capture-observability-v2` branch-i
+
+## 1. Əsas nəticə
+
+`raw-capture` AVIS/KARG saytının server tərəfini köçürən və ya bütün API-ləri avtomatik kəşf edən alət deyil. Bu, istifadəçinin real Chrome sessiyasında açdığı səhifələri müşahidə edən, brauzerin gördüyü client-side izləri lokal saxlayan **passiv inventar alətidir**.
+
+O, extension agentinin sonradan istifadə edə biləcəyi dörd növ bilik yaradır:
+
+1. **UI xəritəsi:** səhifə/DOM ağacı, açıq menyular, idarəetmə elementləri, etiketlər, atributlar və istifadəçi qarşılıqlı əlaqəsi.
+2. **Şəbəkə xəritəsi:** brauzerin həqiqətən göndərdiyi request-lər, HTTP metodları, endpoint şablonları, header adları, body field/type sxemləri, status və JSON response sxemləri.
+3. **Client resurs xəritəsi:** yüklənmiş JS/CSS/source map/JSON/SVG/WASM/font faylları və onların metadata-sı.
+4. **İcra konteksti:** SPA route dəyişiklikləri, frame-lər, storage açarlarının adları, IndexedDB ad/version məlumatı və service worker qeydiyyatları.
+
+Bu məlumatlar sonrakı agent üçün güclü başlanğıc bazasıdır, amma "saytdakı hər şey" demək deyil. Brauzerin heç vaxt görmədiyi endpoint, açılmamış modal, başqa istifadəçi rolunda görünən menyu və backend kodu bu yolla əldə edilə bilməz.
+
+## 2. Faylların arxitekturada rolu
+
+| Fayl | Vəzifə |
+|---|---|
+| `manifest.json` | Manifest V3 icazələri, popup və service worker qeydiyyatı. Geniş HTTPS host icazəsi yalnız optional-dır; istifadəçi başlanğıcda konkret origin verir. |
+| `popup.html` / `popup.css` | Capture idarəetmə panelinin görünüşü və status/ixrac düymələri. |
+| `popup.js` | Origin icazəsini soruşur, capture session başladır/dayandırır, content script-ləri qeydiyyata alır, IndexedDB-dən JSON/ZIP ixrac edir və session-u silir. |
+| `capture-main.js` | Səhifənin MAIN world qatında Fetch/XHR, DOM, route, resurs və UI hadisələrini müşahidə edir. |
+| `bridge.js` | MAIN world-dən gələn metadata-nı isolated extension world-ə ötürür; səhifə ilə extension runtime arasında körpüdür. |
+| `worker.js` | Session və rekordları IndexedDB-də saxlayır, Chrome `webRequest` lifecycle hadisələrini tutur, icazəli origin-dən statik asset-ləri endirir. |
+| `README.md` | Quraşdırma, capture prosesi, məxfilik və əsas limitlər. |
+
+Bu qovluğun manifest-i repo kökündəki AVIS/KARG automation extension manifest-indən ayrıdır. Raw Capture üçün Chrome-da **məhz `raw-capture/` qovluğu** ayrıca “Load unpacked” edilməlidir; repo kökü başqa extension-dur.
+
+## 3. Məlumat axını
+
+```text
+AVIS/KARG page
+   ├─ MAIN world: capture-main.js
+   │    ├─ DOM / interaction / route / resource timing
+   │    ├─ page Fetch + XHR metadata and JSON schemas
+   │    └─ window.postMessage (metadata only)
+   │
+   ├─ ISOLATED world: bridge.js
+   │    └─ chrome.runtime.sendMessage
+   │
+   └─ Chrome browser network stack
+        └─ worker.js: chrome.webRequest lifecycle
+                  │
+                  ▼
+             IndexedDB
+             ├─ sessions
+             ├─ records
+             └─ assets (binary ArrayBuffer)
+                  │
+                  ▼
+             popup.js → JSON / ZIP export
+```
+
+MAIN world kodu səhifənin JS mühitində işləyir, bridge isə extension-un isolated mühitindədir. API payload dəyərləri bridge-ə ötürülmür; page hook-ları yalnız metadata və JSON sxemi yaradır. Chrome `webRequest` axını birbaşa service worker-ə gəlir.
+
+## 4. Əhatə matrisi
+- Snapshot sayı limiti `capture-main.js` kontekstinə aiddir: hər frame-in ayrıca JS realm-ında maksimum 180 snapshot; sessiya üzrə ümumi rekord limiti isə worker-də 50,000-dir.
+
+
+| Sahə | Hazırkı əhatə | Qeyd |
+|---|---|---|
+| Səhifə/DOM | Elementlər, parent əlaqəsi, tag, təhlükəsiz atributlar, görünmə statusu, seçilmiş UI etiketləri | Limit 14,000 node/snapshot. |
+| Açıq Shadow DOM | 1.2.0 branch-də traversal əlavə edilib | Closed Shadow DOM brauzer tərəfindən açılmır. |
+| iframe | 1.2.0 branch-də eyni-origin/uyğun frame-lərə all-frames injection və parent snapshot-da frame metadata-sı əlavə edilib | İcazəsiz cross-origin frame daxilinə baxılmır. |
+| Click və form | Click, change, submit | Field dəyərləri saxlanmır. |
+| Klaviatura/focus/input | 1.2.0 branch-də focus-in/out, input metadata, Enter/Escape/Tab/arrow və digər təhlükəsiz naviqasiya düymələri | Yazılan simvollar və input dəyərləri saxlanmır. |
+| Hover/pointer | 1.2.0 branch-də interaktiv elementə pointer-enter | Hər pointer hərəkəti deyil, elementə daxilolma müşahidə edilir. |
+| Scroll | 1.2.0 branch-də debounced scroll snapshot | Virtualized/lazy content üçün faydalıdır. |
+| Fetch | Method, endpoint şablonu, query adları/tipləri, header adları, request body sxemi, response status/MIME/header adları və JSON sxemi | Request/response body dəyərləri saxlanmır. |
+| XHR | Method, endpoint, header adları, body sxemi, status və JSON response sxemi | Blob/ArrayBuffer response-larının real məzmunu oxunmur. |
+| Chrome webRequest | Before-request, before-send-headers, headers-received, completed və error | `requestId` lifecycle fazalarını birləşdirmək üçündür; 1.2.0-da tab/frame/document konteksti də əlavə olunur. |
+| WebSocket/EventSource | URL və bağlantı metadata-sı | Mesajlar/payload-lar saxlanmır. |
+| Resource Timing | Yüklənmiş resursların URL şablonu, initiator tipi, müddət və ölçülər | Cross-origin ölçülər TAO/CORS qaydalarına görə sıfır və ya natamam ola bilər. |
+| SPA route | pushState, replaceState, hashchange, popstate | Server-side routing-in bütün mümkün route-ları avtomatik siyahılanmır. |
+| Storage/runtime | localStorage/sessionStorage açar adları, IndexedDB DB adı/version, SW scope/script URL, viewport/browser məlumatı | Storage dəyərləri saxlanmır. |
+| Client faylları | İcazəli eyni-origin JS/MJS/CJS/CSS/map/JSON/SVG/WASM/font | Asset-lər ZIP-ə raw byte kimi yazılır; CDN raw faylları avtomatik daxil deyil. |
+
+## 5. 1.2.0 branch-də əlavə edilmiş düzəlişlər
+
+- **Snapshot fingerprint düzəlişi:** əvvəlki fingerprint obyektinə hər dəfə dəyişən `page.time` daxil idi; eyni DOM vəziyyəti buna görə təkrar snapshot yarada bilərdi. Hash indi vaxt və səbəb sahəsini nəzərə almır, real struktur dəyişikliklərini əsas götürür.
+- **Açıq Shadow DOM:** açıq shadow root-ların elementləri DOM traversal-a daxil edilir; shadow root-un birbaşa uşağının parent əlaqəsi host elementinə bağlanır.
+- **iframe müşahidəsi:** uyğun frame-lərə content script `allFrames` ilə tətbiq edilir; əsas sənədin snapshot-ında iframe src/title/name/sandbox və same-origin statusu saxlanır.
+- **UI hadisələrinin genişləndirilməsi:** input (dəyərsiz), focus-in/out, təhlükəsiz klaviatura naviqasiyası, pointer-enter və scroll müşahidəsi.
+- **Query parametr tipləri:** parametr dəyəri yazılmadan `empty/boolean/number/uuid/date-time/opaque/string` kimi tip təsnifatı əlavə edilib.
+- **Network konteksti:** browser-level qeydlərə tabId və request-i başladan document URL şablonu əlavə edilib; content-script qeydlərinə də tabId yazılır.
+- **Stop/Resume lifecycle:** Stop bridge vasitəsilə MAIN world hook-larını pause edir, mutation observer-i ayırır və Fetch/XHR response schema emalını dayandırır; Start eyni açıq səhifədə onları yenidən aktivləşdirir.
+- **Row key məxfiliyi:** `data-row-key` daxilindəki orta ID hissələri uzunluqdan asılı olmayaraq maskalanır; ilk (task type kimi) və son status hissəsi saxlanır.
+
+## 6. API və şəbəkə qeydlərinin düzgün şərhi
+
+Bir endpoint-in capture-da görünməsi onun bütün mümkün request variantlarının görüldüyü demək deyil. Məsələn, eyni URL üçün GET və POST, fərqli filter parametrləri, müxtəlif task statusları və fərqli istifadəçi rolları ayrı müşahidələr tələb edə bilər.
+
+JSON sxemi yalnız struktur göstəricisidir. Cari schema collector:
+- obyekt üçün maksimum 200 açarı yazır;
+- array üçün ilk 4 elementdən unikal sxemləri çıxarır;
+- dərinliyi 8 səviyyə ilə məhdudlaşdırır;
+- JSON response üçün 2 MB-dan böyük `Content-Length` olduqda schema parsing-i ötürür.
+
+Buna görə qeyri-adi array elementləri, gecikmiş/opsional sahələr və çox dərin obyektlər görünməyə bilər. Fetch-in `Request` obyektindən verilən body bəzi hallarda `init.body` kimi görünmədiyi üçün body sxemi itə bilər; bu ayrıca müşahidə boşluğu kimi nəzərə alınmalıdır. Browser-level `webRequest` lifecycle qeydləri endpoint-i sübut edə bilər, amma API response body-sini oxumur.
+
+`requestId` eyni browser request-in müxtəlif lifecycle fazalarını birləşdirmək üçündür. Fetch/XHR page-hook qeydləri ilə webRequest qeydlərinin arasında qəti, birbaşa ID əlaqəsi yoxdur; onları endpoint, method, zaman, tab və frame kontekstinə görə ehtiyatla tutuşdurmaq lazımdır.
+
+## 7. Statik asset-lər və source map-lər
+
+Eyni-origin resursların raw faylları asset URL-nin pathname uzantısı və MIME yoxlamasından sonra ZIP-ə yazılır. Mövcud limitlər:
+- maksimum 500 asset;
+- hər fayl maksimum 8 MB;
+- ümumi asset ölçüsü maksimum 100 MB;
+- JS/CSS daxilində tapılan sourceMappingURL-lərdən bir fayl üçün maksimum 8 source map linki izlənir.
+
+Bunlar backend kodu deyil, brauzerə verilən client-side artefaktlardır. Bundle-lar minified ola, source map-lər isə orijinal modul adları və daxili arxitektura göstərə bilər. JSON fayllar da bəzən konfiqurasiya və ya istifadəçiyə aid məlumat saxlaya bilər; ZIP-i paylaşmazdan əvvəl yoxlamaq vacibdir.
+
+## 8. Nəyi əldə etmək mümkün deyil və niyə
+
+- Backend-in source code-u, verilənlər bazası, server-side controller/route siyahısı və daxili servis çağırışları.
+- İstifadəçinin heç vaxt açmadığı səhifə, menyu, modal, tab, dropdown və ya permission-gated UI.
+- Heç vaxt baş verməmiş API çağırışı və həmin çağırışın response sxemi.
+- Closed Shadow DOM, icazəsiz cross-origin iframe DOM-u və icazə verilməmiş CDN resurslarının raw məzmunu.
+- WebSocket/EventSource mesaj məzmunu, API response body məzmunu, sənədlər/qoşmaların binary-si.
+- Inline script source text və canvas/WebGL-də yalnız piksel kimi çəkilmiş məzmun.
+- Başqa işçi/rol/şöbə hesabında görünən UI və API hüquqları; bunu yalnız həmin rola qanuni giriş olan ayrıca sessiyada yoxlamaq mümkündür.
+
+Bu sərhədlər alətin səhvi deyil: browser capture yalnız brauzerin icazə ilə müşahidə etdiyi məlumatı görə bilər.
+
+## 9. AVIS/KARG üçün tövsiyə olunan capture marşrutu
+
+Capture sessiyasında eyni origin-də aşağıdakı ardıcıllıqla gəz:
+
+1. **Başlanğıc və naviqasiya:** girişdən sonra görünən ana səhifə; hər sol menyu; hər submenu; breadcrumb və tab-lar.
+2. **Hər əsas səhifə:** ilk görünüş, yuxarı/orta/aşağı hissələr, sticky header/sidebar, scroll ilə açılan hissələr.
+3. **Cədvəllər:** hər filter paneli, axtarış, sıralama, page size və pagination; ən azı bir neçə səhifə; boş nəticə və nəticəli vəziyyət.
+4. **Formlar:** yalnız təhlükəsiz/sınaq məlumatı ilə field-lərə focus, input, select, checkbox/radio, validation və submit-dən əvvəlki görünüş. Real məlumat dəyərləri ixraca yazılmır, amma canlı sistemdə state dəyişdirən submit etmə.
+5. **Menyular və modallar:** hər dropdown, context menu, accordion, tooltip, modal və tab; klaviatura ilə Enter/Escape/Arrow/Tab davranışı.
+6. **Sənəd/qoşma baxışı:** yalnız təşkilat qaydasına uyğun, read-only baxış; sənədin binary məzmununu toplamaq bu alətin məqsədi deyil.
+7. **Fərqli task/status növləri:** siyahıda görünən hər task type və status üçün ən azı bir nümunə; permission fərqləri varsa yalnız qanuni səlahiyyətli hesabla ayrıca sessiya.
+8. **İxrac:** capture-ı dayandır, JSON və ZIP-i endir, JSON-da qeydlərin sayını və ZIP-də asset-ləri yoxla. İxracı yoxlamadan session-u silmə.
+
+Düymələri inventory naminə kor-koranə basma. Təsdiq, imzalama, göndərmə, qeydiyyat, silmə, yönləndirmə və status dəyişdirən əməliyyatları yalnız ayrıca test mühitində, səlahiyyət və təsdiqlə yoxlamaq lazımdır.
+
+## 10. Sonradan agent yazmaq üçün export-dan istifadə qaydası
+
+Agent üçün inventarı belə normallaşdırmaq məqsədəuyğundur:
+
+- **Pages:** `origin + path + queryKeys` əsasında səhifə/route qrupları; hər snapshot üçün `reason`, frameId və DOM node-ları.
+- **Controls:** `tag + role + data-testid + id/name + aria-*` əsasında element identifikasiyası; label və parent chain köməkçi siqnal olsun. Təkcə görünən text-ə bağlanma.
+- **Actions:** click/focus/input/keyboard/pointer/scroll qeydlərini sonrakı snapshot və route dəyişiklikləri ilə zaman ardıcıllığında bağla.
+- **Endpoints:** `origin + path + method` əsas açar; queryParamTypes, request body schema, response status/schema və browser requestId fazalarını əlavə et.
+- **Assets:** ZIP-dəki faylları URL ilə uyğunlaşdır; bundle daxilində API path, route, task enum, UI label və feature flag axtar.
+- **Confidence:** hər faktı `observed`, `inferred` və ya `unknown` kimi işarələ. Bir dəfə görünən endpoint-i universal qayda kimi qəbul etmə.
+
+Agent yalnız capture-dan çıxan müşahidə olunmuş selector və API davranışına əsaslanmalı; unknown sahələr üçün fərziyyə ilə POST/PUT/DELETE yaratmamalıdır.
+
+## 11. İş cihazında yoxlama checklist-i
+
+- [ ] Extension yalnız `raw-capture/` qovluğundan yüklənib.
+- [ ] Start zamanı yalnız portalın HTTPS origin icazəsi verilib.
+- [ ] İlkin snapshot yazılıb; eyni səhifə dəyişmədən saxlananda timestamp fərqinə görə duplicate snapshot yaranmır.
+- [ ] Sol menyu, dropdown, modal, tab və accordion açıldıqda yeni DOM snapshot görünür.
+- [ ] Scroll və lazy-load sonrası yeni snapshot/route/resource qeydi yaranır.
+- [ ] Açıq Shadow DOM olan komponent varsa onun uşaqları görünür.
+- [ ] Eyni-origin iframe varsa frame metadata-sı və frameId-li qeydlər görünür.
+- [ ] Input testində heç bir real dəyər export-a düşmür; yalnız field metadata və hadisə tipi görünür.
+- [ ] GET və təhlükəsiz read-only sorğular üçün Fetch/XHR və webRequest qeydləri yaranır.
+- [ ] Query parametr adları və tipləri görünür, query dəyərləri görünmür.
+- [ ] Eyni requestId üzrə browser lifecycle fazaları tutuşdurula bilir.
+- [ ] ZIP-də endirilmiş eyni-origin client bundle-lar mövcuddur; asset limitləri səbəbindən skip varsa metadata-da qeyd edilir.
+- [ ] Stop-dan sonra yeni rekord əlavə edilmir; JSON/ZIP ixrac açılır.
+- [ ] Export yoxlanandan sonra session silinib yeni sessiya başlada bilir.
+
+## 12. Yekun qiymətləndirmə
+
+Raw Capture 1.2.0 bu repo üçün daha faydalı **client-side reverse-engineering inventory** yaradır. Ən vacib qalan iş texniki koddan çox capture keyfiyyətidir: bütün route-ları, menyuları, filtrləri, state-ləri və səlahiyyət fərqlərini həqiqi portal sessiyasında sistemli gəzmək və export-u yoxlamaq. Bu audit statik kod baxışıdır; AVIS/KARG canlı mühitində Chrome ilə runtime sınağı aparılmayıb.

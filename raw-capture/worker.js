@@ -4,7 +4,7 @@ function openDb(){return new Promise((ok,no)=>{const r=indexedDB.open(DB,VERSION
 const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);}),done=t=>new Promise((ok,no)=>{t.oncomplete=ok;t.onerror=()=>no(t.error);t.onabort=()=>no(t.error);});
 const state=async()=>(await chrome.storage.local.get("capState")).capState||null,save=async s=>chrome.storage.local.set({capState:s});
 function redact(p){return String(p||"").replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/ig,"{uuid}").replace(/\b[0-9]{7,}\b/g,"{number}").replace(/\b[A-Za-z0-9_-]{18,}\b/g,"{opaque-id}");}
-async function record(data,sender){const s=await state();if(!s?.active)return {ignored:true};let o="";try{o=new URL(sender.url).origin;}catch{}if(o!==s.origin)return {ignored:true};const d=await openDb();try{const t=d.transaction("records","readonly"),n=await req(t.objectStore("records").index("sessionId").count(s.sid));if(n>=MAX_RECORDS)return {limit:"records"};const w=d.transaction("records","readwrite");w.objectStore("records").add({sessionId:s.sid,time:new Date().toISOString(),frameId:sender.frameId??null,page:o+redact(new URL(sender.url).pathname),data});await done(w);s.records=n+1;await save(s);return {ok:true};}finally{d.close();}}
+async function record(data,sender){const s=await state();if(!s?.active)return {ignored:true};let o="";try{o=new URL(sender.url).origin;}catch{}if(o!==s.origin)return {ignored:true};const d=await openDb();try{const t=d.transaction("records","readonly"),n=await req(t.objectStore("records").index("sessionId").count(s.sid));if(n>=MAX_RECORDS)return {limit:"records"};const w=d.transaction("records","readwrite");w.objectStore("records").add({sessionId:s.sid,time:new Date().toISOString(),frameId:sender.frameId??null,tabId:sender.tab?.id??null,page:o+redact(new URL(sender.url).pathname),data});await done(w);s.records=n+1;await save(s);return {ok:true};}finally{d.close();}}
 function assetUrl(raw,origin){try{const u=new URL(raw,origin);if(u.origin!==origin)return null;const p=u.pathname;if(p.includes("/api/")||p.includes("file-storage")||p.includes("/download/")||p.includes("/attachment"))return null;if(!/\.(?:m?js|cjs|css|map|json|svg|wasm|woff2?|ttf|otf|eot)$/i.test(p))return null;u.search="";u.hash="";return u.href;}catch{return null;}}
 async function asset(raw){const s=await state();if(!s?.active)return {ignored:true};const url=assetUrl(raw,s.origin);if(!url)return {skip:"not-static"};const id=s.sid+"|"+url,d=await openDb();try{const ex=d.transaction("assets","readonly");if(await req(ex.objectStore("assets").get(id)))return {duplicate:true};const ct=d.transaction("assets","readonly"),n=await req(ct.objectStore("assets").index("sessionId").count(s.sid));if(n>=MAX_ASSETS||(s.bytes||0)>=TOTAL_LIMIT)return {limit:true};const r=await fetch(url,{credentials:"include",cache:"force-cache"});if(!r.ok)return {status:r.status};if((r.headers.get("content-disposition")||"").toLowerCase().includes("attachment"))return {skip:"attachment"};const mime=(r.headers.get("content-type")||"").split(";")[0].trim().toLowerCase();if(!/javascript|ecmascript|text\/css|application\/json|image\/svg\+xml|font\/|application\/font|application\/wasm|x-font/i.test(mime))return {skip:"mime",mime};const size=Number(r.headers.get("content-length")||0);if(size>FILE_LIMIT)return {skip:"file-limit"};const data=await r.arrayBuffer();if(!data.byteLength||data.byteLength>FILE_LIMIT||(s.bytes||0)+data.byteLength>TOTAL_LIMIT)return {skip:"size-limit"};const u=new URL(url),path=(u.hostname+"/"+u.pathname.split("/").filter(Boolean).join("/")).replace(/[^a-zA-Z0-9._/-]/g,"_").slice(0,220);const w=d.transaction("assets","readwrite");w.objectStore("assets").add({id,sessionId:s.sid,url:u.origin+redact(u.pathname),filePath:path,mime,bytes:data.byteLength,time:new Date().toISOString(),data});await done(w);s.assets=(s.assets||0)+1;s.bytes=(s.bytes||0)+data.byteLength;await save(s);if(/javascript|ecmascript|text\/css/.test(mime)){const text=new TextDecoder().decode(data);for(const m of [...text.matchAll(/sourceMappingURL=([^\s*]+)/g)].slice(0,8)){try{const map=new URL(m[1],url);if(map.origin===s.origin&&map.pathname.endsWith(".map"))asset(map.href).catch(()=>{});}catch{}}}return {ok:true,bytes:data.byteLength,mime};}catch(e){return {error:String(e?.message||e)};}finally{d.close();}}
 async function handle(m,sender){if(m?.type==="START"){const previous=await state();if(previous?.sid)throw Error("Əvvəlki capture sessiyasını əvvəlcə JSON/ZIP ixrac et və ya sil.");const origin=String(m.origin||""),u=new URL(origin);if(u.protocol!=="https:"||u.origin!==origin)throw Error("HTTPS origin tələb olunur.");const s={active:true,sid:"avis-"+Date.now()+"-"+crypto.randomUUID(),origin,startedAt:new Date().toISOString(),records:0,assets:0,bytes:0};const d=await openDb();try{const t=d.transaction("sessions","readwrite");t.objectStore("sessions").put({id:s.sid,...s,completedAt:null});await done(t);}finally{d.close();}await save(s);return {ok:true,state:s};}
@@ -32,13 +32,28 @@ try{await chrome.scripting.unregisterContentScripts({ids:IDS});}catch{}
 // Passive browser-level network events. Only event metadata and field names
 // are persisted; request/response values, cookies and authorization values
 // are intentionally never stored. No blocking or request modification.
+function queryType(v) {
+  if (v === "") return "empty";
+  if (/^(?:true|false)$/i.test(v)) return "boolean";
+  if (/^-?\d+(?:\.\d+)?$/.test(v)) return "number";
+  if (/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(v)) return "uuid";
+  if (/^\d{4}-\d{2}-\d{2}(?:t\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:z|[+-]\d{2}:?\d{2})?)?$/i.test(v)) return "date-time";
+  if (/^[A-Za-z0-9_-]{18,}$/.test(v)) return "opaque";
+  return "string";
+}
+
 function requestDescriptor(raw) {
   try {
     const u = new URL(raw);
+    const types = {};
+    for (const [key, value] of u.searchParams.entries()) {
+      (types[key] || (types[key] = new Set())).add(queryType(value));
+    }
     return {
       origin: u.origin,
       path: redact(u.pathname),
       queryKeys: [...new Set([...u.searchParams.keys()])],
+      queryParamTypes: Object.fromEntries(Object.entries(types).map(([key, values]) => [key, [...values]])),
       hasQuery: Boolean(u.search)
     };
   } catch {
@@ -80,6 +95,8 @@ async function saveWebRequestEvent(details, phase) {
     resourceType: details.type || null,
     url: requestUrl,
     initiatorOrigin,
+    documentUrl: details.documentUrl ? requestDescriptor(details.documentUrl) : null,
+    tabId: Number.isInteger(details.tabId) ? details.tabId : null,
     frameId: Number.isInteger(details.frameId) ? details.frameId : null,
     parentFrameId: Number.isInteger(details.parentFrameId) ? details.parentFrameId : null,
     timestamp: Number.isFinite(details.timeStamp)

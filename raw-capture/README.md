@@ -17,9 +17,10 @@ Chrome Manifest V3 extension. Portalda analiz və avtomatlaşdırma aparmır; AV
 ## Toplanan məlumat
 
 - DOM node ağacı, parent-child əlaqələri, görünmə statusu, təhlükəsiz atributlar, test ID-lər və interaktiv UI etiketləri.
-- Menyu, düymə, link, tab, checkbox, radio, select və form nəzarətlərinə click/change hadisələri.
+- Menyu, düymə, link, tab və form nəzarətlərinə click/change/submit, input (dəyərsiz), focus in/out, təhlükəsiz klaviatura naviqasiyası, pointer-enter və scroll hadisələri.
+- Açıq Shadow DOM ağacları və eyni-origin iframe sənədləri ayrıca frame qeydləri ilə müşahidə olunur; iframe URL-ləri və çərçivə metadata-sı snapshot-a daxil edilir.
 - Form adları və field metadata-sı; daxil edilən dəyərlər saxlanmır.
-- Fetch/XHR metodları, URL origin/path şablonları, query parametr adları, header adları, body field adları və JSON request/response key/type sxemləri.
+- Fetch/XHR metodları, URL origin/path şablonları, query parametr adları və dəyərsiz inferred tipləri, header adları, body field adları və JSON request/response key/type sxemləri.
 - Chrome `webRequest` lifecycle hadisələri: before-request, headers, completed və error; requestId eyni sorğunun mərhələlərini əlaqələndirməyə kömək edir.
 - WebSocket/EventSource URL metadata-sı; mesaj payload-ları saxlanmır.
 - SPA route dəyişiklikləri (pushState, replaceState, hashchange, popstate), Resource Timing, script/style siyahıları, storage key adları, IndexedDB DB ad/version və service worker metadata-sı.
@@ -33,17 +34,17 @@ Bu alət saytın bütün mümkün vəziyyətlərini özü kəşf etmir. Tam inve
 
 JWT, Authorization/Cookie dəyərləri, storage values, input values, request/response body dəyərləri, API response body-ləri, sənəd/qoşma binary-ləri və inline script mətnləri saxlanmır. JSON payload-ları yalnız key/type schema kimi yazılır. Uzun UUID, rəqəm və opaque ID-lər URL path-lərdə maskalanır. Bununla belə, görünən menyu/düymə/link etiketləri və bəzi HTML atributları saxlanır; orada əməkdaş, istifadəçi və ya vergi ödəyici adı ola bilər. Export-u başqa yerə göndərməzdən əvvəl yoxla və mümkün olduqda sınaq məlumatlarından istifadə et. ZIP-dəki raw JS/source map/JSON faylları da daxili endpoint və konfiqurasiya adlarını göstərə bilər; onları ictimai yerə paylaşma.
 
-Extension heç bir düyməni avtomatik klikləmir, state dəyişdirən API çağırmır və request-ləri bloklamır/dəyişdirmir. Statik faylları ZIP-ə daxil etmək üçün eyni origin-dən ayrıca GET edir; session yalnız HTTPS origin ilə işləyir.
+Extension heç bir düyməni avtomatik klikləmir, state dəyişdirən API çağırmır və request-ləri bloklamır/dəyişdirmir. **Dayandır** page hook-larını və MutationObserver-i pause edir; eyni açıq səhifədə sonradan yenidən başlama mümkündür. Statik faylları ZIP-ə daxil etmək üçün eyni origin-dən ayrıca GET edir; session yalnız HTTPS origin ilə işləyir.
 
 ## Limitlər — tam sayt dump-ı deyil
 
 - Backend source code, verilənlər bazası, server-side route-lar və çağırılmamış endpoint-lər brauzerdən əldə edilmir.
-- DOM traversal cari document ilə məhdudlaşır; iframe-lərin daxili DOM-u və Shadow DOM ağacları ayrıca gəzilmir. Bu sahələrdəki UI elementləri natamam qala bilər.
+- Yalnız açıq Shadow DOM və capture origin-i ilə uyğun gələn/host icazəsi olan iframe-lər gəzilir. Closed Shadow DOM və icazəsiz cross-origin iframe-lərin daxili UI-sı əldə edilmir.
 - Açılmamış route, submenu, modal və ya istifadə olunmamış UI vəziyyəti inventarda olmayacaq.
 - Eyni-origin statik fayllar endirilir. Başqa origin/CDN resursları metadata-da görünə bilər, amma raw faylları avtomatik götürülmür.
 - WebSocket/EventSource mesajları və API response body-ləri saxlanmır.
 - Yalnız cari capture sessiyası popup-dan ixrac olunur; əvvəlki sessiyanı itirməmək üçün yeni sessiya köhnəsi ixrac/silinənədək bloklanır.
-- DOM snapshot limiti 14,000 node, sessiya snapshot limiti 180, rekord limiti 50,000, asset limiti 500, hər asset limiti 8 MB, ümumi asset limiti 100 MB-dır.
+- DOM snapshot limiti 14,000 node, hər səhifə/frame üçün maksimum 180 snapshot, sessiya üzrə 50,000 rekord, 500 asset, hər asset üçün 8 MB və ümumilikdə 100 MB-dır.
 - Chrome host icazələri yalnız istifadəçinin icazə verdiyi portal origin-i əhatə edir. Başqa origin-lər üçün ayrıca icazə/implementasiya tələb olunur.
 
 ## İxrac

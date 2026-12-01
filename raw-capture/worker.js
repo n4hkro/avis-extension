@@ -12,3 +12,117 @@ if(m?.type==="STOP"){const s=await state();if(!s)return {ok:true};s.active=false
 if(m?.type==="STATE")return {state:await state()};if(m?.type==="RECORD")return record(m.data,sender);if(m?.type==="ASSETS"){const out=[];for(const u of (m.urls||[]).slice(0,100))out.push(await asset(u));return {ok:true,out};}return {ignored:true};}
 chrome.runtime.onMessage.addListener((m,s,reply)=>{handle(m,s).then(reply).catch(e=>reply({ok:false,error:String(e?.message||e)}));return true;});
 chrome.runtime.onStartup.addListener(async()=>{const s=await state();if(s?.active){s.active=false;s.completedAt=new Date().toISOString();await save(s);}try{await chrome.scripting.unregisterContentScripts({ids:IDS});}catch{}});
+
+
+// Passive browser-level network events. Only event metadata and field names
+// are persisted; request/response values, cookies and authorization values
+// are intentionally never stored. No blocking or request modification.
+function requestDescriptor(raw) {
+  try {
+    const u = new URL(raw);
+    return {
+      origin: u.origin,
+      path: redact(u.pathname),
+      queryKeys: [...new Set([...u.searchParams.keys()])],
+      hasQuery: Boolean(u.search)
+    };
+  } catch {
+    return null;
+  }
+}
+
+function requestBodyDescriptor(body) {
+  if (!body) return null;
+  const formKeys = body.formData ? Object.keys(body.formData) : [];
+  const rawBytes = Array.isArray(body.raw)
+    ? body.raw.reduce((total, part) => total + (part?.bytes?.byteLength || 0), 0)
+    : 0;
+  return {
+    error: body.error || null,
+    formFieldNames: formKeys,
+    rawPartCount: Array.isArray(body.raw) ? body.raw.length : 0,
+    rawByteLength: rawBytes,
+    valuesOmitted: true
+  };
+}
+
+async function saveWebRequestEvent(details, phase) {
+  const s = await state();
+  if (!s?.active) return;
+  const requestUrl = requestDescriptor(details.url);
+  if (!requestUrl) return;
+
+  let initiatorOrigin = null;
+  try { initiatorOrigin = details.initiator ? new URL(details.initiator).origin : null; } catch {}
+  if (requestUrl.origin !== s.origin && initiatorOrigin !== s.origin) return;
+
+  const record = {
+    kind: "browser-network-event",
+    source: "chrome.webRequest",
+    phase,
+    requestId: details.requestId || null,
+    method: details.method || null,
+    resourceType: details.type || null,
+    url: requestUrl,
+    initiatorOrigin,
+    frameId: Number.isInteger(details.frameId) ? details.frameId : null,
+    parentFrameId: Number.isInteger(details.parentFrameId) ? details.parentFrameId : null,
+    timestamp: Number.isFinite(details.timeStamp)
+      ? new Date(details.timeStamp).toISOString()
+      : new Date().toISOString()
+  };
+
+  if (details.requestBody) {
+    record.requestBody = requestBodyDescriptor(details.requestBody);
+  }
+  if (Array.isArray(details.requestHeaders)) {
+    record.requestHeaderNames = [...new Set(details.requestHeaders.map(x => x.name).filter(Boolean))];
+  }
+  if (Array.isArray(details.responseHeaders)) {
+    record.responseHeaderNames = [...new Set(details.responseHeaders.map(x => x.name).filter(Boolean))];
+    const contentType = details.responseHeaders.find(x => x.name?.toLowerCase() === "content-type");
+    const contentLength = details.responseHeaders.find(x => x.name?.toLowerCase() === "content-length");
+    record.contentType = contentType?.value || null;
+    record.contentLength = contentLength?.value || null;
+  }
+  if (Number.isInteger(details.statusCode)) record.statusCode = details.statusCode;
+  if (details.statusLine) record.statusLine = details.statusLine;
+  if (details.error) record.error = details.error;
+  if (typeof details.fromCache === "boolean") record.fromCache = details.fromCache;
+
+  const db = await openDb();
+  try {
+    const readTx = db.transaction("records", "readonly");
+    const count = await req(readTx.objectStore("records").index("sessionId").count(s.sid));
+    if (count >= MAX_RECORDS) return;
+    const writeTx = db.transaction("records", "readwrite");
+    writeTx.objectStore("records").add({
+      sessionId: s.sid,
+      time: new Date().toISOString(),
+      page: initiatorOrigin || requestUrl.origin,
+      data: record
+    });
+    await done(writeTx);
+    s.records = count + 1;
+    await save(s);
+  } finally {
+    db.close();
+  }
+}
+
+function addPassiveWebRequestListener(event, phase, extraInfo = []) {
+  if (!chrome.webRequest?.[event]) return;
+  chrome.webRequest[event].addListener(
+    details => {
+      saveWebRequestEvent(details, phase).catch(() => {});
+    },
+    { urls: ["https://*/*"] },
+    extraInfo
+  );
+}
+
+addPassiveWebRequestListener("onBeforeRequest", "before-request", ["requestBody"]);
+addPassiveWebRequestListener("onBeforeSendHeaders", "before-send-headers", ["requestHeaders"]);
+addPassiveWebRequestListener("onHeadersReceived", "headers-received", ["responseHeaders"]);
+addPassiveWebRequestListener("onCompleted", "completed");
+addPassiveWebRequestListener("onErrorOccurred", "error");

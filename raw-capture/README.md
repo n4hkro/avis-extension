@@ -22,11 +22,12 @@ Texniki təhvil və export sxemi: [AGENT-HANDOFF.md](AGENT-HANDOFF.md). Kod bax�
 - Menyu, düymə, link, tab və form nəzarətlərinə click/change/submit, input (dəyərsiz), focus in/out, təhlükəsiz klaviatura naviqasiyası, pointer-enter və scroll hadisələri.
 - Açıq Shadow DOM ağacları və eyni-origin iframe sənədləri ayrıca frame qeydləri ilə müşahidə olunur; iframe URL-ləri və çərçivə metadata-sı snapshot-a daxil edilir.
 - Form adları və field metadata-sı; daxil edilən dəyərlər saxlanmır.
-- Fetch/XHR metodları, URL origin/path şablonları, query parametr adları və dəyərsiz inferred tipləri, header adları, body field adları və JSON request/response key/type sxemləri.
-- Chrome `webRequest` lifecycle hadisələri: before-request, headers, completed və error; requestId eyni sorğunun mərhələlərini əlaqələndirməyə kömək edir.
+- Fetch/XHR metodları, URL origin/path şablonları, query parametr adları və dəyərsiz inferred tipləri, header adları, body field adları və JSON request/response key/type sxemləri. Fetch `Request` obyektinin içindəki JSON və URL-encoded body üçün də məhdud ölçüdə sxem çıxarılır; body dəyərləri saxlanmır.
+- `navigator.sendBeacon` çağırışları üçün URL, POST metodu və dəyərsiz body descriptor-u.
+- Chrome `webRequest` lifecycle hadisələri: before-request, before-send-headers, headers-received, completed və error; requestId eyni sorğunun mərhələlərini əlaqələndirməyə kömək edir. Başqa API hostunun browser-level hadisələri üçün həmin dəqiq HTTPS origin ayrıca icazələndirilməlidir.
 - WebSocket/EventSource URL metadata-sı; mesaj payload-ları saxlanmır.
 - SPA route dəyişiklikləri (pushState, replaceState, hashchange, popstate), Resource Timing, script/style siyahıları, storage key adları, IndexedDB DB ad/version və service worker metadata-sı.
-- Eyni origin-dən yüklənmiş JS/MJS/CSS/source map/JSON/SVG/WASM/font resurslarının raw byte-ları ZIP-ə daxil edilir.
+- Portal origin-i və istifadəçinin ayrıca icazə verdiyi HTTPS API/CDN origin-lərindən yüklənmiş JS/MJS/CSS/source map/JSON/SVG/WASM/font resurslarının raw byte-ları ZIP-ə daxil edilir. Əsas portal origin-i üçün credentials istifadə oluna bilər; əlavə host-lara credentials göndərilmir. Hər fayl 8 MB, bütün asset-lər birlikdə 100 MB limitində stream ilə oxunur.
 
 ## Capture zamanı edilməli olanlar
 
@@ -36,7 +37,7 @@ Bu alət saytın bütün mümkün vəziyyətlərini özü kəşf etmir. Tam inve
 
 JWT, Authorization/Cookie dəyərləri, storage values, input values, request/response body dəyərləri, API response body-ləri, sənəd/qoşma binary-ləri və inline script mətnləri saxlanmır. JSON payload-ları yalnız key/type schema kimi yazılır. Uzun UUID, rəqəm və opaque ID-lər URL path-lərdə maskalanır. Bununla belə, görünən menyu/düymə/link etiketləri və bəzi HTML atributları saxlanır; orada əməkdaş, istifadəçi və ya vergi ödəyici adı ola bilər. Export-u başqa yerə göndərməzdən əvvəl yoxla və mümkün olduqda sınaq məlumatlarından istifadə et. ZIP-dəki raw JS/source map/JSON faylları da daxili endpoint və konfiqurasiya adlarını göstərə bilər; onları ictimai yerə paylaşma.
 
-Extension heç bir düyməni avtomatik klikləmir, state dəyişdirən API çağırmır və request-ləri bloklamır/dəyişdirmir. **Dayandır** worker-də sessiyanı inactive edir və main frame üçün page hook pause mesajı göndərir; allFrames child-frame hook-larının hamısının dayandığına zəmanət yoxdur. Hazırkı popup mövcud session id olduqda Start düyməsini deaktiv etdiyindən UI üzərindən Resume dəstəklənmir. Statik faylları ZIP-ə daxil etmək üçün eyni origin-dən credentials ilə ayrıca GET edir; session yalnız HTTPS origin ilə işləyir.
+Extension heç bir düyməni avtomatik klikləmir, state dəyişdirən API çağırmır və request-ləri bloklamır/dəyişdirmir. Sessiya başlanğıc tab ID-sini saxlayır; **Dayandır** və manual snapshot əmrləri həmin tab-ın uyğun frame-lərinə göndərilir. Mövcud sessiya Start düyməsini bağladığı üçün davam etdirmək əvəzinə export/silmə və yeni sessiya istifadə olunur. Əlavə API/CDN origin-i popup-dan yalnız dəqiq HTTPS host kimi, istifadəçinin kliklə verdiyi icazə ilə əlavə edilə bilər; wildcard host icazəsi soruşulmur. Xarici host-un raw statik faylları yalnız icazədən sonra götürülür və həmin host-a portal cookie-ləri göndərilmir.
 
 ## Limitlər — tam sayt dump-ı deyil
 
@@ -47,7 +48,7 @@ Extension heç bir düyməni avtomatik klikləmir, state dəyişdirən API çağ
 - WebSocket/EventSource mesajları və API response body-ləri saxlanmır.
 - Yalnız cari capture sessiyası popup-dan ixrac olunur; əvvəlki sessiyanı itirməmək üçün yeni sessiya köhnəsi ixrac/silinənədək bloklanır.
 - DOM snapshot limiti 14,000 node, hər səhifə/frame üçün maksimum 180 snapshot, sessiya üzrə 50,000 rekord, 500 asset, hər asset üçün 8 MB və ümumilikdə 100 MB-dır.
-- Chrome host icazələri yalnız istifadəçinin icazə verdiyi portal origin-i əhatə edir. Başqa origin-lər üçün ayrıca icazə/implementasiya tələb olunur.
+- Chrome host icazələri başlanğıcda yalnız istifadəçinin verdiyi portal origin-ini əhatə edir. Başqa API/CDN origin-ləri üçün popup-dakı sahəyə dəqiq `https://host` yazıb ayrıca icazə vermək lazımdır. Artıq yüklənmiş xarici resursları yenidən müşahidə etmək üçün səhifəni refresh et və həmin səhifəni yenidən gəz.
 
 ## İxrac
 

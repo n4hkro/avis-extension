@@ -87,6 +87,7 @@ MAIN world kodu səhifənin JS mühitində işləyir, bridge isə extension-un i
 - **UI hadisələrinin genişləndirilməsi:** input (dəyərsiz), focus-in/out, təhlükəsiz klaviatura naviqasiyası, pointer-enter və scroll müşahidəsi.
 - **Query parametr tipləri:** parametr dəyəri yazılmadan `empty/boolean/number/uuid/date-time/opaque/string` kimi tip təsnifatı əlavə edilib.
 - **Network konteksti:** browser-level qeydlərə tabId və request-i başladan document URL şablonu əlavə edilib; content-script qeydlərinə də tabId yazılır.
+- **Stop/Resume lifecycle:** Stop bridge vasitəsilə MAIN world hook-larını pause edir, mutation observer-i ayırır və Fetch/XHR response schema emalını dayandırır; Start eyni açıq səhifədə onları yenidən aktivləşdirir.
 - **Row key məxfiliyi:** `data-row-key` daxilindəki orta ID hissələri uzunluqdan asılı olmayaraq maskalanır; ilk (task type kimi) və son status hissəsi saxlanır.
 
 ## 6. API və şəbəkə qeydlərinin düzgün şərhi

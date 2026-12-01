@@ -44,7 +44,7 @@ Extension heç bir düyməni avtomatik klikləmir, state dəyişdirən API çağ
 - Eyni-origin statik fayllar endirilir. Başqa origin/CDN resursları metadata-da görünə bilər, amma raw faylları avtomatik götürülmür.
 - WebSocket/EventSource mesajları və API response body-ləri saxlanmır.
 - Yalnız cari capture sessiyası popup-dan ixrac olunur; əvvəlki sessiyanı itirməmək üçün yeni sessiya köhnəsi ixrac/silinənədək bloklanır.
-- DOM snapshot limiti 14,000 node, sessiya snapshot limiti 180, rekord limiti 50,000, asset limiti 500, hər asset limiti 8 MB, ümumi asset limiti 100 MB-dır.
+- DOM snapshot limiti 14,000 node, hər səhifə/frame üçün maksimum 180 snapshot, sessiya üzrə 50,000 rekord, 500 asset, hər asset üçün 8 MB və ümumilikdə 100 MB-dır.
 - Chrome host icazələri yalnız istifadəçinin icazə verdiyi portal origin-i əhatə edir. Başqa origin-lər üçün ayrıca icazə/implementasiya tələb olunur.
 
 ## İxrac

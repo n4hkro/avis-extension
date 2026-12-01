@@ -6,7 +6,7 @@ Texniki təhvil və export sxemi: [AGENT-HANDOFF.md](AGENT-HANDOFF.md). Kod bax�
 
 ## Quraşdırma
 
-**Versiya:** 1.3.0 (hardening branch-də; canlı portal sınağı hələ tələb olunur).
+**Versiya:** 1.4.0 (statik kod yoxlaması tamamlanıb; canlı portal sınağı hələ tələb olunur).
 
 1. Reponu endir.
 2. Chrome-da `chrome://extensions` → Developer mode → Load unpacked.
@@ -20,15 +20,15 @@ Texniki təhvil və export sxemi: [AGENT-HANDOFF.md](AGENT-HANDOFF.md). Kod bax�
 
 ## Toplanan məlumat
 
-- DOM node ağacı, parent-child əlaqələri, görünmə statusu, təhlükəsiz atributlar, test ID-lər və interaktiv UI etiketləri.
+- DOM node ağacı, parent-child əlaqələri, görünmə statusu, təhlükəsiz atributlar, test ID-lər və interaktiv UI etiketləri; HTML table/ARIA grid başlıqları ayrıca metadata kimi.
 - Menyu, düymə, link, tab və form nəzarətlərinə click/change/submit, input (dəyərsiz), focus in/out, təhlükəsiz klaviatura naviqasiyası, pointer-enter və scroll hadisələri.
 - Açıq Shadow DOM ağacları və eyni-origin iframe sənədləri ayrıca frame qeydləri ilə müşahidə olunur; iframe URL-ləri və çərçivə metadata-sı snapshot-a daxil edilir.
 - Form adları və field metadata-sı; daxil edilən dəyərlər saxlanmır.
 - Fetch/XHR metodları, URL origin/path şablonları, query parametr adları və dəyərsiz inferred tipləri, header adları, body field adları və JSON request/response key/type sxemləri. Fetch `Request` obyektinin içindəki JSON və URL-encoded body üçün də məhdud ölçüdə sxem çıxarılır; body dəyərləri saxlanmır.
 - `navigator.sendBeacon` çağırışları üçün URL, POST metodu və dəyərsiz body descriptor-u.
-- Chrome `webRequest` lifecycle hadisələri: before-request, before-send-headers, headers-received, completed və error; requestId eyni sorğunun mərhələlərini əlaqələndirməyə kömək edir. Başqa API hostunun browser-level hadisələri üçün həmin dəqiq HTTPS origin ayrıca icazələndirilməlidir.
+- Chrome `webRequest` lifecycle hadisələri: before-request, before-send-headers, headers-received, completed və error; requestId eyni sorğunun mərhələlərini əlaqələndirməyə kömək edir. Raw JSON request body 2 MB limitində parse edilə bilirsə, yalnız key/type sxemi saxlanır. Başqa API hostunun browser-level hadisələri üçün həmin dəqiq HTTPS origin ayrıca icazələndirilməlidir.
 - WebSocket/EventSource URL metadata-sı; mesaj payload-ları saxlanmır.
-- SPA route dəyişiklikləri (pushState, replaceState, hashchange, popstate), Resource Timing, script/style siyahıları, storage key adları, IndexedDB DB ad/version və service worker metadata-sı.
+- SPA route dəyişiklikləri (pushState, replaceState, hashchange, popstate), route query parametr adları/tipləri, Resource Timing, script/style siyahıları, storage key adları, IndexedDB DB ad/version və service worker metadata-sı.
 - Portal origin-i və istifadəçinin ayrıca icazə verdiyi HTTPS API/CDN origin-lərindən yüklənmiş JS/MJS/CSS/source map/JSON/SVG/WASM/font resurslarının raw byte-ları ZIP-ə daxil edilir. Əsas portal origin-i üçün credentials istifadə oluna bilər; əlavə host-lara credentials göndərilmir. Hər fayl 8 MB, bütün asset-lər birlikdə 100 MB limitində stream ilə oxunur.
 
 ## Capture zamanı edilməli olanlar
@@ -68,6 +68,6 @@ Extension heç bir düyməni avtomatik klikləmir, state dəyişdirən API çağ
 node analyze-export.cjs avis_raw_inventory.json avis-agent-inventory
 ```
 
-Alət heç bir şəbəkə sorğusu etmir və capture asset-lərinin JavaScript kodunu icra etmir. Aşağıdakı faylları yaradır: `site-map.json`, `pages.json`, `controls.json`, `interactions.json`, `api-endpoints.json`, `api-contracts.json`, `assets-index.json`, `coverage.json` və `unknowns.md`. ZIP-dəki raw JS/CSS/source map faylları ayrıca yoxlanmalı və paylaşılmadan əvvəl həssas məlumat baxımından nəzərdən keçirilməlidir.
+Alət heç bir şəbəkə sorğusu etmir və capture asset-lərinin JavaScript kodunu icra etmir. Aşağıdakı faylları yaradır: `site-map.json`, `pages.json`, `controls.json`, `interactions.json`, `api-endpoints.json`, `api-contracts.json`, `assets-index.json`, `task-rows.json`, `coverage.json` və `unknowns.md`. Task type/status siyahısı interaktiv control olub-olmamasından asılı olmayaraq `data-row-key` metadata-sından çıxarılır. ZIP-dəki raw JS/CSS/source map faylları ayrıca yoxlanmalı və paylaşılmadan əvvəl həssas məlumat baxımından nəzərdən keçirilməlidir.
 
 Selector-lar yalnız namizəddir; agent onları canlı portalda unikal və düzgün vəziyyətdə yoxlamalıdır. Interaction → network əlaqəsi 5 saniyəlik zaman pəncərəsinə əsaslanan ehtimaldır, qəti request ID korrelyasiyası deyil.

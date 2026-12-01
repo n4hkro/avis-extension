@@ -75,7 +75,7 @@
     URL_REVOKE_DELAY_MS: 60000
   };
 
-  const TAG = "[AVIS V8]";
+  const TAG = "[AVIS V10]";
   const startedAt = new Date().toISOString();
   const taskResults = [];
   const processedTasks = new Set();
@@ -1956,7 +1956,7 @@
   // 12. MAIN EXECUTION — STRICTLY SEQUENTIAL ATTACHMENT DOWNLOADS
   // ------------------------------------------------------------
 
-  log("AVIS V8 BAŞLADI");
+  log("AVIS V10 BAŞLADI");
   log("Tənzimləmələr:", CONFIG);
   log("SAFETY POLICY:", SAFETY_POLICY);
   log("AdminDocReview: Task Management → /tasks/exec/review/{taskNumber} → downloaded=true.");
@@ -2166,6 +2166,6 @@
   console.table([summary]);
   log("Tam hesabat: window.__KARG_V3_RUN__");
   log("Task nəticələri: window.documentDownloadResults");
-  log("AVIS V8 işi bitirdi.");
+  log("AVIS V10 işi bitirdi.");
 
 })();

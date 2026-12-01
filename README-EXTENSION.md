@@ -19,7 +19,7 @@ Bu extension repodakı tam V11 `console.js` emal məntiqini Chrome/Chromium brau
 
 ## Bildiriş siyahısında taskType göstəricisi
 
-Extension panelini `/member/tasks` səhifəsində açdıqda hər tapşırıq sətrinin ilk xanasının solunda həmin sətrin `data-row-key`/React row key məlumatından çıxarılan taskType kiçik, yaşıl və kiçik hərflərlə göstərilir. Etiket yalnız vizual məlumatdır: API çağırmır, tapşırığın məzmununu dəyişmir və React cədvəli yenilənəndə `MutationObserver` ilə yenidən tətbiq olunur.
+Extension panelini `/member/tasks` səhifəsində açdıqda hər tapşırıq sətrində seçim/checkbox sütunu ötürülərək ilk uyğun məzmun xanasının solunda `data-row-key`/React row key məlumatından çıxarılan taskType kiçik, yaşıl və kiçik hərflərlə göstərilir. Etiket yalnız vizual məlumatdır: API çağırmır, tapşırığın məzmununu dəyişmir və React cədvəli yenilənəndə `MutationObserver` ilə yenidən tətbiq olunur.
 
 ## Parametrlər
 

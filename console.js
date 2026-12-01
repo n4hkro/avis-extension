@@ -1,6 +1,22 @@
 (async () => {
   "use strict";
 
+  if (window.__AVIS_EXTENSION_RUNNING__ === true) {
+    console.warn("[AVIS EXTENSION] Emal artıq davam edir.");
+    return;
+  }
+  window.__AVIS_EXTENSION_RUNNING__ = true;
+  window.__AVIS_EXTENSION_STOP__ = false;
+
+  const extensionOptions =
+    window.__AVIS_EXTENSION_CONFIG__ &&
+    typeof window.__AVIS_EXTENSION_CONFIG__ === "object"
+      ? window.__AVIS_EXTENSION_CONFIG__
+      : null;
+  const extensionIntervalMs = extensionOptions
+    ? Math.max(100, Math.min(60000, Number(extensionOptions.intervalMs) || 1000))
+    : null;
+
   // ============================================================
   // AVIS ATTACHMENT-DOWNLOAD + NARROW READ-ACTION POLICY
   //
@@ -45,10 +61,17 @@
   ]);
 
   const CONFIG = {
-    // TEMP TEST MODE: process only one ExamineDoc notice.
-    // Set TASK_TYPE_FILTER to null and MAX_TASKS to 0 after the test.
-    TASK_TYPE_FILTER: "ExamineDoc",
-    MAX_TASKS: 1,
+    // Extension settings override the console test defaults when launched from the popup.
+    TASK_TYPE_FILTER: extensionOptions ? null : "ExamineDoc",
+    TASK_TYPE_FILTERS: extensionOptions
+      ? [...new Set(
+          (Array.isArray(extensionOptions.taskTypes) ? extensionOptions.taskTypes : [])
+            .filter(taskType => SUPPORTED_TASK_TYPES.has(taskType))
+        )]
+      : null,
+    MAX_TASKS: extensionOptions
+      ? (Number.isInteger(extensionOptions.maxTasks) ? Math.max(0, extensionOptions.maxTasks) : 0)
+      : 1,
 
     // true = all attachments; false = main attachment, or first if no main
     DOWNLOAD_ALL_ATTACHMENTS: true,
@@ -81,8 +104,9 @@
     SERVER_STATUS_POLL_ATTEMPTS: 8,
     SERVER_STATUS_POLL_INTERVAL_MS: 650,
 
-    DOWNLOAD_DELAY_MS: 1200,
-    TASK_DELAY_MS: 800,
+    // Fixed pacing interval selected by the user; no timing randomization is used.
+    DOWNLOAD_DELAY_MS: extensionIntervalMs ?? 1200,
+    TASK_DELAY_MS: extensionIntervalMs ?? 800,
     URL_REVOKE_DELAY_MS: 60000
   };
 
@@ -437,10 +461,14 @@
     };
   });
 
-  const selectedSupportedTasks = CONFIG.TASK_TYPE_FILTER
-    ? supportedTasks.filter(task =>
-        task.taskType === CONFIG.TASK_TYPE_FILTER
-      )
+  const selectedTaskTypeSet = Array.isArray(CONFIG.TASK_TYPE_FILTERS)
+    ? new Set(CONFIG.TASK_TYPE_FILTERS)
+    : CONFIG.TASK_TYPE_FILTER
+      ? new Set([CONFIG.TASK_TYPE_FILTER])
+      : null;
+
+  const selectedSupportedTasks = selectedTaskTypeSet
+    ? supportedTasks.filter(task => selectedTaskTypeSet.has(task.taskType))
     : supportedTasks;
 
   const tasks = CONFIG.MAX_TASKS > 0
@@ -1321,7 +1349,8 @@
       setTimeout(() => URL.revokeObjectURL(url), CONFIG.URL_REVOKE_DELAY_MS);
     }
 
-    await delay(CONFIG.DOWNLOAD_DELAY_MS);
+    // The per-file fixed pause is applied after file processing in the task loop.
+    await delay(0);
     return true;
   }
 
@@ -1859,6 +1888,12 @@
       }
 
       for (const file of unique) {
+        if (window.__AVIS_EXTENSION_STOP__ === true) {
+          taskResult.status = "STOPPED_BY_USER";
+          taskResult.error = "Dayandırma əmri alındı; növbəti fayl başladılmadı.";
+          break;
+        }
+
         try {
           const fileUrl = new URL("/api/file-storage/public/v2/file", location.origin);
           fileUrl.searchParams.set("fileId", file.fileId);
@@ -1962,7 +1997,13 @@
           warn("FAYL XƏTASI:", file.name, fileError.message);
         }
 
-        await delay(450);
+        await delay(CONFIG.DOWNLOAD_DELAY_MS);
+      }
+
+      if (window.__AVIS_EXTENSION_STOP__ === true) {
+        taskResult.status = "STOPPED_BY_USER";
+        taskResult.error = "İstifadəçi emalı dayandırdı; oxunma əməliyyatı göndərilmədi.";
+        return taskResult;
       }
 
       const incomplete =
@@ -2160,6 +2201,16 @@
   let haltedOnTask = null;
 
   for (const task of tasks) {
+    if (window.__AVIS_EXTENSION_STOP__ === true) {
+      haltedOnTask = {
+        title: task.title,
+        taskType: task.taskType,
+        taskId: task.taskId,
+        status: "STOPPED_BY_USER",
+        error: "İstifadəçi növbəti tapşırıqdan əvvəl emalı dayandırdı."
+      };
+      break;
+    }
     if (processedTasks.has(task.taskId)) continue;
     processedTasks.add(task.taskId);
 
@@ -2183,6 +2234,17 @@
       task.taskId,
       check.eligible ? "ENDİRİLMƏ ÜÇÜN NAMİZƏDDİR" : "SKIP: " + check.reason
     );
+
+    if (window.__AVIS_EXTENSION_STOP__ === true) {
+      haltedOnTask = {
+        title: task.title,
+        taskType: task.taskType,
+        taskId: task.taskId,
+        status: "STOPPED_BY_USER",
+        error: "İstifadəçi emalı dayandırdı."
+      };
+      break;
+    }
 
     if (!check.eligible) {
       await delay(CONFIG.TASK_DELAY_MS);
@@ -2382,4 +2444,21 @@
   log("Task nəticələri: window.documentDownloadResults");
   log("AVIS V11 işi bitirdi.");
 
-})();
+  window.__AVIS_EXTENSION_STATE__ = {
+    running: false,
+    startedAt,
+    completedAt: new Date().toISOString(),
+    summary
+  };
+  window.__AVIS_EXTENSION_RUNNING__ = false;
+  window.__AVIS_EXTENSION_STOP__ = false;
+
+})().catch(error => {
+  window.__AVIS_EXTENSION_RUNNING__ = false;
+  window.__AVIS_EXTENSION_STATE__ = {
+    running: false,
+    failedAt: new Date().toISOString(),
+    error: String(error?.message || error)
+  };
+  console.error("[AVIS EXTENSION] Emal xətası:", error);
+});

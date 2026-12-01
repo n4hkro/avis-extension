@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="az">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AVIS/KARG Assistant</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="app">
+    <header class="header">
+      <div class="mark">A</div>
+      <div><h1>AVIS / KARG</h1><p>Qoşmaların emalı</p></div>
+    </header>
+
+    <section class="section">
+      <div class="section-title">Task type seçimi</div>
+      <div id="taskTypes" class="task-types">
+        <label class="check"><input type="checkbox" value="AdminDocReview" checked><span>AdminDocReview</span></label>
+        <label class="check"><input type="checkbox" value="ExamineDoc" checked><span>ExamineDoc</span></label>
+        <label class="check"><input type="checkbox" value="IntDocExamine" checked><span>IntDocExamine</span></label>
+        <label class="check"><input type="checkbox" value="OutDocExamine" checked><span>OutDocExamine</span></label>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-title">Emal ediləcək bildiriş sayı</div>
+      <label class="check all-toggle"><input id="allTasks" type="checkbox" checked><span>Bütün uyğun bildirişlər</span></label>
+      <div class="field-row">
+        <label for="maxTasks">Maksimum say</label>
+        <input id="maxTasks" type="number" min="1" max="100000" step="1" value="1" disabled>
+      </div>
+      <p class="hint">“Bütün uyğun bildirişlər” seçilmədikdə göstərilən say qədər emal aparılır.</p>
+    </section>
+
+    <section class="section">
+      <div class="section-title">Əməliyyatlar arası fasilə</div>
+      <div class="field-row">
+        <label for="interval">Fasilə (saniyə)</label>
+        <input id="interval" type="number" min="0.1" max="60" step="0.1" value="1">
+      </div>
+      <p class="hint">Sabit fasilədir: hər faylın emalından və hər tapşırıqdan sonra tətbiq olunur. Təsadüfi gecikmə və aşkarlanmadan yayınma rejimi yoxdur.</p>
+    </section>
+
+    <section class="actions">
+      <button id="start" class="primary" type="button">Emalı başlat</button>
+      <button id="stop" class="secondary" type="button">Təhlükəsiz dayandır</button>
+    </section>
+
+    <div id="status" class="status" role="status" aria-live="polite">Parametrlər yüklənir…</div>
+    <p class="footnote">Yalnız AVIS/KARG tapşırıqlar səhifəsində istifadə edin. İmzalama, təsdiqləmə və yönləndirmə əməliyyatları başladılmır.</p>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

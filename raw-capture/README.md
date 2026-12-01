@@ -6,6 +6,8 @@ Texniki təhvil və export sxemi: [AGENT-HANDOFF.md](AGENT-HANDOFF.md). Kod bax�
 
 ## Quraşdırma
 
+**Versiya:** 1.3.0 (hardening branch-də; canlı portal sınağı hələ tələb olunur).
+
 1. Reponu endir.
 2. Chrome-da `chrome://extensions` → Developer mode → Load unpacked.
 3. `raw-capture` qovluğunu seç.
@@ -42,9 +44,9 @@ Extension heç bir düyməni avtomatik klikləmir, state dəyişdirən API çağ
 ## Limitlər — tam sayt dump-ı deyil
 
 - Backend source code, verilənlər bazası, server-side route-lar və çağırılmamış endpoint-lər brauzerdən əldə edilmir.
-- Yalnız açıq Shadow DOM və capture origin-i ilə uyğun gələn/host icazəsi olan iframe-lər gəzilir. Closed Shadow DOM və icazəsiz cross-origin iframe-lərin daxili UI-sı əldə edilmir.
+- Yalnız açıq Shadow DOM və Chrome-un host icazəsi verdiyi iframe-lər gəzilir. Hazırda content script qeydiyyatı əsas portal origin-i üçün edilir; cross-origin iframe-in daxili UI-sı ayrıca konfiqurasiya və runtime test tələb edir. Closed Shadow DOM əldə edilmir.
 - Açılmamış route, submenu, modal və ya istifadə olunmamış UI vəziyyəti inventarda olmayacaq.
-- Eyni-origin statik fayllar endirilir. Başqa origin/CDN resursları metadata-da görünə bilər, amma raw faylları avtomatik götürülmür.
+- Əsas portal origin-indən statik fayllar endirilir; əlavə API/CDN host-ları yalnız istifadəçi dəqiq origin üçün icazə verdikdən sonra götürülə bilər.
 - WebSocket/EventSource mesajları və API response body-ləri saxlanmır.
 - Yalnız cari capture sessiyası popup-dan ixrac olunur; əvvəlki sessiyanı itirməmək üçün yeni sessiya köhnəsi ixrac/silinənədək bloklanır.
 - DOM snapshot limiti 14,000 node, hər səhifə/frame üçün maksimum 180 snapshot, sessiya üzrə 50,000 rekord, 500 asset, hər asset üçün 8 MB və ümumilikdə 100 MB-dır.
@@ -60,12 +62,12 @@ Extension heç bir düyməni avtomatik klikləmir, state dəyişdirən API çağ
 
 ## Agent üçün export-u normallaşdırmaq
 
-\`node\` quraşdırılmış kompüterdə capture JSON faylını repodakı offline analizatorla strukturlaşdır:
+`node` quraşdırılmış kompüterdə capture JSON faylını repodakı offline analizatorla strukturlaşdır:
 
-\`\`\`bash
+```bash
 node analyze-export.cjs avis_raw_inventory.json avis-agent-inventory
-\`\`\`
+```
 
-Alət heç bir şəbəkə sorğusu etmir və capture asset-lərinin JavaScript kodunu icra etmir. Aşağıdakı faylları yaradır: \`site-map.json\`, \`pages.json\`, \`controls.json\`, \`interactions.json\`, \`api-endpoints.json\`, \`api-contracts.json\`, \`assets-index.json\`, \`coverage.json\` və \`unknowns.md\`. ZIP-dəki raw JS/CSS/source map faylları ayrıca yoxlanmalı və paylaşılmadan əvvəl həssas məlumat baxımından nəzərdən keçirilməlidir.
+Alət heç bir şəbəkə sorğusu etmir və capture asset-lərinin JavaScript kodunu icra etmir. Aşağıdakı faylları yaradır: `site-map.json`, `pages.json`, `controls.json`, `interactions.json`, `api-endpoints.json`, `api-contracts.json`, `assets-index.json`, `coverage.json` və `unknowns.md`. ZIP-dəki raw JS/CSS/source map faylları ayrıca yoxlanmalı və paylaşılmadan əvvəl həssas məlumat baxımından nəzərdən keçirilməlidir.
 
 Selector-lar yalnız namizəddir; agent onları canlı portalda unikal və düzgün vəziyyətdə yoxlamalıdır. Interaction → network əlaqəsi 5 saniyəlik zaman pəncərəsinə əsaslanan ehtimaldır, qəti request ID korrelyasiyası deyil.

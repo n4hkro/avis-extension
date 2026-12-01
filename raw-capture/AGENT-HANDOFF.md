@@ -248,3 +248,30 @@ Do not define success as "all site data captured." Use a measurable coverage tar
 - unobserved routes, roles, task types, states and operations remain explicitly unknown.
 
 This produces an honest, reusable specification that an agent can implement against without inventing behavior.
+
+## 8. Raw Capture 1.3.0 implementation delta
+
+The hardening branch adds the following behavior on top of the 1.2.0 baseline:
+
+- Session metadata persists the originating browser \`tabId\` and the exact approved HTTPS origins.
+- UI capture records, asset requests and browser-level request events are scoped to the original tab. Switching to a second AVIS tab should not silently mix its activity into the current export.
+- The popup supports explicit host approval for one exact HTTPS origin at a time. It never asks for an all-host wildcard permission. Approval is persisted for later sessions and is visible in the popup.
+- Approved external static resources are fetched with credentials omitted. Portal credentials are not forwarded to an external CDN/API host.
+- Asset streams are capped while reading: at most 8 MB per asset and at most the remaining 100 MB session budget. Asset requests are serialized; if the response stream is unavailable, the asset is skipped rather than read without a bound.
+- Fetch inspection covers JSON and URL-encoded bodies supplied through a \`Request\` object as well as \`init.body\`, subject to a 2 MB cap. \`sendBeacon\` endpoint and body metadata are observed without values.
+- Hash-router location and query-key metadata are included in route snapshots. Custom click candidates include \`data-testid\`, \`data-action\` and inline click-handler attributes.
+- JSON schema traversal has a recursion node budget; the page bridge limits record size, event rate, asset URL rate and its startup queue.
+
+### Re-test requirements before relying on an export
+
+These changes have passed a static JavaScript syntax check in the GitHub branch, but have **not** been tested in a live AVIS/KARG browser session. On the work computer, verify:
+
+1. The correct \`tabId\` appears in the session metadata and switching tabs does not mix records.
+2. A known API host is added as an exact origin before capture; its request phases appear only after revisiting that page.
+3. An external API/CDN static resource downloads only after explicit approval and is marked as fetched without credentials.
+4. A request constructed as \`new Request(url, {method: "POST", headers: {"content-type":"application/json"}, body: ...})\` yields field/type schema but no field values.
+5. A response without \`Content-Length\` that exceeds 2 MB is marked skipped; the original page request still resolves normally.
+6. Stop and manual snapshot target the original tab's eligible frames after switching the active tab.
+7. ZIP opens successfully, asset filenames are unique, and exported record/asset counts match the popup.
+
+Treat any failed check as an unknown/bug, not as a reason to invent portal behavior. Do not run business-state-changing actions to validate capture instrumentation.

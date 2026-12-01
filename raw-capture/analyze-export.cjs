@@ -267,18 +267,40 @@ function mdEscape(value) {
   }
 
   // Best-effort temporal correlation. This does not claim a shared request ID.
-  const byTime = records.map((r, i) => ({ r, i, time: Date.parse(r.time || r.data?.time || r.data?.timestamp || "") })).filter(x => Number.isFinite(x.time));
+  // Binary-search each sorted stream, then cap returned evidence to avoid quadratic work
+  // on large captures (up to 50,000 stored records).
+  const timeline = records.map((r, i) => ({
+    r, i, time: Date.parse(r.time || r.data?.time || r.data?.timestamp || "")
+  })).filter(x => Number.isFinite(x.time));
+  const snapshotsByTime = timeline.filter(x => x.r.data?.kind === "dom-snapshot");
+  const networkByTime = timeline.filter(x => x.r.data?.kind === "network" || x.r.data?.kind === "browser-network-event");
+  function firstAtOrAfter(list, t) {
+    let low = 0, high = list.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (list[mid].time < t) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  }
+  function collectWindow(list, t, cap) {
+    const out = [];
+    let index = firstAtOrAfter(list, t);
+    for (; index < list.length && list[index].time <= t + 5000 && out.length < cap; index++) {
+      const entry = list[index];
+      out.push(String(entry.r.id ?? ("index-" + entry.i)));
+    }
+    return { ids: out, truncated: index < list.length && list[index].time <= t + 5000 };
+  }
   for (const interaction of interactions) {
     const t = Date.parse(interaction.time || "");
     if (!Number.isFinite(t)) continue;
-    for (const entry of byTime) {
-      if (entry.time < t || entry.time > t + 5000) continue;
-      const d = entry.r.data || {};
-      const evidenceId = String(entry.r.id ?? ("index-" + entry.i));
-      if (d.kind === "dom-snapshot") interaction.correlation.laterSnapshots.push(evidenceId);
-      if (d.kind === "network" || d.kind === "browser-network-event") interaction.correlation.laterNetworkRecords.push(evidenceId);
-    }
-    if (interaction.correlation.laterSnapshots.length || interaction.correlation.laterNetworkRecords.length) {
+    const snapshots = collectWindow(snapshotsByTime, t, 5);
+    const network = collectWindow(networkByTime, t, 40);
+    interaction.correlation.laterSnapshots = snapshots.ids;
+    interaction.correlation.laterNetworkRecords = network.ids;
+    interaction.correlation.truncated = snapshots.truncated || network.truncated;
+    if (snapshots.ids.length || network.ids.length) {
       interaction.correlation.status = "best-effort-time-window-5s";
     }
   }

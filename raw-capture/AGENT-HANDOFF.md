@@ -1,6 +1,6 @@
 # AVIS Raw Capture — Agent Handoff & Inventory Specification
 
-**Status:** static code review of `feat/raw-capture-tasktype-inventory-v1.4` / Raw Capture 1.4.0, 2026-12-01  
+**Status:** static code review of `feat/raw-capture-tasktype-label-v1.5` / Raw Capture 1.5.0, 2026-12-01  
 **Purpose:** define how a downstream coding agent should turn capture exports into a reliable AVIS/KARG extension specification.  
 **Runtime status:** no live AVIS/KARG browser session was available during this review. Do not treat this document as proof that a route, selector, or endpoint was exercised in production.
 
@@ -334,3 +334,13 @@ Important distinctions for the future agent:
 - A GET label is not proof that an endpoint is side-effect-free. Re-verify effects and permission requirements in an authorized test context before automation.
 - Do not infer additional methods, request bodies, role access, or endpoint families from these templates. Add them only with evidence records from Raw Capture or explicit source call sites.
 
+
+## 11. Raw Capture 1.5.0 update
+
+- Static asset discovery now also considers extensionless URLs when Resource Timing identifies the initiator as script or css, or when the URL is referenced by a script, stylesheet, module-preload, or script-preload element.
+- The worker still requires an explicitly approved HTTPS origin and a supported static MIME type. API, file-storage, download, and attachment paths remain excluded. Query strings are removed from stored asset URLs and fetch candidates, matching the existing privacy policy.
+- The page raises the Resource Timing buffer to 2,000 entries at capture start. This reduces loss of later-loaded SPA chunks but does not guarantee all resources will fit if a page loads more than that.
+- The taskType badge is owned by the root AVIS extension, not Raw Capture. The label is now placed in the first non-selection table/grid cell with useful text, so a leading checkbox column does not swallow the badge.
+- No live portal session was available for this static review. Validate script/style asset retrieval, MIME rejection, checkbox-column placement, React rerenders, and task rows whose keys are only exposed through framework props on the work device.
+
+The raw export must remain local until reviewed. Never commit captured inventory JSON, source maps, screenshots, or raw runtime assets to this repository unless they are separately approved for storage there.

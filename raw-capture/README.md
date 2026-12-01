@@ -6,7 +6,7 @@ Texniki təhvil və export sxemi: [AGENT-HANDOFF.md](AGENT-HANDOFF.md). Kod bax�
 
 ## Quraşdırma
 
-**Versiya:** 1.4.0 (statik kod yoxlaması tamamlanıb; canlı portal sınağı hələ tələb olunur).
+**Versiya:** 1.5.0 (statik kod baxışı aparılıb; canlı portal sınağı hələ tələb olunur).
 
 1. Reponu endir.
 2. Chrome-da `chrome://extensions` → Developer mode → Load unpacked.
@@ -29,7 +29,7 @@ Texniki təhvil və export sxemi: [AGENT-HANDOFF.md](AGENT-HANDOFF.md). Kod bax�
 - Chrome `webRequest` lifecycle hadisələri: before-request, before-send-headers, headers-received, completed və error; requestId eyni sorğunun mərhələlərini əlaqələndirməyə kömək edir. Raw JSON request body 2 MB limitində parse edilə bilirsə, yalnız key/type sxemi saxlanır. Başqa API hostunun browser-level hadisələri üçün həmin dəqiq HTTPS origin ayrıca icazələndirilməlidir.
 - WebSocket/EventSource URL metadata-sı; mesaj payload-ları saxlanmır.
 - SPA route dəyişiklikləri (pushState, replaceState, hashchange, popstate), route query parametr adları/tipləri, Resource Timing, script/style siyahıları, storage key adları, IndexedDB DB ad/version və service worker metadata-sı.
-- Portal origin-i və istifadəçinin ayrıca icazə verdiyi HTTPS API/CDN origin-lərindən yüklənmiş JS/MJS/CSS/source map/JSON/SVG/WASM/font resurslarının raw byte-ları ZIP-ə daxil edilir. Əsas portal origin-i üçün credentials istifadə oluna bilər; əlavə host-lara credentials göndərilmir. Hər fayl 8 MB, bütün asset-lər birlikdə 100 MB limitində stream ilə oxunur.
+- Portal origin-i və istifadəçinin ayrıca icazə verdiyi HTTPS API/CDN origin-lərindən yüklənmiş JS/MJS/CSS/source map/JSON/SVG/WASM/font resurslarının raw byte-ları ZIP-ə daxil edilir. Script/style kimi tanınan uzantısız bundle URL-ləri də namizəd kimi yoxlanır; service worker MIME allowlist-dən keçməyən faylları saxlamır. Əsas portal origin-i üçün credentials istifadə oluna bilər; əlavə host-lara credentials göndərilmir. Hər fayl 8 MB, bütün asset-lər birlikdə 100 MB limitində stream ilə oxunur.
 
 ## Capture zamanı edilməli olanlar
 
@@ -71,3 +71,12 @@ node analyze-export.cjs avis_raw_inventory.json avis-agent-inventory
 Alət heç bir şəbəkə sorğusu etmir və capture asset-lərinin JavaScript kodunu icra etmir. Aşağıdakı faylları yaradır: `site-map.json`, `pages.json`, `controls.json`, `interactions.json`, `api-endpoints.json`, `api-contracts.json`, `assets-index.json`, `task-rows.json`, `coverage.json` və `unknowns.md`. Task type/status siyahısı interaktiv control olub-olmamasından asılı olmayaraq `data-row-key` metadata-sından çıxarılır. ZIP-dəki raw JS/CSS/source map faylları ayrıca yoxlanmalı və paylaşılmadan əvvəl həssas məlumat baxımından nəzərdən keçirilməlidir.
 
 Selector-lar yalnız namizəddir; agent onları canlı portalda unikal və düzgün vəziyyətdə yoxlamalıdır. Interaction → network əlaqəsi 5 saniyəlik zaman pəncərəsinə əsaslanan ehtimaldır, qəti request ID korrelyasiyası deyil.
+
+## 1.5.0 dəyişiklikləri
+
+- Statik asset seçimi artıq .js kimi uzantıları olan URL-lərlə məhdudlaşmır: Resource Timing-də script/css kimi işarələnən və ya səhifənin script, stylesheet, modulepreload və script-preload elementlərində göstərilən uzantısız resurslar da yoxlanır.
+- İcazəli origin, HTTPS, API/file/download/attachment istisnaları və MIME allowlist yoxlamaları saxlanır. Uzantısız URL yalnız browser tərəfindən script/style namizədi kimi seçiləndə göndərilir.
+- Resource Timing buffer 2,000 entry-ə qaldırılır ki, uzun SPA sessiyalarında sonradan yüklənən bundle-lar daha az itirilsin.
+- Əsas AVIS extension-unda taskType etiketi artıq mövcud idi; 1.2.0 düzəlişi checkbox/seçim sütununu ötürərək ilk uyğun məzmun xanasında kiçik yaşıl lowercase etiket göstərir.
+
+Raw Capture-in özündə task list UI dəyişdirilmir; taskType etiketləmə əsas AVIS extension-un vizual əlavəsidir.

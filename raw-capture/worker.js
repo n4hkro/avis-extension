@@ -163,6 +163,7 @@ async function saveWebRequestEvent(details, phase) {
   if (details.error) record.error = details.error;
   if (typeof details.fromCache === "boolean") record.fromCache = details.fromCache;
 
+  const latest=await state();if(!latest?.active||latest.sid!==s.sid)return;
   const db = await openDb();
   try {
     const readTx = db.transaction("records", "readonly");
@@ -176,8 +177,7 @@ async function saveWebRequestEvent(details, phase) {
       data: record
     });
     await done(writeTx);
-    s.records = count + 1;
-    await save(s);
+    await patchState(current=>current.sid===s.sid?{records:(current.records||0)+1}:{});
   } finally {
     db.close();
   }

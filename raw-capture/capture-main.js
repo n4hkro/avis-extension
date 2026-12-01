@@ -17,9 +17,9 @@ XMLHttpRequest.prototype.send=function(b){const x=xm.get(this)||{method:"?",url:
 emit({kind:"network",transport:"xhr",request:{url:x.url,method:x.method,requestHeaderNames:[...new Set(x.headers)],body:x.body},response:{status:this.status,statusText:this.statusText,mime,responseHeaderNames:[...new Set(rh)],responseBytes:bytes,jsonSchema:js},startedAt:x.start,durationMs:Math.round(performance.now()-x.t)});},{once:true});return xs.apply(this,arguments);};
 function label(el){
 if(!el)return "";
-const tag=el.tagName?.toLowerCase()||"",role=el.getAttribute?.("role")||"",interactive=/^(button|a|label|option|summary)$/.test(tag)||/^(button|menuitem|tab|link|checkbox|radio|switch|option|treeitem|combobox)$/.test(role),nav=!!el.closest?.("nav,[role='navigation'],[role='menu'],[role='menubar'],header"),heading=/^H[1-6]$/.test(el.tagName||""),row=!!el.closest?.("tr,[role='row'],.ant-table-row");
-if(row&&!interactive&&!nav&&!heading)return "";
-if(!interactive&&!nav&&!heading)return "";
+const tag=el.tagName?.toLowerCase()||"",role=el.getAttribute?.("role")||"",semantic=/^(button|a|label|option|summary)$/.test(tag)||/^(button|menuitem|tab|link|checkbox|radio|switch|option|treeitem|combobox)$/.test(role),custom=el.hasAttribute?.("tabindex")||el.hasAttribute?.("aria-haspopup")||el.hasAttribute?.("aria-expanded")||el.hasAttribute?.("aria-controls"),nav=!!el.closest?.("nav,[role='navigation'],[role='menu'],[role='menubar'],header"),heading=/^H[1-6]$/.test(el.tagName||""),row=!!el.closest?.("tr,[role='row'],.ant-table-row");
+if(row&&!semantic&&!nav&&!heading)return "";
+if(!semantic&&!custom&&!nav&&!heading)return "";
 return String(el.innerText||el.textContent||"").replace(/\s+/g," ").trim().slice(0,180).replace(/\b\d{6,}\b/g,"{number}");
 }
 function attrs(el){const out={},deny=/^(value|srcdoc|nonce|on[a-z]+|password|token|authorization|cookie|secret)$/i;for(const a of [...(el.attributes||[])]){const n=a.name.toLowerCase();if(deny.test(n)||n.includes("password")||n.includes("token"))continue;if(n.startsWith("data-")&&!["data-testid","data-row-key"].includes(n)&&/(taxpayer|customer|person|document|file|account|task|user|voen|tin|fin)/i.test(n))continue;let v=String(a.value);if(/^(href|action|formaction|src)$/i.test(n))v=endpoint(v);else if(n==="data-row-key")v=v.replace(/([#])[^#]{12,}/g,"$1{opaque-id}");else if(v.length>600)v=v.slice(0,600)+"…";out[n]=v;}return out;}
@@ -40,7 +40,7 @@ async function take(reason){if(shots>=MAX_SHOTS||!document.documentElement)retur
 const text=JSON.stringify(r);let h=2166136261;for(let i=0;i<text.length;i++){h^=text.charCodeAt(i);h=Math.imul(h,16777619);}const hash=(h>>>0).toString(16);if(hash===last)return;last=hash;shots++;emit(r);if(res.files.length)postMessage({channel:C,kind:"assets",urls:res.files},"*");}
 function schedule(why,ms=500){clearTimeout(timer);timer=setTimeout(()=>take(why).catch(()=>{}),ms);}
 document.addEventListener("click",e=>{
-const selector="button,a,label,summary,option,[role='button'],[role='link'],[role='menuitem'],[role='tab'],[role='checkbox'],[role='radio'],[role='switch'],[role='option'],[role='treeitem'],[role='combobox'],input[type='button'],input[type='submit'],input[type='checkbox'],input[type='radio']";
+const selector="button,a,label,summary,option,[role='button'],[role='link'],[role='menuitem'],[role='tab'],[role='checkbox'],[role='radio'],[role='switch'],[role='option'],[role='treeitem'],[role='combobox'],[tabindex]:not([tabindex='-1']),[aria-haspopup],[aria-expanded],[aria-controls],input[type='button'],input[type='submit'],input[type='checkbox'],input[type='radio']";
 const el=e.target?.closest?.(selector);if(!el)return;
 emit({kind:"user-interaction",event:"click",time:new Date().toISOString(),target:{tag:el.tagName?.toLowerCase(),attributes:attrs(el),label:label(el)}});
 schedule("after-click",350);

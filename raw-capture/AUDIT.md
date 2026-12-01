@@ -195,3 +195,23 @@ Bu bölmə əvvəlki auditdəki əhatə təsvirini real kodun popup/bridge/worke
 7. **Məxfilik redaksiyası:** path redaction UUID-like, 7+ rəqəmli və uzun opaque string nümunələrinə əsaslanır. Qısa və qeyri-standart ID-lər qala bilər. Label və bəzi HTML atributları da şəxsi/vergi ödəyici məlumatı saxlaya bilər. JSON/ZIP ixracı paylaşılmadan öncə yoxlanmalıdır.
 
 Tam data modeli, export parsing qaydası, API correlation, iş cihazında capture playbook-u və agent üçün normallaşdırılmış output tələbləri AGENT-HANDOFF.md sənədinə köçürülüb.
+## 14. 2026-12-01 hardening branch: Raw Capture 1.3.0
+
+This section records code changes on branch \`fix/raw-capture-hardening-2026-12-01\`. It is a static code review; it does not imply successful live portal testing.
+
+- **Tab isolation:** the session stores its originating tab ID. Page-world records, asset fetch requests and \`webRequest\` events are rejected when they do not belong to that tab.
+- **Exact external-origin permissions:** the popup lets the operator request one exact port-free HTTPS origin. The origin is persisted for later capture sessions. No wildcard host request is made. Browser-level API/CDN lifecycle events are retained only for approved origins and the original tab.
+- **External asset credential boundary:** static resources from approved external origins are fetched with \`credentials: "omit"\`; only the portal origin uses \`credentials: "include"\`.
+- **Bounded asset streaming:** worker reads response streams and aborts at the 8 MB per-file or remaining 100 MB session limit. It does not fall back to an unbounded \`arrayBuffer()\` when a readable stream is absent. A serial queue prevents concurrent asset downloads from overshooting the total budget. Asset keys are SHA-256 URL hashes; exported path components are redacted and receive short hash suffixes to avoid filename collisions.
+- **Bounded API schema inspection:** Fetch can inspect JSON and URL-encoded body schemas from a \`Request\` object as well as \`init.body\`. Request/response inspection is bounded to 2 MB of stream data. XHR string responses and recursive schema traversal are also bounded. Values are not stored.
+- **Additional observation:** hash-router path/query-key metadata, \`sendBeacon\` descriptors, and additional custom click candidates (\`data-testid\`, \`data-action\`, \`onclick\`) are recorded.
+- **Bridge hardening:** record shape and serialized size are checked; event/asset rates and startup queue are capped. The predictable \`postMessage\` channel is not authenticated. Page JavaScript may still forge a structurally valid record, so bridge events remain untrusted observations; browser \`webRequest\` events are separately sourced by the extension worker.
+- **Frame targeting:** Start/Stop/snapshot commands are broadcast to all injectable frames in the original tab. This is best-effort and is not proof that every frame accepted the message. Cross-origin frame DOM remains outside the portal-origin-only registered content-script scope unless separately configured and tested.
+
+### Static validation
+
+The updated JavaScript files and Manifest JSON were syntax-checked after the initial hardening pass. This is not a substitute for Chrome runtime tests. Re-run the checks after any later edits and complete the work-device checklist in \`AGENT-HANDOFF.md\`.
+
+### Remaining coverage gaps
+
+Raw Capture still does not collect backend source code, uncalled endpoints, full API response values, WebSocket/EventSource message payloads, ServiceWorker/SharedWorker internal fetches, closed Shadow DOM, complete arbitrary DOM text/layout, or routes hidden by roles not present in the tested account. External origins must be explicitly allowed. JSON/source maps and visible labels may still expose sensitive internal or personal information; review exports locally before passing them to an agent.

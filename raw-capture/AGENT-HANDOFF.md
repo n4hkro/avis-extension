@@ -1,6 +1,6 @@
 # AVIS Raw Capture — Agent Handoff & Inventory Specification
 
-**Status:** static code review of `main` / Raw Capture 1.2.0, 2026-12-01  
+**Status:** static code review of `fix/raw-capture-hardening-2026-12-01` / Raw Capture 1.3.0, 2026-12-01  
 **Purpose:** define how a downstream coding agent should turn capture exports into a reliable AVIS/KARG extension specification.  
 **Runtime status:** no live AVIS/KARG browser session was available during this review. Do not treat this document as proof that a route, selector, or endpoint was exercised in production.
 
@@ -29,12 +29,12 @@ The JSON top-level shape is:
 |---|---|
 | `format` | `AVIS_RAW_CAPTURE_V1` |
 | `exportedAt` | Export timestamp |
-| `session` | Session id, origin, start/stop times and counters |
+| `session` | Session id, portal origin, original tab id, explicitly approved extra origins, start/stop times and counters |
 | `records[]` | One stored observation per record |
 | `assets[]` | Metadata for raw client files in the ZIP |
 | `policy` | Notes about intentionally omitted payload values |
 
-A record wrapper contains an IndexedDB-generated `id`, `sessionId`, storage `time`, `frameId`, `tabId`, a redacted `page` path and the observation in `data`.
+A record wrapper contains an IndexedDB-generated `id`, `sessionId`, storage `time`, `frameId`, `tabId`, a redacted `page` path, optional `ingestSource` provenance metadata and the observation in `data`. `ingestSource: "main-world-bridge"` identifies page-world observations; it is not a cryptographic authenticity proof.
 
 ### Record kinds
 
@@ -43,7 +43,7 @@ A record wrapper contains an IndexedDB-generated `id`, `sessionId`, storage `tim
 | `dom-snapshot` | `reason`, `page`, `dom.nodes[]`, `frames[]`, `scripts[]`, `stylesheets[]`, `resources[]`, `runtime` | DOM/control inventory at one point in time |
 | `user-interaction` | `event`, `time`, `target`, optional `form`, `control`, `key` | User action metadata; no typed field value |
 | `route-change` | `via`, `path`, `time` | SPA history/hash transition |
-| `network` | `transport`, `request`, `response`, `startedAt`, `durationMs` | Page-world Fetch/XHR or WebSocket/EventSource metadata |
+| `network` | `transport`, `request`, `response`, `startedAt`, `durationMs` | Page-world Fetch/XHR, `sendBeacon`, or WebSocket/EventSource metadata |
 | `browser-network-event` | `source`, `phase`, `requestId`, `method`, `resourceType`, `url`, `documentUrl`, frame/tab ids, headers, status/error | Chrome `webRequest` lifecycle metadata |
 
 Unknown `kind` values must be preserved rather than discarded; a future capture version may add new record types.
@@ -69,12 +69,12 @@ The schema collector is intentionally lossy:
 - maximum depth: 8 levels;
 - maximum object keys: 200;
 - array samples: first 4 elements, with duplicate schemas removed;
-- JSON response parsing is skipped when declared `Content-Length` is above 2 MB;
+- JSON request/response inspection is stream-capped at 2 MB; response parsing is skipped when that cap is exceeded; XHR schema traversal has a node budget;
 - payload values are not stored.
 
-For JSON string bodies, the collector derives a schema. FormData/URLSearchParams retain field names only. Text bodies retain only encoding/length. Blob/ArrayBuffer retain type/size. A body supplied through a `Request` object may be missing because the current Fetch hook primarily inspects `init.body`.
+For JSON string bodies, the collector derives a schema. FormData/URLSearchParams retain field names only. Text bodies retain only encoding/length. Blob/ArrayBuffer retain type/size. The 1.3.0 Fetch hook also clones a `Request` object and derives a value-free schema for JSON and URL-encoded body content types, with a hard 2 MB stream-read cap. Multipart and binary Request bodies remain descriptor-only.
 
-Browser-level request body records retain form field names and raw-part counts/byte lengths, not the raw values. They do not provide an API response-body schema.
+Browser-level request body records retain form field names and raw-part counts/byte lengths, not the raw values. They do not provide an API response-body schema. The bridge caps records at 2 MB, records at 3,000/minute, asset URLs at 300/minute, and its startup queue at 50 messages.
 
 ### Asset metadata
 
@@ -188,43 +188,39 @@ These are code-review findings, not runtime test results. Their practical impact
 
 ### P1 — cross-origin browser network visibility
 
-The manifest declares `webRequest` and allows optional HTTPS hosts, but the popup requests permission only for the active portal origin. Chrome requires host access to both the requested URL and the request initiator for sub-resource `webRequest` events. Consequently, browser-level lifecycle records for a separate API/CDN origin may be absent. Page-world Fetch/XHR hooks can still observe calls made through those APIs, but that does not make the browser-level stream complete.
+The 1.3.0 branch adds a popup control for a user-initiated permission request to one exact, port-free HTTPS origin. Approved origins persist across sessions and are recorded in session metadata. The worker scopes browser request events to the original capture tab and retains cross-origin events only from explicitly approved request origins. Static resources from approved external hosts can be downloaded with `credentials: "omit"` so portal cookies are not sent to them. Page-world Fetch/XHR hooks can observe many cross-origin calls even before browser host permission is granted, subject to browser behavior.
 
-**Follow-up:** after discovering a real external origin, offer a clearly labeled, user-initiated permission request for that exact origin. Do not request all HTTPS hosts by default. Record granted origins in the session metadata.
+**Remaining caveat:** wildcard host access is not requested. Add each required API/CDN origin explicitly, then refresh/revisit the page so the extension sees its resource entries again.
 
 ### P1 — Stop/resume and frame targeting
 
-The scripts are registered/injected with `allFrames: true`, but popup `tabs.sendMessage` calls target the default frame (the main frame) unless a frame id is supplied. The worker's inactive session state prevents further records from being stored after Stop, but child-frame page hooks may continue running. The popup also disables Start whenever a session id exists, so the MAIN-world `START` command is not exposed as a usable resume operation.
+The 1.3.0 branch stores the originating `tabId` in the session. Page records, asset requests and browser request events are scoped to that tab. Stop, manual snapshot and start commands are posted to every matching frame in the original tab via `allFrames: true`.
 
-The session state does not store the originating tab id. Stop and manual snapshot use whichever tab is active when the popup is opened, which may differ from the tab where capture began.
-
-**Follow-up:** persist the target tab id; explicitly message/inject each intended frame; implement a true Resume control or remove the resume claim; show whether every frame acknowledged Stop. Test navigation, tab switching and same-origin multiple-tab behavior.
+A dedicated Resume button is still not implemented: after stopping, export the current session and clear it before starting a new one. The frame broadcast only reaches frames for which the extension has host access; cross-origin iframe internals remain unknown unless their origin is separately authorized and the scripts are configured for it.
 
 ### P1 — raw asset privacy and memory limits
 
 Static assets are fetched by the extension worker using same-origin credentials. The extension intentionally includes JSON and source maps, which may contain internal configuration, private paths or user-specific information. The README warns about sharing, but the JSON export cannot itself show the contents of ZIP assets.
 
-The worker checks an asset's size after reading the full `arrayBuffer` when the server omits `Content-Length`. The nominal 8 MB per-file limit therefore does not always prevent a larger response from being buffered first.
+The 1.3.0 branch reads static assets as streams with a hard limit of the smaller of the remaining session budget and the 8 MB per-file limit. If a readable stream is unavailable, the asset is skipped rather than read through an unbounded `arrayBuffer()`. Downloads are serialized to avoid races in the aggregate byte counter. Asset IDs are URL hashes and ZIP paths are redacted with collision-resistant suffixes.
 
-**Follow-up:** stream-read with a hard byte cap, provide explicit JSON/source-map capture choices, and surface skipped/failed assets with reasons. Inspect ZIP contents before external sharing.
+**Remaining follow-up:** provide explicit JSON/source-map capture choices and persist a structured list of skipped/failed assets with reasons. Raw source maps and JSON remain potentially sensitive.
 
 ### P2 — incomplete page-world network instrumentation
 
-The Fetch hook reads `init.body`; a body held inside a `Request` object may not be described. `sendBeacon`, service-worker/shared-worker fetches and other non-window transports are not directly instrumented by the current page hook. Browser events may partially cover them only where host permissions allow.
+The 1.3.0 branch adds value-free `sendBeacon` metadata and bounded inspection of JSON/URL-encoded bodies supplied through a `Request` object. It still does not instrument ServiceWorker/SharedWorker fetch internals, every browser transport, or WebSocket/EventSource message payloads. Request and response values remain omitted; body schemas are capped and partial.
 
-**Follow-up:** add value-free `sendBeacon` metadata; safely inspect cloned Request bodies within strict size limits if feasible; document worker/service-worker coverage as separate. Do not store raw payload values.
+**Follow-up:** treat worker/service-worker traffic as separate coverage and rely on browser request events only when the proper host permission and original-tab context are present.
 
 ### P2 — UI semantics and delegated controls
 
-The DOM snapshot records element structure and selected labels, not arbitrary text nodes or layout geometry. Table cell/header text is not comprehensively represented by the current `label()` filter. The click observer only emits an interaction when the target or an ancestor matches its known interactive selector; custom clickable `div` elements without role/tabindex/ARIA attributes may be missed.
+The DOM snapshot records element structure and selected labels, not arbitrary text nodes or layout geometry. Table cell/header text is not comprehensively represented. The 1.3.0 click selector also recognizes `data-testid`, `data-action` and inline-click handler elements; custom controls without semantic or marker attributes can still be missed.
 
 **Follow-up:** capture table headers separately (not personal row data), capture a limited ancestor chain for any real click without storing full row text, and optionally add safe geometry/accessibility metadata. Keep value redaction strict.
 
 ### P2 — postMessage bridge trust
 
-The MAIN-world/isolated-world bridge uses a predictable `window.postMessage` channel string. The portal page itself can emit messages on that channel, so the bridge should validate message shape, record kind, size and allowed fields before forwarding. Treat page-supplied bridge messages as untrusted input.
-
-**Follow-up:** add strict schema validation and message-size limits, and make the protocol resistant to accidental page collisions. Never trust page messages as extension commands.
+The MAIN-world/isolated-world bridge still uses a predictable `window.postMessage` channel. The 1.3.0 version validates record shape/size, rate-limits records and asset URLs, and bounds the startup queue. However, page JS can still deliberately post a forged observation using the known channel. `ingestSource: "main-world-bridge"` marks that provenance but is not proof of authenticity. Treat these records as page-provided observations, not cryptographically authenticated facts. Browser `webRequest` records are produced in the extension worker and provide a separate transport-level trace.
 
 ### P2 — coverage and redaction boundaries
 
@@ -252,3 +248,44 @@ Do not define success as "all site data captured." Use a measurable coverage tar
 - unobserved routes, roles, task types, states and operations remain explicitly unknown.
 
 This produces an honest, reusable specification that an agent can implement against without inventing behavior.
+
+## 8. Raw Capture 1.3.0 implementation delta
+
+The hardening branch adds the following behavior on top of the 1.2.0 baseline:
+
+- Session metadata persists the originating browser \`tabId\` and the exact approved HTTPS origins.
+- UI capture records, asset requests and browser-level request events are scoped to the original tab. Switching to a second AVIS tab should not silently mix its activity into the current export.
+- The popup supports explicit host approval for one exact HTTPS origin at a time. It never asks for an all-host wildcard permission. Approval is persisted for later sessions and is visible in the popup.
+- Approved external static resources are fetched with credentials omitted. Portal credentials are not forwarded to an external CDN/API host.
+- Asset streams are capped while reading: at most 8 MB per asset and at most the remaining 100 MB session budget. Asset requests are serialized; if the response stream is unavailable, the asset is skipped rather than read without a bound.
+- Fetch inspection covers JSON and URL-encoded bodies supplied through a \`Request\` object as well as \`init.body\`, subject to a 2 MB cap. \`sendBeacon\` endpoint and body metadata are observed without values.
+- Hash-router location and query-key metadata are included in route snapshots. Custom click candidates include \`data-testid\`, \`data-action\` and inline click-handler attributes.
+- JSON schema traversal has a recursion node budget; the page bridge limits record size, event rate, asset URL rate and its startup queue.
+
+### Re-test requirements before relying on an export
+
+These changes have passed a static JavaScript syntax check in the GitHub branch, but have **not** been tested in a live AVIS/KARG browser session. On the work computer, verify:
+
+1. The correct \`tabId\` appears in the session metadata and switching tabs does not mix records.
+2. A known API host is added as an exact origin before capture; its request phases appear only after revisiting that page.
+3. An external API/CDN static resource downloads only after explicit approval and is marked as fetched without credentials.
+4. A request constructed as \`new Request(url, {method: "POST", headers: {"content-type":"application/json"}, body: ...})\` yields field/type schema but no field values.
+5. A response without \`Content-Length\` that exceeds 2 MB is marked skipped; the original page request still resolves normally.
+6. Stop and manual snapshot target the original tab's eligible frames after switching the active tab.
+7. ZIP opens successfully, asset filenames are unique, and exported record/asset counts match the popup.
+
+Treat any failed check as an unknown/bug, not as a reason to invent portal behavior. Do not run business-state-changing actions to validate capture instrumentation.
+
+
+### Offline normalizer
+
+\`analyze-export.cjs\` converts \`avis_raw_inventory.json\` into the derived files listed in section 4. Run it with Node.js:
+
+\`\`\`bash
+node analyze-export.cjs avis_raw_inventory.json avis-agent-inventory
+\`\`\`
+
+The normalizer does not execute bundles or send network requests. It builds endpoint templates from observed methods/paths, retains schema variants and evidence IDs, produces selector candidates (not validated selectors), and marks 5-second interaction-to-network correlation as inferred. To keep large exports manageable, it retains at most five later snapshot IDs and forty later network record IDs per interaction; a \`truncated\` flag indicates that the evidence window contained more.
+
+
+The generated \`site-map.json\` also contains \`navigationLinks[]\` extracted from observed anchor \`href\` attributes (source route → target origin/path). This is an observed link target, not proof that the target was successfully opened. Button-driven route transitions are still represented as separate route/interactions evidence and should not be promoted to a certain parent-child edge without confirmation. Endpoint method labels are conventions: a GET may still have unusual side effects and must not be assumed safe solely from its verb.

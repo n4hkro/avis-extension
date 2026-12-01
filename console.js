@@ -45,8 +45,10 @@
   ]);
 
   const CONFIG = {
-    // All eligible notices of supported task types
-    MAX_TASKS: 0,
+    // TEMP TEST MODE: process only one ExamineDoc notice.
+    // Set TASK_TYPE_FILTER to null and MAX_TASKS to 0 after the test.
+    TASK_TYPE_FILTER: "ExamineDoc",
+    MAX_TASKS: 1,
 
     // true = all attachments; false = main attachment, or first if no main
     DOWNLOAD_ALL_ATTACHMENTS: true,
@@ -435,9 +437,15 @@
     };
   });
 
-  const tasks = CONFIG.MAX_TASKS > 0
-    ? supportedTasks.slice(0, CONFIG.MAX_TASKS)
+  const selectedSupportedTasks = CONFIG.TASK_TYPE_FILTER
+    ? supportedTasks.filter(task =>
+        task.taskType === CONFIG.TASK_TYPE_FILTER
+      )
     : supportedTasks;
+
+  const tasks = CONFIG.MAX_TASKS > 0
+    ? selectedSupportedTasks.slice(0, CONFIG.MAX_TASKS)
+    : selectedSupportedTasks;
 
   // Keep unknown task types out of every processing queue and expose the
   // discovery summary for diagnostics without sending requests for them.

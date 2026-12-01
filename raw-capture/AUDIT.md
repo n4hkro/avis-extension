@@ -58,6 +58,8 @@ AVIS/KARG page
 MAIN world kodu səhifənin JS mühitində işləyir, bridge isə extension-un isolated mühitindədir. API payload dəyərləri bridge-ə ötürülmür; page hook-ları yalnız metadata və JSON sxemi yaradır. Chrome `webRequest` axını birbaşa service worker-ə gəlir.
 
 ## 4. Əhatə matrisi
+- Snapshot sayı limiti `capture-main.js` kontekstinə aiddir: hər frame-in ayrıca JS realm-ında maksimum 180 snapshot; sessiya üzrə ümumi rekord limiti isə worker-də 50,000-dir.
+
 
 | Sahə | Hazırkı əhatə | Qeyd |
 |---|---|---|

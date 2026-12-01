@@ -27,7 +27,9 @@ function cleanRoute(page) {
     path: page?.path || "/",
     hashRoute: page?.hashRoute || null,
     queryKeys: unique(page?.queryKeys || []),
-    hashQueryKeys: unique(page?.hashQueryKeys || [])
+    queryParamTypes: page?.queryParamTypes || {},
+    hashQueryKeys: unique(page?.hashQueryKeys || []),
+    hashQueryParamTypes: page?.hashQueryParamTypes || {}
   };
 }
 function routeKey(route) {
@@ -224,7 +226,9 @@ function mdEscape(value) {
         path: d.path || "/",
         hashRoute: d.hashRoute,
         queryKeys: d.queryKeys,
-        hashQueryKeys: d.hashQueryKeys
+        queryParamTypes: d.queryParamTypes,
+        hashQueryKeys: d.hashQueryKeys,
+        hashQueryParamTypes: d.hashQueryParamTypes
       });
       const key = routeKey(route);
       if (!routes.has(key)) routes.set(key, { route, evidence: [], firstSeen: baseEvidence.time, lastSeen: baseEvidence.time });

@@ -61,17 +61,10 @@
   ]);
 
   const CONFIG = {
-    // Extension settings override the console test defaults when launched from the popup.
-    TASK_TYPE_FILTER: extensionOptions ? null : "ExamineDoc",
-    TASK_TYPE_FILTERS: extensionOptions
-      ? [...new Set(
-          (Array.isArray(extensionOptions.taskTypes) ? extensionOptions.taskTypes : [])
-            .filter(taskType => SUPPORTED_TASK_TYPES.has(taskType))
-        )]
-      : null,
-    MAX_TASKS: extensionOptions
-      ? (Number.isInteger(extensionOptions.maxTasks) ? Math.max(0, extensionOptions.maxTasks) : 0)
-      : 1,
+    // Always process all four supported task types; unknown types are skipped.
+    TASK_TYPE_FILTER: null,
+    TASK_TYPE_FILTERS: null,
+    MAX_TASKS: 0,
 
     // true = all attachments; false = main attachment, or first if no main
     DOWNLOAD_ALL_ATTACHMENTS: true,

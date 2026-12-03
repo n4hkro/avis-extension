@@ -6,9 +6,9 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { assertSameRuntime, projectRoot, readProject } from "./helpers/source";
 
-describe("complete upstream runtime preservation", () => {
+describe("upstream runtime preservation", () => {
   it.each(["engine", "popup", "badges"] as const)(
-    "preserves every executable node of the %s script",
+    "preserves executable nodes of %s apart from the wired task settings",
     (name) => {
       expect(assertSameRuntime(name)).toMatch(/^[a-f0-9]{64}$/);
     },

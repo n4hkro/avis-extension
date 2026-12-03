@@ -10,9 +10,10 @@ ardıcıllığı və hesabatları saxlanılıb. Əsas mühərrik də TypeScript-
 Toolbar upstream-dəki eyni **360 px popup**-u açır. Əvvəlki yerli React
 dashboard-un bütün faylları da dəyişdirilmədən saxlanılıb və ayrıca yığılır.
 
-**Mənbədən saxlanmış xüsusiyyət:** `007fc23` mühərriki popup-un `taskTypes`
-və `maxTasks` dəyərlərini filtrə tətbiq etmir; görünən bütün dəstəklənən
-tapşırıqları emal edir. Fasilə tətbiq olunur. Bu davranış dəyişdirilməyib.
+Seçilmiş taskType-lar işlənir; “Bütün uyğun bildirişlər” deaktivdirsə,
+mühərrik uyğun tapşırıqları təyin olunan saya qədər məhdudlaşdırır. Limitə
+çatdıqdan sonra siyahıdakı növbəti tapşırıqların API-si çağırılmır. Sabit fasilə
+tətbiq olunur.
 
 ## Quraşdırma
 
@@ -53,14 +54,16 @@ npm run test:browser
 ```
 
 Bütün mərhələlər üçün `npm run verify` işlədin.
-Nəticə: **145 test**, strict TypeScript/lint/build və Chromium yoxlamaları keçir.
+Nəticə: **147 test**, strict TypeScript/lint/build və Chromium yoxlamaları keçir.
 
-- Üç skriptin icra olunan sintaksis ağacı upstream-lə eynidir.
+- Üç skriptin icra sintaksisi yoxlanılır; mühərrikdə yalnız mövcud task filtri
+  və say ayarları işlək vəziyyətə gətirilib.
 - Səkkiz orijinal faylın Git blob-ları və bütöv Git tree-si dəqiq yoxlanılır.
 - Popup CSS-i bayt-bayt, Chromium şəkilləri də tam eynidir.
 - HTTP, endirmə, fasilə, log, hesabat, xəta və dayandırma nəticələri müqayisə edilir.
 - ZIP/CRC32, deflate və həqiqi RSA-SHA512 imzalı test BDOC-u yoxlanılır.
 - Yığılmış MV3 extension, dashboard və service worker Chromium-da açılır.
+- Təyin olunan bildiriş sayı limiti real Chromium-da yoxlanılır.
 
 AVIS sorğuları test cavabları ilə qarşılanır; canlı hesaba sorğu göndərilmir.
 Popup browser API sərhədi emulyasiya edilir; native MV3 yüklənməsi və
@@ -83,6 +86,19 @@ Nəticələr və müqayisə şəkilləri `test-results/` altında yaradılır v�
 Snapshot-un səkkiz faylı, ölçüləri, SHA-256 və Git blob/tree ID-ləri
 `source.json`-da qeydə alınıb. Nüsxələr Git obyektlərindən sətirsonu çevrilmədən alınıb.
 Fixture `*.js.txt` faylları production build-ə daxil edilmir.
+
+GitHub mənbəyi ilə müqayisəni təkrarlamaq üçün:
+
+```powershell
+git clone https://github.com/orkhust/avis.git .migration/source-review
+npm run audit:upstream -- .migration/source-review
+```
+
+Əmr klonun commit/tree-sini, səkkiz faylın Git obyektlərini, snapshot-ların
+baytlarını və üç skriptin icra ağacını tutuşdurur. Bütün adlı funksiyaların
+orijinal və TypeScript sətir nömrələri `test-results/upstream-audit.json`-da
+yazılır. Klonun HEAD-i başqa commit olarsa audit dayanır; yeni mənbə ayrıca
+incələnməlidir. Adi `npm run verify` üçün klon və şəbəkə tələb olunmur.
 
 ## İcazələr və əməliyyatlar
 

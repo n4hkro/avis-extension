@@ -459,33 +459,40 @@ async function main() {
       .digest("hex");
 
     await migratedPopup.locator("#allTasks").uncheck();
-    await migratedPopup.locator("#maxTasks").fill("2");
+    await migratedPopup.locator("#maxTasks").fill("3");
     await migratedPopup.locator("#interval").fill("0.1");
-    for (const taskType of [
-      "AdminDocReview",
-      "IntDocExamine",
-      "OutDocExamine",
-    ]) {
-      await migratedPopup.locator('input[value="' + taskType + '"]').uncheck();
-    }
     await migratedPopup.locator("#start").click();
     await portal.waitForFunction(
       () =>
         window.__AVIS_EXTENSION_RUNNING__ === false &&
-        window.__AVIS_V11_RUN__?.summary.processedTasks === 4,
+        window.__AVIS_V11_RUN__?.summary.processedTasks === 3,
       undefined,
       { timeout: 20000 },
     );
     const run = (await portal.evaluate(
       () => window.__AVIS_V11_RUN__,
     )) as EngineRun;
-    assert.equal(run.summary.filesDownloadedTriggered, 4);
+    assert.equal(run.summary.filesDownloadedTriggered, 3);
     assert.equal(run.summary.fileErrors, 0);
     assert.equal(run.summary.readMarkedTotal, 2);
     assert.equal(run.summary.skippedUnknownTaskCount, 1);
-    assert.equal(run.config.MAX_TASKS, 0);
-    assert.equal(run.config.TASK_TYPE_FILTERS, null);
-    assert.equal(downloads.length, 4);
+    assert.equal(run.config.MAX_TASKS, 3);
+    assert.deepEqual(run.config.TASK_TYPE_FILTERS, [
+      "AdminDocReview",
+      "ExamineDoc",
+      "IntDocExamine",
+      "OutDocExamine",
+    ]);
+    assert.deepEqual(
+      run.results.map((task) => task.taskType),
+      ["AdminDocReview", "ExamineDoc", "IntDocExamine"],
+    );
+    assert.equal(downloads.length, 3);
+    assert.equal(
+      requests.some((request) => request.path.includes("fixture-task-4")),
+      false,
+      "Task 4 must not be queried after the selected three-task limit.",
+    );
     assert.equal(await portal.locator(".avis-tasktype-badge").count(), 5);
     assert.equal(
       await portal.locator("#avis-unknown-tasktype-notice").count(),
@@ -504,8 +511,13 @@ async function main() {
     assert.deepEqual(
       await portal.evaluate(() => window.__AVIS_EXTENSION_CONFIG__),
       {
-        taskTypes: ["ExamineDoc"],
-        maxTasks: 2,
+        taskTypes: [
+          "AdminDocReview",
+          "ExamineDoc",
+          "IntDocExamine",
+          "OutDocExamine",
+        ],
+        maxTasks: 3,
         intervalMs: 100,
       },
     );
@@ -565,7 +577,7 @@ async function main() {
       nativeMv3Loaded: true,
       popupPixelsIdentical: true,
       popupPngSha256,
-      compiledEngineProcessedAllFourTypes: true,
+      configuredTaskLimitApplied: run.summary.processedTasks === 3,
       realBrowserDownloads: downloads.length,
       originalReadMutationOrderPreserved: true,
       unknownTasksNotQueried: true,

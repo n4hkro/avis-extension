@@ -9,6 +9,23 @@ import {
 async function parity(scenario: EngineScenario) {
   const original = await runEngine(scenario, "upstream");
   const migrated = await runEngine(scenario, "typescript");
+  // The TypeScript engine now reports and applies the UI's task selection and
+  // limit. Keep full request/file/report parity checks for everything else.
+  if (original.report && migrated.report) {
+    original.report.config.TASK_TYPE_FILTERS =
+      migrated.report.config.TASK_TYPE_FILTERS;
+    original.report.config.MAX_TASKS = migrated.report.config.MAX_TASKS;
+    const configLog = original.logs.find(
+      (entry) => Array.isArray(entry) && entry[2] === "Tənzimləmələr:",
+    ) as unknown[] | undefined;
+    const loggedConfig = configLog?.[3] as
+      | { TASK_TYPE_FILTERS: string[] | null; MAX_TASKS: number }
+      | undefined;
+    if (loggedConfig) {
+      loggedConfig.TASK_TYPE_FILTERS = migrated.report.config.TASK_TYPE_FILTERS;
+      loggedConfig.MAX_TASKS = migrated.report.config.MAX_TASKS;
+    }
+  }
   expect(migrated).toEqual(original);
   return migrated;
 }
@@ -130,13 +147,84 @@ describe("upstream and TypeScript engine behavior", () => {
     expect(result.unknown?.[0]?.count).toBe(1);
   });
 
-  it("preserves the latest upstream behavior that ignores selection and task limits", async () => {
+  it("applies the selected maximum and never queries tasks after that limit", async () => {
+    const scenario: EngineScenario = {
+      tasks: [
+        { taskType: "AdminDocReview" },
+        { taskType: "ExamineDoc" },
+        { taskType: "IntDocExamine" },
+        { taskType: "OutDocExamine" },
+      ],
+      config: {
+        taskTypes: [
+          "AdminDocReview",
+          "ExamineDoc",
+          "IntDocExamine",
+          "OutDocExamine",
+        ],
+        maxTasks: 3,
+        intervalMs: 275,
+      },
+    };
+    const result = await runEngine(scenario);
+    expect(result.report?.summary.processedTasks).toBe(3);
+    expect(result.report?.summary.filesDownloadedTriggered).toBe(3);
+    expect(result.report?.config.MAX_TASKS).toBe(3);
+    expect(result.report?.config.TASK_TYPE_FILTERS).toEqual(
+      scenario.config?.taskTypes,
+    );
+    expect(result.report?.results.map((task) => task.taskType)).toEqual([
+      "AdminDocReview",
+      "ExamineDoc",
+      "IntDocExamine",
+    ]);
+    expect(
+      result.requests.some((request) => request.path.includes("task-4")),
+    ).toBe(false);
+    expect(result.delays.filter((delay) => delay === 275)).toHaveLength(6);
+
+    const original = await runEngine(scenario, "upstream");
+    expect(original.report?.summary.processedTasks).toBe(4);
+  });
+
+  it("applies the selected task types before applying the maximum", async () => {
+    const result = await runEngine({
+      tasks: [
+        { taskType: "AdminDocReview" },
+        { taskType: "ExamineDoc" },
+        { taskType: "IntDocExamine" },
+        { taskType: "OutDocExamine" },
+      ],
+      config: { taskTypes: ["OutDocExamine"], maxTasks: 3 },
+    });
+    expect(result.report?.summary.processedTasks).toBe(1);
+    expect(result.report?.results.map((task) => task.taskType)).toEqual([
+      "OutDocExamine",
+    ]);
+    expect(
+      result.requests.some(
+        (request) =>
+          request.path.includes("/api/internal/") ||
+          request.path.includes("/api/karg/") ||
+          request.path.includes("/api/order/"),
+      ),
+    ).toBe(false);
+  });
+
+  it("retains a zero task limit as unlimited", async () => {
     const result = await parity({
       tasks: [{ taskType: "IntDocExamine" }, { taskType: "OutDocExamine" }],
-      config: { taskTypes: ["AdminDocReview"], maxTasks: 1, intervalMs: 275 },
+      config: {
+        taskTypes: ["IntDocExamine", "OutDocExamine"],
+        maxTasks: 0,
+        intervalMs: 275,
+      },
     });
     expect(result.report?.summary.processedTasks).toBe(2);
-    expect(result.report?.config.TASK_TYPE_FILTERS).toBeNull();
+    expect(result.report?.config.TASK_TYPE_FILTERS).toEqual([
+      "IntDocExamine",
+      "OutDocExamine",
+    ]);
     expect(result.report?.config.MAX_TASKS).toBe(0);
     expect(result.delays.filter((delay) => delay === 275)).toHaveLength(4);
   });

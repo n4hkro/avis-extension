@@ -63,9 +63,12 @@ Bütün **49 adlı funksiya** saxlanılıb; feature-lərə yenidən bölünmə a
 12. **Sequential queue:** cari task bitmədən növbəti preflight yoxdur; uğursuzluqda növbə dayanır.
 13. **Report:** bütün counter-lər, task/file nəticələri, console table-lar və window alias-ları.
 
-Yalnız tip annotasiyaları, type-only import-lar və dar assertion-lar əlavə edilib.
-`strict` və `noUncheckedIndexedAccess` aktivdir; `any`, `@ts-ignore`, `@ts-nocheck`
-ilə gizlətmə tətbiq edilməyib. Yeni endpoint, runtime validator və biznes qaydası yoxdur.
+Əsas dəyişikliklər tip annotasiyaları, type-only import-lar və dar assertion-lardır.
+İstifadəçi limitinin düzəlişi mövcud `TASK_TYPE_FILTERS` və `MAX_TASKS`
+dəyərlərini popup config-indən götürür; bu iki dəyərdən başqa mühərrik sintaksisi
+dəyişməyib. `strict` və `noUncheckedIndexedAccess` aktivdir; `any`, `@ts-ignore`,
+`@ts-nocheck` ilə gizlətmə tətbiq edilməyib. Yeni endpoint və ya runtime
+validator yoxdur.
 
 ## Dörd task növünün API xəritəsi
 
@@ -141,13 +144,11 @@ Default toolbar popup-udur; dashboard ayrıca səth kimi qalır.
 
 ## Mənbədən dəyişdirilmədən saxlanmış xüsusiyyətlər
 
-1. Son commit CONFIG filtrlərini null, MAX_TASKS-ı 0 edir. UI taskTypes/maxTasks
-   göndərsə də mühərrik bütün dəstəklənən görünən task-ları emal edir. Testlə qorunur.
-2. Tam page/session yoxlaması start-dadır; ilkin refresh-in bəzi hallarda
+1. Tam page/session yoxlaması start-dadır; ilkin refresh-in bəzi hallarda
    Portal hazırdır göstərməsi sərtləşdirilməyib.
-3. Polling/read-confirmation mərhələsinə əlavə stop/abort nöqtələri daxil edilməyib.
-4. Sertifikat trust chain və revocation yoxlaması əlavə edilməyib.
-5. Boş attachment siyahısı ilə Int/Out üçün DOWNLOAD_COMPLETE, optional status
+2. Polling/read-confirmation mərhələsinə əlavə stop/abort nöqtələri daxil edilməyib.
+3. Sertifikat trust chain və revocation yoxlaması əlavə edilməyib.
+4. Boş attachment siyahısı ilə Int/Out üçün DOWNLOAD_COMPLETE, optional status
    xətalarının işlənməsi və normalizə edilmiş adın disposition fallback-dən üstünlüyü qalır.
 
 Bunların dəyişməsi ayrıca funksional qərar olardı; TypeScript keçidində edilməyib.
@@ -160,18 +161,20 @@ Bunların dəyişməsi ayrıca funksional qərar olardı; TypeScript keçidində
 | --- | --- |
 | Strict TypeScript | Keçdi |
 | Biome | Xəta/xəbərdarlıq yoxdur |
-| Vitest | 6 test faylı, 145 uğurlu test |
+| Vitest | 6 test faylı, 147 uğurlu test |
 | Mənbə provenance-i | 8 Git blob, SHA-256, ölçü, sətir sayı və bütöv Git tree eynidir |
 | Chrome MV3 build və native yüklənmə | Keçdi |
 | Popup PNG müqayisəsi | Tam eyni |
-| Compiled mühərrik | 4 task növü, 4 browser download, 0 fayl xətası |
+| Compiled mühərrik | 3 limitli task və endirmə, 0 fayl xətası |
 | Read mutation-ları | PUT → PUT → POST |
 | Naməlum növ | Xəbərdarlıq var; API sorğusu yoxdur |
 | Dashboard/worker | Native messaging, storage və malformed/unauthorized rəddi keçdi |
 
 AST yoxlaması bütün operatorları, literal-ları, binding növlərini, funksiyaları,
-budaqları və çağırış ardıcıllığını müqayisə edir. Yalnız trivia və artıq mötərizə
-nəzərə alınmır. Engine Promise müqaviləsi ayrıca icra testi ilə qorunur.
+budaqları və çağırış ardıcıllığını müqayisə edir. Mühərrik üçün yalnız popup-dan
+gələn task filtri və sayını qəbul edən iki config dəyəri normallaşdırılır; həmin
+davranış ayrıca icra testləri ilə yoxlanır. Engine Promise müqaviləsi ayrıca
+icra testi ilə qorunur.
 
 Behavior testləri HTTP, endirmə, fasilə, log, report və DOM nəticələrini
 orijinal və TypeScript üçün tutuşdurur. Server təsdiqsizliyi, read race, məxfi/itkin/
@@ -185,3 +188,35 @@ Bütün AVIS sorğuları yaddaşda qarşılanıb; canlı portal və sessiya isti
 Popup scripting sərhədi Promise gözləməsi ilə emulyasiya edilib; MV3 yüklənməsi,
 dashboard və worker mesajlaşması ayrıca real Chrome API-ləri ilə yoxlanıb.
 Bu yoxlamalar canlı portalın gələcək API dəyişiklikləri barədə zəmanət vermir.
+
+## GitHub-dan təkrar klonla müstəqil audit
+
+3 dekabr 2026-da repo yenidən `.migration/source-review/` qovluğuna tam
+klonlandı. GitHub default branch-in HEAD-i yenə
+`007fc23e0ccd9bace41eac28702508fc90a41ac3`, bütöv tree-si isə
+`4c928451004621200246b72ddd2ff1e773a11bf7` oldu.
+Mövcud TypeScript keçidi həmin mənbə ilə yenidən incələndi.
+
+`npm run audit:upstream -- .migration/source-review` auditin təkrar
+işlədilə bilən əmridir. Yoxlama snapshot-un öz daxilində uyğunluqla kifayətlənmir:
+klonun real Git obyektləri ilə səkkiz faylın tam inventarını, modlarını,
+blob ID-lərini, baytlarını, ölçülərini, sətir sayını və SHA-256 dəyərlərini
+müqayisə edir. Sonra üç TypeScript skriptinin bütün icra ağaclarını yoxlayır,
+adlı funksiyaların hər biri üçün mənbə və TypeScript sətirlərini qeydə alır.
+Ətraflı nəticə `test-results/upstream-audit.json` daxilindədir.
+
+Upstream müqayisəsindən sonra say limiti ilə bağlı işləmə xətası düzəldildi.
+
+### Bildiriş limiti və taskType seçimi
+
+İstifadəçi 3 limitini təyin edəndə, taskType-lar süzüldükdən sonra mühərrik ən
+çox üç görünən uyğun bildirişi növbəyə əlavə edir. Limitdən sonrakı
+bildirişlər üçün status/preflight API sorğusu göndərilmir. “Bütün uyğun
+bildirişlər” seçildikdə gələn `maxTasks=0` limiti əvvəlki kimi söndürür.
+Popup-un görünüşü, yazıları və CSS-i dəyişməyib.
+
+Regression testləri ilk üç tapşırığın fayllarının endirilməsini və dördüncü
+tapşırığa sıfır sorğunu, taskType filtrini, sıfır limiti və standalone
+default-u yoxlayır. `npm run verify` 147 test, strict TypeScript, lint,
+production build və Chromium yoxlamalarını uğurla tamamlayır. Brauzer
+yoxlamasında üç fayl endirilir, popup PNG-ləri eyni qalır, fayl xətası yoxdur.

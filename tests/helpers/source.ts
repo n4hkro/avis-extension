@@ -119,7 +119,21 @@ export function runtimeStructure(code: string): string {
 }
 
 export function assertSameRuntime(name: EntrypointName): string {
-  const original = runtimeStructure(upstreamCode(name));
+  let originalSource = upstreamCode(name);
+  if (name === "engine") {
+    // The explicit bug fix wires the popup's existing task selection/limit
+    // into CONFIG. Normalize only those two original hard-coded defaults so
+    // the remaining engine syntax is still compared in full.
+    const previous = "    TASK_TYPE_FILTERS: null,\n    MAX_TASKS: 0,";
+    const corrected =
+      "    TASK_TYPE_FILTERS: extensionOptions?.taskTypes ?? null,\n" +
+      "    MAX_TASKS: extensionOptions?.maxTasks ?? 0,";
+    if (originalSource.split(previous).length !== 2) {
+      throw new Error("Expected one upstream task-filter default block.");
+    }
+    originalSource = originalSource.replace(previous, corrected);
+  }
+  const original = runtimeStructure(originalSource);
   const migrated = runtimeStructure(entrypointCode(name));
   if (original !== migrated) {
     let offset = 0;

@@ -74,10 +74,10 @@ export default defineUnlistedScript(() => {
     ]);
 
     const CONFIG: Engine.EngineRuntimeConfig = {
-      // Always process all four supported task types; unknown types are skipped.
+      // Respect the selected task types; unknown types are always skipped.
       TASK_TYPE_FILTER: null,
-      TASK_TYPE_FILTERS: null,
-      MAX_TASKS: 0,
+      TASK_TYPE_FILTERS: extensionOptions?.taskTypes ?? null,
+      MAX_TASKS: extensionOptions?.maxTasks ?? 0,
 
       // true = all attachments; false = main attachment, or first if no main
       DOWNLOAD_ALL_ATTACHMENTS: true,

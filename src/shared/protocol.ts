@@ -1,0 +1,66 @@
+import { z } from "zod";
+import {
+  type ProcessingSettings,
+  ProcessingSettingsSchema,
+} from "@/features/task-processing/settings";
+
+const TabIdSchema = z.number().int().positive();
+
+export const ExtensionRequestSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("settings/get") }).strict(),
+  z
+    .object({
+      type: z.literal("settings/save"),
+      settings: ProcessingSettingsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("portal/status"),
+      targetTabId: TabIdSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("portal/start"),
+      targetTabId: TabIdSchema,
+      settings: ProcessingSettingsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("portal/stop"),
+      targetTabId: TabIdSchema,
+    })
+    .strict(),
+]);
+
+export type ExtensionRequest = z.infer<typeof ExtensionRequestSchema>;
+
+export interface PortalStatus {
+  targetTabId: number;
+  pageUrl: string | null;
+  isAvisPage: boolean;
+  isTasksPage: boolean;
+  hasSession: boolean;
+  running: boolean;
+  summary: Record<string, unknown> | null;
+  error: string | null;
+}
+
+export interface RequestResponseMap {
+  "settings/get": ProcessingSettings;
+  "settings/save": ProcessingSettings;
+  "portal/status": PortalStatus;
+  "portal/start": { started: true };
+  "portal/stop": { requested: true };
+}
+
+export type ExtensionReply<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: string };
+
+export const ExtensionReplySchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), data: z.unknown() }).strict(),
+  z.object({ ok: z.literal(false), error: z.string() }).strict(),
+]);

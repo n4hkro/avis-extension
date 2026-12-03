@@ -1,0 +1,54 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "ignoreUnknown": true,
+    "includes": ["src/**", "tests/**/*.ts", "scripts/**", "wxt.config.ts", "vitest.config.ts"]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended"
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["src/entrypoints/popup/style.css", "src/entrypoints/popup/index.html"],
+      "formatter": { "enabled": false }
+    },
+    {
+      "includes": ["src/entrypoints/console.ts", "src/entrypoints/popup/main.ts", "src/entrypoints/tasktype-badges.ts"],
+      "linter": {
+        "rules": {
+          "style": { "useTemplate": "off", "noNonNullAssertion": "off" },
+          "complexity": { "useOptionalChain": "off" },
+          "performance": { "useDomNodeTextContent": "off" },
+          "suspicious": { "noRedundantUseStrict": "off", "noControlCharactersInRegex": "off" }
+        }
+      }
+    },
+    {
+      "includes": ["tests/**/*.ts", "scripts/**/*.ts"],
+      "linter": {
+        "rules": {
+          "style": { "useTemplate": "off", "noNonNullAssertion": "off" }
+        }
+      }
+    }
+  ],
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double",
+      "semicolons": "always"
+    }
+  }
+}

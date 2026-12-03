@@ -1,0 +1,8 @@
+node_modules/
+.output/
+.wxt/
+coverage/
+avis_raw_capture*/
+.migration/
+.browser-test-profile/
+test-results/

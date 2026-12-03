@@ -1,0 +1,71 @@
+{
+  "repository": "https://github.com/orkhust/avis",
+  "commit": "007fc23e0ccd9bace41eac28702508fc90a41ac3",
+  "tree": "4c928451004621200246b72ddd2ff1e773a11bf7",
+  "files": {
+    "console.js": {
+      "fixture": "console.js.txt",
+      "mode": "100644",
+      "bytes": 84388,
+      "lines": 2457,
+      "sha256": "17786591fa7624b17e53323914e10790bc29839262e85953eeaaeb209bdffa53",
+      "gitBlob": "f35a9c88fbe92fbc36d6e49f821aa79549126784"
+    },
+    "manifest.json": {
+      "fixture": "manifest.json",
+      "mode": "100644",
+      "bytes": 391,
+      "lines": 11,
+      "sha256": "bb4b1de18a3bacff3ebc31b910b2a3a59c661d4be3ab358385f2855717189c25",
+      "gitBlob": "d1f0ec6253f2491e9dc231380c8259e8cffab6ed"
+    },
+    "popup.css": {
+      "fixture": "popup.css",
+      "mode": "100644",
+      "bytes": 2359,
+      "lines": 33,
+      "sha256": "77a842fee0c56d60ee0d6a4dcfb50905b7448510a5247d08cf7a7baa37e7c067",
+      "gitBlob": "fdca6ff9d4f7577afc2271809fcfbe525805cace"
+    },
+    "popup.html": {
+      "fixture": "popup.html",
+      "mode": "100644",
+      "bytes": 2595,
+      "lines": 55,
+      "sha256": "af5d733a365a30e8f397a5cee8f00cea0cf02311b784868ab5fc373b135b37fc",
+      "gitBlob": "2b10736323b65bd24eeb169df547d6f7961482f7"
+    },
+    "popup.js": {
+      "fixture": "popup.js.txt",
+      "mode": "100644",
+      "bytes": 6978,
+      "lines": 215,
+      "sha256": "686a80857d93d52345126ecc3d68fb362025d9e1cd80f058528b9d669a106383",
+      "gitBlob": "5cea309c003a0fbcf6140ed6c0cac9a3dde51274"
+    },
+    "README-EXTENSION.md": {
+      "fixture": "README-EXTENSION.md",
+      "mode": "100644",
+      "bytes": 2666,
+      "lines": 33,
+      "sha256": "5c78db25d165058880888dbf0b7a86adb8bad0c7291810db32bd9025c5412fb3",
+      "gitBlob": "16a0860248e3b6d9b1b781f4bfaa6f941b655c1a"
+    },
+    "tasktype-badges.js": {
+      "fixture": "tasktype-badges.js.txt",
+      "mode": "100644",
+      "bytes": 5031,
+      "lines": 123,
+      "sha256": "43c2c9426e3bfc96bb0db26b53b5d8db6b4574072b70d17ffd2621310750b83b",
+      "gitBlob": "0a1aadf2ba774a78f32e54374d6ff9afdd243245"
+    },
+    "temp.json": {
+      "fixture": "temp.json",
+      "mode": "100644",
+      "bytes": 1,
+      "lines": 1,
+      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+      "gitBlob": "8b137891791fe96927ad78e64b0aad7bded08bdc"
+    }
+  }
+}

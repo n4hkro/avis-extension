@@ -1,269 +1,259 @@
 import { describe, expect, it } from "vitest";
-import {
-  type PopupAction,
-  type PopupFixture,
-  runPopup,
-} from "./helpers/popup-harness";
+import { ProcessingSettingsSchema } from "../src/features/task-processing/settings";
+import { type PopupAction, runPopup } from "./helpers/popup-harness";
 
-async function parity(fixture: PopupFixture = {}, actions: PopupAction[] = []) {
-  const original = await runPopup(fixture, actions, "upstream");
-  const migrated = await runPopup(fixture, actions, "typescript");
-  expect(migrated).toEqual(original);
-  return migrated;
-}
-
-describe("original popup UI and browser orchestration", () => {
-  it("loads defaults and adds task labels independently of processing", async () => {
-    const result = await parity();
+describe("popup processing controls", () => {
+  it("uses the Promise browser namespace when native chrome uses MV2 callbacks (current 4)", async () => {
+    const result = await runPopup({ callbackChrome: true }, [
+      { type: "click", id: "start" },
+    ]);
+    expect(result.final.page.running).toBe(true);
+    expect(result.final.status.text).toContain("Emal davam edir");
+  });
+  it("keeps start blocked after a settings read failure across successful polls (current 6)", async () => {
+    const result = await runPopup({ storageReadError: true }, [
+      { type: "tick" },
+      { type: "tick" },
+      { type: "click", id: "start" },
+    ]);
+    expect(result.final.buttons).toContainEqual({
+      id: "start",
+      disabled: true,
+    });
+    expect(
+      result.final.calls.some((call) => call.type === "portal/start"),
+    ).toBe(false);
+    expect(result.final.status.text).toContain("storage read failed");
+  });
+  it("keeps stop usable when settings cannot load for an existing run (current 6)", async () => {
+    const result = await runPopup({ storageReadError: true, running: true }, [
+      { type: "tick" },
+      { type: "click", id: "stop" },
+    ]);
+    expect(result.final.calls).toContainEqual({
+      type: "portal/stop",
+      targetTabId: 41,
+    });
+    expect(result.final.page.stop).toBe(true);
+  });
+  it("can reopen on a non-tasks AVIS route and stop an existing SPA run (current 5)", async () => {
+    const result = await runPopup(
+      { pageUrl: "https://avis2.taxes.gov.az/member/home", running: true },
+      [{ type: "click", id: "stop" }],
+    );
+    expect(result.initial.buttons).toContainEqual({
+      id: "start",
+      disabled: true,
+    });
+    expect(result.initial.buttons).toContainEqual({
+      id: "stop",
+      disabled: false,
+    });
+    expect(result.final.page.stop).toBe(true);
+  });
+  it("preserves a local validation error across polling until a field changes (current 22)", async () => {
+    const actions: PopupAction[] = [
+      { type: "tasks", selected: [] },
+      { type: "click", id: "start" },
+      { type: "tick" },
+    ];
+    const failed = await runPopup({}, actions);
+    expect(failed.final.status.className).toBe("status error");
+    expect(failed.final.status.text).toContain("Ən azı bir");
+    const changed = await runPopup({}, [
+      ...actions,
+      { type: "input", id: "interval", value: "2" },
+    ]);
+    expect(changed.final.status.className).toBe("status");
+  });
+  it("loads settings and is ready only on an authenticated AVIS task page", async () => {
+    const result = await runPopup();
     expect(result.initial.status.text).toContain("Portal hazırdır");
-    expect(
-      result.initial.controls.filter((input) => input.checked),
-    ).toHaveLength(5);
-    expect(result.initial.buttons).toEqual([
-      { id: "start", disabled: false },
-      { id: "stop", disabled: true },
-    ]);
-    expect(result.initial.calls).toContainEqual({
-      type: "scripting/execute",
-      kind: "tasktype-badges.js",
-      target: { tabId: 41 },
-      world: "MAIN",
-      files: ["tasktype-badges.js"],
-      args: null,
+    expect(result.initial.buttons).toContainEqual({
+      id: "start",
+      disabled: false,
+    });
+    expect(result.initial.buttons).toContainEqual({
+      id: "stop",
+      disabled: true,
     });
   });
-
-  it("merges saved settings with defaults and preserves the avisSettings storage key", async () => {
-    const result = await parity({
-      storedSettings: {
-        taskTypes: ["OutDocExamine"],
-        allTasks: false,
-        maxTasks: 17,
-        intervalSeconds: 2.5,
-      },
-    });
-    expect(
-      result.initial.controls.find((input) => input.id === "maxTasks"),
-    ).toMatchObject({ value: "17", disabled: false });
-    expect(
-      result.initial.controls.find((input) => input.id === "interval")?.value,
-    ).toBe("2.5");
-  });
-
-  it.each([
-    { storedSettings: { taskTypes: null } },
-    { storageReadError: true },
-  ])(
-    "falls back to defaults when saved settings cannot be applied",
-    async (fixture) => {
-      const result = await parity(fixture);
-      expect(
-        result.initial.controls.filter((input) => input.checked),
-      ).toHaveLength(5);
-    },
-  );
-
-  it("toggles the maximum count field without changing its value", async () => {
-    const result = await parity({}, [
-      { type: "toggle", checked: false },
-      { type: "input", id: "maxTasks", value: "13" },
-    ]);
-    expect(
-      result.final.controls.find((input) => input.id === "maxTasks"),
-    ).toMatchObject({ value: "13", disabled: false });
-  });
-
-  it("saves validated inputs, configures MAIN world and injects the full engine in order", async () => {
-    const result = await parity({}, [
-      { type: "tasks", selected: ["AdminDocReview", "IntDocExamine"] },
-      { type: "toggle", checked: false },
-      { type: "input", id: "maxTasks", value: "7" },
-      { type: "input", id: "interval", value: "1.25" },
-      { type: "click", id: "start" },
-    ]);
-    expect(result.final.storage.avisSettings).toEqual({
-      taskTypes: ["AdminDocReview", "IntDocExamine"],
-      allTasks: false,
-      maxTasks: 7,
-      intervalSeconds: 1.25,
-    });
-    expect(result.final.page.config).toEqual({
-      taskTypes: ["AdminDocReview", "IntDocExamine"],
-      maxTasks: 7,
-      intervalMs: 1250,
-    });
-    expect(result.final.status.className).toBe("status success");
-    const scriptKinds = result.final.calls
-      .filter((call) => (call as { type: string }).type === "scripting/execute")
-      .map((call) => (call as { kind: string }).kind);
-    expect(scriptKinds).toEqual([
-      "probe",
-      "tasktype-badges.js",
-      "probe",
-      "tasktype-badges.js",
-      "configure",
-      "console.js",
-    ]);
-    expect(result.final.buttons).toEqual([
-      { id: "start", disabled: true },
-      { id: "stop", disabled: false },
-    ]);
-  });
-
-  it("maps unlimited tasks to maxTasks=0 and rounds intervals to milliseconds", async () => {
-    const result = await parity({}, [
-      { type: "input", id: "interval", value: "0.1234" },
-      { type: "click", id: "start" },
-    ]);
-    expect(result.final.page.config).toMatchObject({
-      maxTasks: 0,
-      intervalMs: 123,
-    });
-  });
-
-  it.each([
-    {
-      actions: [{ type: "tasks", selected: [] }],
-      error: "Ən azı bir taskType seçin",
-    },
-    {
-      actions: [{ type: "input", id: "interval", value: "0.09" }],
-      error: "0.1–60",
-    },
-    {
-      actions: [{ type: "input", id: "interval", value: "60.1" }],
-      error: "0.1–60",
-    },
-    {
-      actions: [
-        { type: "toggle", checked: false },
-        { type: "input", id: "maxTasks", value: "0" },
-      ],
-      error: "1–100000",
-    },
-    {
-      actions: [
-        { type: "toggle", checked: false },
-        { type: "input", id: "maxTasks", value: "1.5" },
-      ],
-      error: "1–100000",
-    },
-    {
-      actions: [
-        { type: "toggle", checked: false },
-        { type: "input", id: "maxTasks", value: "100001" },
-      ],
-      error: "1–100000",
-    },
-  ] as { actions: PopupAction[]; error: string }[])(
-    "keeps validation and error text: $error",
-    async ({ actions, error }) => {
-      const result = await parity({}, [
-        ...actions,
-        { type: "click", id: "start" },
-      ]);
-      expect(result.final.status.text).toContain(error);
-      expect(result.final.status.className).toBe("status error");
-      expect(result.final.page.config).toBeNull();
-      expect(result.final.storage.avisSettings).toBeUndefined();
-      expect(result.final.buttons[0]?.disabled).toBe(false);
-    },
-  );
 
   it.each([
     { token: null },
+    { token: "not-a-jwt" },
     { pageUrl: "https://avis2.taxes.gov.az/member/home" },
-    {
-      pageUrl: "http://avis2.taxes.gov.az/member/tasks",
-      tabUrl: "https://avis2.taxes.gov.az/member/tasks",
-    },
-  ])(
-    "does not inject the engine without a valid page/session",
-    async (fixture) => {
-      const result = await parity(fixture, [{ type: "click", id: "start" }]);
-      expect(result.final.status.className).toBe("status error");
-      expect(result.final.page.config).toBeNull();
-    },
-  );
-
-  it.each([
+    { pageUrl: "https://example.invalid/member/tasks" },
+    { pageUrl: "https://avis2.taxes.gov.az/member/tasks-other" },
+    { pageUrl: "http://avis2.taxes.gov.az/member/tasks" },
     { noTab: true },
     { tabId: null },
     { tabUrl: null },
-    { tabUrl: "http://avis2.taxes.gov.az/member/tasks" },
-  ])("keeps the active-tab error handling", async (fixture) => {
-    const result = await parity(fixture, [{ type: "click", id: "start" }]);
-    expect(result.initial.status.text).toContain("Portal tabına keçin");
+  ])("blocks invalid tabs and sessions: %j", async (fixture) => {
+    const result = await runPopup(fixture, [{ type: "click", id: "start" }]);
     expect(result.final.status.className).toBe("status error");
+    expect(result.final.buttons).toContainEqual({
+      id: "start",
+      disabled: true,
+    });
+    expect(
+      result.final.calls.some((call) => call.type === "portal/start"),
+    ).toBe(false);
   });
 
-  it("detects a processing race before configuring or injecting the engine", async () => {
-    const result = await parity({}, [
-      { type: "page", values: { __AVIS_EXTENSION_RUNNING__: true } },
-      { type: "click", id: "start" },
-    ]);
-    expect(result.final.status.text).toContain("artıq davam edir");
-    expect(result.final.page.config).toBeNull();
+  it("returns from launch while processing, with stop enabled", async () => {
+    const result = await runPopup({}, [{ type: "click", id: "start" }]);
+    expect(result.final.page.running).toBe(true);
+    expect(result.final.buttons).toContainEqual({
+      id: "stop",
+      disabled: false,
+    });
+    expect(result.final.status.text).toContain("Emal davam edir");
   });
 
-  it("shows running state and sends the safe-stop flag to MAIN world", async () => {
-    const result = await parity({ running: true }, [
+  it("keeps the target tab and sends stop while processing", async () => {
+    const result = await runPopup({ running: true }, [
       { type: "click", id: "stop" },
     ]);
-    expect(result.initial.buttons[0]?.disabled).toBe(true);
+    expect(result.final.calls).toContainEqual({
+      type: "portal/stop",
+      targetTabId: 41,
+    });
     expect(result.final.page.stop).toBe(true);
-    expect(result.final.status.text).toContain("Dayandırma istəyi göndərildi");
-    expect(result.final.buttons[1]?.disabled).toBe(true);
+    expect(result.final.buttons).toContainEqual({ id: "stop", disabled: true });
+  });
+
+  it("restores stop after a failed stop request", async () => {
+    const result = await runPopup({ running: true, stopError: "Stop failed" }, [
+      { type: "click", id: "stop" },
+    ]);
+    expect(result.final.status.text).toBe("Stop failed");
+    expect(result.final.buttons).toContainEqual({
+      id: "stop",
+      disabled: false,
+    });
+  });
+
+  it("refreshes completion and enables start again", async () => {
+    const result = await runPopup({ running: true }, [
+      {
+        type: "page",
+        values: {
+          __AVIS_EXTENSION_RUNNING__: false,
+          __AVIS_EXTENSION_STATE__: {
+            summary: {
+              outcome: "success",
+              processedTasks: 1,
+              filesDownloadedCompleted: 1,
+            },
+          },
+        },
+      },
+    ]);
+    expect(result.final.buttons).toContainEqual({
+      id: "start",
+      disabled: false,
+    });
+    expect(result.final.buttons).toContainEqual({ id: "stop", disabled: true });
+    expect(result.final.status.text).toContain("Emal tamamlandı");
   });
 
   it.each([
-    {
-      state: { error: "Fixture portal error" },
-      text: "Son xəta: Fixture portal error",
-      className: "status error",
-    },
+    { state: { error: "JWT tapılmadı" } },
     {
       state: {
         summary: {
-          processedTasks: 3,
-          filesDownloadedTriggered: 5,
-          fileErrors: 1,
+          outcome: "error",
+          taskErrors: 1,
+          fileErrors: 0,
+          haltedOnTask: { status: "TASK_ERROR" },
         },
       },
-      text: "Son emal: 3 bildiriş, 5 fayl, 1 fayl xətası.",
-      className: "status success",
     },
-  ])(
-    "displays the previous run without changing report interpretation",
-    async ({ text, className, ...fixture }) => {
-      const result = await parity(fixture);
-      expect(result.initial.status).toEqual({ text, className });
-    },
-  );
-
-  it("continues the initial refresh if visual task labels fail", async () => {
-    const result = await parity({
-      scriptFailures: { "tasktype-badges.js": ["Fixture label failure"] },
-    });
-    expect(result.initial.status.text).toContain("Portal hazırdır");
-    expect(result.initial.warnings).toHaveLength(1);
+    { state: { summary: { outcome: "error", fileErrors: 1 } } },
+  ])("shows fatal and task failures as errors: %j", async (fixture) => {
+    const result = await runPopup(fixture);
+    expect(result.initial.status.className).toBe("status error");
   });
 
-  it.each([
-    { storageWriteError: true },
-    { scriptFailures: { "console.js": ["Fixture engine injection failure"] } },
-    {
-      scriptFailures: {
-        "tasktype-badges.js": ["Initial label failure", "Start label failure"],
-      },
-    },
-    { scriptFailures: { configure: ["Fixture config failure"] } },
-  ])("restores the action buttons after a start failure", async (fixture) => {
-    const result = await parity(fixture, [{ type: "click", id: "start" }]);
-    expect(result.final.status.className).toBe("status error");
-    expect(result.final.buttons).toEqual([
-      { id: "start", disabled: false },
-      { id: "stop", disabled: true },
+  it("shows a stop outcome without a success indication", async () => {
+    const result = await runPopup({
+      state: { summary: { outcome: "stopped" } },
+    });
+    expect(result.initial.status.className).toBe("status stopped");
+  });
+
+  it("reports launch failure and restores start", async () => {
+    const result = await runPopup({ startError: "Webpack runtime tapılmadı" }, [
+      { type: "click", id: "start" },
     ]);
+    expect(result.final.status).toEqual({
+      text: "Webpack runtime tapılmadı",
+      className: "status error",
+    });
+    expect(result.final.buttons).toContainEqual({
+      id: "start",
+      disabled: false,
+    });
+  });
+
+  it.each(
+    (
+      [
+        [{ type: "tasks", selected: [] }],
+        [{ type: "input", id: "interval", value: "0.09" }],
+        [{ type: "input", id: "interval", value: "60.1" }],
+        [
+          { type: "toggle", checked: false },
+          { type: "input", id: "maxTasks", value: "0" },
+        ],
+        [
+          { type: "toggle", checked: false },
+          { type: "input", id: "maxTasks", value: "1.5" },
+        ],
+        [
+          { type: "toggle", checked: false },
+          { type: "input", id: "maxTasks", value: "100001" },
+        ],
+      ] satisfies PopupAction[][]
+    ).map((actions) => ({ actions })),
+  )("validates settings before launch: %j", async ({ actions }) => {
+    const result = await runPopup({}, [
+      ...actions,
+      { type: "click", id: "start" },
+    ]);
+    expect(result.final.status.className).toBe("status error");
+    expect(
+      result.final.calls.some((call) => call.type === "portal/start"),
+    ).toBe(false);
+  });
+
+  it("uses the same canonical settings for an empty disabled maxTasks field", async () => {
+    const result = await runPopup({}, [
+      { type: "tasks", selected: ["ExamineDoc"] },
+      { type: "toggle", checked: false },
+      { type: "input", id: "maxTasks", value: "" },
+      { type: "input", id: "interval", value: "3" },
+      { type: "toggle", checked: true },
+      { type: "click", id: "start" },
+    ]);
+    const stored = ProcessingSettingsSchema.parse(
+      result.final.storage.avisSettings,
+    );
+    expect(stored).toMatchObject({
+      taskTypes: ["ExamineDoc"],
+      maxTasks: 1,
+      intervalSeconds: 3,
+    });
+  });
+
+  it("opens the dashboard with the captured target tab", async () => {
+    const result = await runPopup({}, [{ type: "click", id: "dashboard" }]);
+    expect(result.final.calls).toContainEqual({
+      type: "tabs/create",
+      options: {
+        url: "chrome-extension://fixture/dashboard.html?targetTabId=41",
+      },
+    });
   });
 });

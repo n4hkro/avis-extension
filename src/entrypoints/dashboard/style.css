@@ -340,6 +340,12 @@ h2 {
 .status-waiting {
   background: #f7f8f7;
 }
+.status-error {
+  background: #fff1ef;
+}
+.status-stopped {
+  background: #fff8e7;
+}
 .status-symbol {
   display: grid;
   place-items: center;
@@ -353,6 +359,9 @@ h2 {
 }
 .status-running .status-symbol {
   color: #4276a0;
+}
+.status-error .status-symbol {
+  color: #9b3030;
 }
 .status-card strong {
   display: block;

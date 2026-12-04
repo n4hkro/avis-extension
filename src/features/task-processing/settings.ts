@@ -12,12 +12,31 @@ export type TaskType = z.infer<typeof TaskTypeSchema>;
 
 export const ProcessingSettingsSchema = z
   .object({
-    taskTypes: z.array(TaskTypeSchema).min(1),
+    taskTypes: z.array(TaskTypeSchema).min(1, "Ən azı bir taskType seçin."),
     allTasks: z.boolean(),
-    maxTasks: z.number().int().min(1).max(100_000),
-    intervalSeconds: z.number().min(0.1).max(60),
+    maxTasks: z.number().int(),
+    intervalSeconds: z
+      .number()
+      .min(0.1, "Sabit fasilə 0.1–60 saniyə aralığında olmalıdır.")
+      .max(60, "Sabit fasilə 0.1–60 saniyə aralığında olmalıdır."),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if (!value.allTasks && (value.maxTasks < 1 || value.maxTasks > 100_000)) {
+      context.addIssue({
+        code: "custom",
+        path: ["maxTasks"],
+        message: "Bildiriş sayı 1–100000 aralığında tam ədəd olmalıdır.",
+      });
+    }
+  })
+  .transform((value) => ({
+    ...value,
+    maxTasks:
+      value.allTasks && (value.maxTasks < 1 || value.maxTasks > 100_000)
+        ? 1
+        : value.maxTasks,
+  }));
 
 export type ProcessingSettings = z.infer<typeof ProcessingSettingsSchema>;
 

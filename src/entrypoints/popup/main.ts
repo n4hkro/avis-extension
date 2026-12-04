@@ -1,270 +1,239 @@
-import type { EngineLaunchOptions } from "@/features/task-processing/engine-types";
+import { browser } from "wxt/browser";
+import {
+  DEFAULT_SETTINGS,
+  type ProcessingSettings,
+  ProcessingSettingsSchema,
+  TASK_TYPES,
+} from "@/features/task-processing/settings";
+import { sendRequest } from "@/shared/messaging";
+import { isAvisUrl } from "@/shared/portal";
+import type { PortalStatus } from "@/shared/protocol";
+import { runOutcome, summaryText } from "@/shared/run-presentation";
 
-interface PopupSettings {
-  taskTypes: string[];
-  allTasks: boolean;
-  maxTasks: number;
-  intervalSeconds: number;
-}
-
-("use strict");
-
-const SUPPORTED_TASK_TYPES = [
-  "AdminDocReview",
-  "ExamineDoc",
-  "IntDocExamine",
-  "OutDocExamine",
-];
-const DEFAULT_SETTINGS = {
-  taskTypes: [...SUPPORTED_TASK_TYPES],
-  allTasks: true,
-  maxTasks: 1,
-  intervalSeconds: 1,
+const $ = <T extends HTMLElement>(selector: string) => {
+  const element = document.querySelector<T>(selector);
+  if (!element) throw new Error(`Panel elementi tapılmadı: ${selector}`);
+  return element;
 };
-
-const $ = <T extends HTMLElement = HTMLElement>(selector: string) =>
-  document.querySelector<T>(selector)!;
 const statusEl = $("#status");
 const startButton = $<HTMLButtonElement>("#start");
 const stopButton = $<HTMLButtonElement>("#stop");
+const dashboardButton = $<HTMLButtonElement>("#dashboard");
 const allTasksToggle = $<HTMLInputElement>("#allTasks");
 const maxTasksInput = $<HTMLInputElement>("#maxTasks");
 const intervalInput = $<HTMLInputElement>("#interval");
+let targetTabId: number | null = null;
+let status: PortalStatus | null = null;
+let busy = true;
+let stopping = false;
+let refreshing = false;
+let settingsLoaded = false;
+let statusKnown = false;
+let statusRequest = 0;
+let statusError: string | null = null;
+let notice: { message: string; type: string } | null = null;
 
 function showStatus(message: string, type = "") {
   statusEl.textContent = message;
-  statusEl.className = "status" + (type ? " " + type : "");
+  statusEl.className = `status${type ? ` ${type}` : ""}`;
 }
 
-function selectedTaskTypes() {
-  return [
-    ...document.querySelectorAll<HTMLInputElement>(
-      '#taskTypes input[type="checkbox"]:checked',
-    ),
-  ]
-    .map((input) => input.value)
-    .filter((value) => SUPPORTED_TASK_TYPES.includes(value));
+function renderControls() {
+  startButton.disabled =
+    busy ||
+    !settingsLoaded ||
+    !statusKnown ||
+    !status?.isTasksPage ||
+    !status.hasSession ||
+    Boolean(status.error) ||
+    status.running;
+  stopButton.disabled = stopping || !status?.running || status.stopRequested;
+  dashboardButton.disabled = targetTabId === null;
+  for (const input of document.querySelectorAll<HTMLInputElement>(
+    ".section input",
+  ))
+    input.disabled = !settingsLoaded;
+  maxTasksInput.disabled = !settingsLoaded || allTasksToggle.checked;
 }
 
-function applySettings(settings: PopupSettings) {
+function applySettings(settings: ProcessingSettings) {
   for (const input of document.querySelectorAll<HTMLInputElement>(
     '#taskTypes input[type="checkbox"]',
-  )) {
-    input.checked = settings.taskTypes.includes(input.value);
-  }
-  allTasksToggle.checked = Boolean(settings.allTasks);
-  maxTasksInput.value = String(settings.maxTasks || 1);
-  maxTasksInput.disabled = allTasksToggle.checked;
+  ))
+    input.checked = settings.taskTypes.includes(
+      input.value as ProcessingSettings["taskTypes"][number],
+    );
+  allTasksToggle.checked = settings.allTasks;
+  maxTasksInput.value = String(settings.maxTasks);
+  maxTasksInput.disabled = settings.allTasks;
   intervalInput.value = String(settings.intervalSeconds);
 }
 
-function readSettings() {
-  return {
-    taskTypes: selectedTaskTypes(),
+function readSettings(): ProcessingSettings {
+  const result = ProcessingSettingsSchema.safeParse({
+    taskTypes: [
+      ...document.querySelectorAll<HTMLInputElement>(
+        "#taskTypes input:checked",
+      ),
+    ]
+      .map((input) => input.value)
+      .filter((value) => (TASK_TYPES as readonly string[]).includes(value)),
     allTasks: allTasksToggle.checked,
     maxTasks: Number(maxTasksInput.value),
     intervalSeconds: Number(intervalInput.value),
-  };
-}
-
-function validateSettings(settings: PopupSettings) {
-  if (!settings.taskTypes.length) throw new Error("Ən azı bir taskType seçin.");
-  if (
-    !settings.allTasks &&
-    (!Number.isInteger(settings.maxTasks) ||
-      settings.maxTasks < 1 ||
-      settings.maxTasks > 100000)
-  ) {
-    throw new Error("Bildiriş sayı 1–100000 aralığında tam ədəd olmalıdır.");
-  }
-  if (
-    !Number.isFinite(settings.intervalSeconds) ||
-    settings.intervalSeconds < 0.1 ||
-    settings.intervalSeconds > 60
-  ) {
-    throw new Error("Sabit fasilə 0.1–60 saniyə aralığında olmalıdır.");
-  }
-}
-
-async function getActiveTab(): Promise<
-  chrome.tabs.Tab & { id: number; url: string }
-> {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (
-    !tab ||
-    !Number.isInteger(tab.id) ||
-    !tab.url ||
-    !tab.url.startsWith("https://")
-  ) {
-    throw new Error("Əvvəlcə AVIS/KARG portalını HTTPS səhifəsində açın.");
-  }
-  return tab as chrome.tabs.Tab & { id: number; url: string };
-}
-
-async function getPageState(tabId: number) {
-  const results = await chrome.scripting.executeScript({
-    target: { tabId },
-    world: "MAIN",
-    func: () => ({
-      isHttps: location.protocol === "https:",
-      isTasksPage: location.pathname.includes("/member/tasks"),
-      hasToken: Boolean(localStorage.getItem("aztax-jwt")),
-      running: window.__AVIS_EXTENSION_RUNNING__ === true,
-      state: window.__AVIS_EXTENSION_STATE__ || null,
-    }),
   });
-  return results?.[0]?.result || null;
+  if (!result.success)
+    throw new Error(
+      result.error.issues[0]?.message ?? "Parametrləri yoxlayın.",
+    );
+  return result.data;
 }
 
-async function refreshStatus() {
-  try {
-    const tab = await getActiveTab();
-    const state = await getPageState(tab.id);
-    if (!state) {
-      showStatus("Səhifənin vəziyyəti oxunmadı.");
-      return;
-    }
-    if (state.isTasksPage) {
-      try {
-        await chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          world: "MAIN",
-          files: ["tasktype-badges.js"],
-        });
-      } catch (badgeError) {
-        console.warn("[AVIS] taskType etiketləri əlavə edilmədi:", badgeError);
-      }
-    }
-    if (state.running) {
-      showStatus(
-        "Emal davam edir. Dayandır düyməsi cari təhlükəsiz nöqtədə növbəti əməliyyatı saxlayacaq.",
-      );
-      startButton.disabled = true;
-      stopButton.disabled = false;
-      return;
-    }
-    startButton.disabled = false;
-    stopButton.disabled = true;
-    if (state.state?.error) {
-      showStatus("Son xəta: " + state.state.error, "error");
-    } else if (state.state?.summary) {
-      const s = state.state.summary;
-      showStatus(
-        "Son emal: " +
-          s.processedTasks +
-          " bildiriş, " +
-          s.filesDownloadedTriggered +
-          " fayl, " +
-          s.fileErrors +
-          " fayl xətası.",
-        "success",
-      );
-    } else {
-      showStatus(
-        "Portal hazırdır. Parametrləri seçib emalı başlada bilərsiniz.",
-      );
-    }
-  } catch {
+function renderStatus() {
+  if (notice) showStatus(notice.message, notice.type);
+  else if (statusError) showStatus(statusError, "error");
+  else if (!settingsLoaded) showStatus("Parametrlər yüklənir…");
+  else if (status?.error) showStatus(status.error, "error");
+  else if (status?.running)
     showStatus(
-      "Portal tabına keçin və AVIS/KARG səhifəsində paneli yenidən açın.",
+      status.stopRequested
+        ? "Dayandırma istəyi göndərildi; cari əməliyyatın bitməsi gözlənilir."
+        : "Emal davam edir. Təhlükəsiz dayandır düyməsi ilə saxlaya bilərsiniz.",
     );
+  else if (status?.runError) showStatus(status.runError, "error");
+  else if (status?.summary) {
+    const outcome = runOutcome(status.summary);
+    showStatus(summaryText(status.summary), outcome ?? "error");
+  } else if (statusKnown)
+    showStatus("Portal hazırdır. Parametrləri seçib emalı başlada bilərsiniz.");
+}
+
+async function refreshStatus(force = false) {
+  if (targetTabId === null || (refreshing && !force)) return;
+  const request = ++statusRequest;
+  refreshing = true;
+  try {
+    const nextStatus = await sendRequest({
+      type: "portal/status",
+      targetTabId,
+    });
+    if (request !== statusRequest) return;
+    status = nextStatus;
+    statusKnown = true;
+    statusError = null;
+  } catch (error) {
+    if (request !== statusRequest) return;
+    statusKnown = false;
+    statusError = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (request === statusRequest) {
+      refreshing = false;
+      renderStatus();
+      renderControls();
+    }
   }
 }
 
 async function startProcessing() {
-  startButton.disabled = true;
-  stopButton.disabled = true;
+  if (targetTabId === null || !settingsLoaded || busy) return;
+  ++statusRequest;
+  refreshing = false;
+  busy = true;
+  notice = null;
+  renderControls();
   try {
     const settings = readSettings();
-    validateSettings(settings);
-    await chrome.storage.local.set({ avisSettings: settings });
-
-    const tab = await getActiveTab();
-    const pageState = await getPageState(tab.id);
-    if (
-      !pageState?.isHttps ||
-      !pageState?.isTasksPage ||
-      !pageState?.hasToken
-    ) {
-      throw new Error(
-        "AVIS/KARG daxilində /member/tasks səhifəsini açın və sessiyanı aktiv saxlayın.",
-      );
-    }
-    if (pageState.running) throw new Error("Bu tabda emal artıq davam edir.");
-
-    // Install the read-only taskType labels independently of processing.
-    await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      world: "MAIN",
-      files: ["tasktype-badges.js"],
-    });
-
-    const config = {
-      taskTypes: settings.taskTypes,
-      maxTasks: settings.allTasks ? 0 : settings.maxTasks,
-      intervalMs: Math.round(settings.intervalSeconds * 1000),
-    };
-
-    await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      world: "MAIN",
-      func: (value: EngineLaunchOptions) => {
-        window.__AVIS_EXTENSION_CONFIG__ = value;
-        window.__AVIS_EXTENSION_STOP__ = false;
-      },
-      args: [config],
-    });
-
-    await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      world: "MAIN",
-      files: ["console.js"],
-    });
-
-    showStatus(
-      "Emal başladıldı. Nəticə portalın Console bölməsində də görünəcək.",
-      "success",
-    );
-    stopButton.disabled = false;
+    notice = { message: "Emal başladılır…", type: "" };
+    renderStatus();
+    await sendRequest({ type: "portal/start", targetTabId, settings });
+    notice = null;
+    await refreshStatus(true);
   } catch (error) {
-    showStatus((error as Error).message || String(error), "error");
-    startButton.disabled = false;
-    stopButton.disabled = true;
+    notice = {
+      message: error instanceof Error ? error.message : String(error),
+      type: "error",
+    };
+    renderStatus();
+  } finally {
+    busy = false;
+    renderControls();
   }
 }
 
 async function stopProcessing() {
-  stopButton.disabled = true;
+  if (targetTabId === null) return;
+  ++statusRequest;
+  refreshing = false;
+  notice = null;
+  stopping = true;
+  renderControls();
   try {
-    const tab = await getActiveTab();
-    await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      world: "MAIN",
-      func: () => {
-        window.__AVIS_EXTENSION_STOP__ = true;
-        return true;
-      },
-    });
-    showStatus(
-      "Dayandırma istəyi göndərildi. Başladılmış sorğu bitdikdən sonra yeni fayl/tapşırıq başlamayacaq.",
-    );
+    await sendRequest({ type: "portal/stop", targetTabId });
+    await refreshStatus(true);
   } catch (error) {
-    showStatus((error as Error).message || String(error), "error");
+    notice = {
+      message: error instanceof Error ? error.message : String(error),
+      type: "error",
+    };
+    renderStatus();
+  } finally {
+    stopping = false;
+    renderControls();
   }
 }
 
 allTasksToggle.addEventListener("change", () => {
-  maxTasksInput.disabled = allTasksToggle.checked;
+  renderControls();
 });
-startButton.addEventListener("click", startProcessing);
-stopButton.addEventListener("click", stopProcessing);
+for (const input of document.querySelectorAll<HTMLInputElement>(
+  ".section input",
+))
+  for (const event of ["input", "change"])
+    input.addEventListener(event, () => {
+      notice = null;
+      renderStatus();
+    });
+startButton.addEventListener("click", () => {
+  void startProcessing();
+});
+stopButton.addEventListener("click", () => {
+  void stopProcessing();
+});
+dashboardButton.addEventListener("click", () => {
+  if (targetTabId !== null)
+    void browser.tabs.create({
+      url: `${browser.runtime.getURL("/dashboard.html")}?targetTabId=${targetTabId}`,
+    });
+});
 
-(async function init() {
+renderControls();
+void (async () => {
+  applySettings(DEFAULT_SETTINGS);
   try {
-    const stored = await chrome.storage.local.get("avisSettings");
-    applySettings({ ...DEFAULT_SETTINGS, ...(stored.avisSettings || {}) });
-  } catch {
-    applySettings(DEFAULT_SETTINGS);
+    const [tab] = await browser.tabs.query({
+      active: true,
+      currentWindow: true,
+    });
+    if (!tab?.id || !tab.url || !isAvisUrl(tab.url))
+      throw new Error("AVIS portalında /member/tasks səhifəsini açın.");
+    targetTabId = tab.id;
+    applySettings(await sendRequest({ type: "settings/get" }));
+    settingsLoaded = true;
+    await refreshStatus(true);
+  } catch (error) {
+    notice = {
+      message: error instanceof Error ? error.message : String(error),
+      type: "error",
+    };
+    renderStatus();
+  } finally {
+    busy = false;
+    renderControls();
   }
-  await refreshStatus();
 })();
+const refreshTimer = window.setInterval(() => {
+  void refreshStatus();
+}, 1000);
+window.addEventListener("pagehide", () => window.clearInterval(refreshTimer), {
+  once: true,
+});

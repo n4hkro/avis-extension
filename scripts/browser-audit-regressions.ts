@@ -1,0 +1,891 @@
+import assert from "node:assert/strict";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  type BrowserContext,
+  chromium,
+  type Download,
+  type Page,
+} from "playwright-core";
+import type { EngineRun } from "../src/features/task-processing/engine-types.ts";
+import type { ExtensionReply, PortalStatus } from "../src/shared/protocol.ts";
+import {
+  signedBdocFixture,
+  unicodePathExtra,
+  zipFixture,
+} from "../tests/helpers/archive.ts";
+
+interface Task {
+  taskId: string;
+  documentId: string;
+  fileId: string;
+  title: string;
+  hidden?: boolean;
+  reactOnly?: boolean;
+}
+interface Scenario {
+  name: string;
+  fileName: string;
+  body: Uint8Array<ArrayBuffer>;
+  status?: number;
+  headers?: Record<string, string>;
+  tasks?: Task[];
+  blocked?: boolean;
+  expectedTask?: string;
+  expectedType?: string;
+  attachments?: unknown[];
+  statusReplies?: (Record<string, unknown> | null)[];
+  expectedDownloadsOnFailure?: number;
+  navigateDuringFile?: boolean;
+}
+type AuditWorkerGlobal = typeof globalThis & {
+  browser?: typeof chrome;
+  __avisNativeAudit?: {
+    reached: Promise<void>;
+    release(): void;
+    restore(): void;
+    active: number;
+    peak: number;
+  };
+};
+function gate() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+async function deadline<T>(promise: Promise<T>, ms = 20_000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("Native audit fixture timed out")),
+          ms,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function main() {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const evidenceRoot = resolve(root, "test-results");
+  const scratchRoot = resolve(root, ".migration");
+  mkdirSync(evidenceRoot, { recursive: true });
+  mkdirSync(scratchRoot, { recursive: true });
+  const scratch = mkdtempSync(resolve(scratchRoot, "fixed-audit-"));
+  const extension = resolve(scratch, "extension");
+  cpSync(resolve(root, ".output/chrome-mv3"), extension, { recursive: true });
+  const manifestPath = resolve(extension, "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  assert.equal(manifest.host_permissions, undefined);
+  // Only this copy substitutes a host grant for the toolbar activeTab gesture.
+  manifest.host_permissions = ["https://avis2.taxes.gov.az/*"];
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  const origin = "https://avis2.taxes.gov.az";
+  const settings = {
+    taskTypes: ["ExamineDoc"],
+    allTasks: false,
+    maxTasks: 1,
+    intervalSeconds: 0.1,
+  };
+  const first: Task = {
+    taskId: "task-1",
+    documentId: "doc-1",
+    fileId: "file-1",
+    title: "First notice",
+  };
+  const second: Task = {
+    taskId: "task-2",
+    documentId: "doc-2",
+    fileId: "file-2",
+    title: "Second notice",
+  };
+  const pdf = new TextEncoder().encode("%PDF-1.7\nfixture");
+  const unsigned = zipFixture([
+    { name: "unsigned.pdf", body: "%PDF-1.7\nunsigned" },
+  ]);
+  const traversalName = new TextEncoder().encode("../outside.txt");
+  const scenarios: Scenario[] = [
+    {
+      name: "reject-traversal-zip",
+      fileName: "paths.zip",
+      body: zipFixture([{ name: "../outside.txt", body: "payload" }]),
+      blocked: true,
+    },
+    {
+      name: "reject-unicode-hidden-traversal-zip",
+      fileName: "unicode-paths.zip",
+      body: zipFixture([
+        {
+          name: "../outside.txt",
+          rawName: traversalName,
+          flags: 0,
+          extra: unicodePathExtra(traversalName, "safe.txt"),
+          body: "payload",
+        },
+      ]),
+      blocked: true,
+    },
+    {
+      name: "reject-unsigned-signature-directory-payload",
+      fileName: "unsigned-metadata.bdoc",
+      body: await signedBdocFixture({
+        extraFiles: [
+          {
+            name: "META-INF/signature-uploads/unsigned.xml",
+            body: "unsigned payload",
+          },
+        ],
+      }),
+      blocked: true,
+    },
+    {
+      name: "reject-unsigned-directory-bdoc",
+      fileName: "directory.bdoc",
+      body: await signedBdocFixture({
+        extraFiles: [{ name: "unsigned.pdf/", body: "unsigned payload" }],
+      }),
+      blocked: true,
+    },
+    {
+      name: "reject-deep-signature-xml",
+      fileName: "deep.bdoc",
+      body: await signedBdocFixture({
+        transformXml: (xml) =>
+          xml.replace(
+            "</Signature>",
+            "<Object>".repeat(70) + "</Object>".repeat(70) + "</Signature>",
+          ),
+      }),
+      blocked: true,
+    },
+    {
+      name: "reject-dtd-signature-xml",
+      fileName: "dtd.bdoc",
+      body: await signedBdocFixture({
+        transformXml: (xml) =>
+          '<!DOCTYPE Signature [<!ENTITY x "payload">]>' + xml,
+      }),
+      blocked: true,
+    },
+    {
+      name: "download-survives-spa-navigation",
+      fileName: "notice.pdf",
+      body: pdf,
+      navigateDuringFile: true,
+      expectedType: "PDF",
+    },
+    {
+      name: "reject-confidential-duplicate-public-main",
+      fileName: "notice.pdf",
+      body: pdf,
+      attachments: [
+        { fileId: "file-1", name: "notice.pdf", main: true },
+        { fileId: "file-1", name: "private.pdf", isConfidential: true },
+      ],
+      blocked: true,
+    },
+    {
+      name: "reject-confidential-duplicate-private-first",
+      fileName: "notice.pdf",
+      body: pdf,
+      attachments: [
+        { fileId: "file-1", name: "private.pdf", confidential: true },
+        { fileId: "file-1", name: "notice.pdf", main: true },
+      ],
+      blocked: true,
+    },
+    {
+      name: "reject-contradictory-status-aliases",
+      fileName: "notice.pdf",
+      body: pdf,
+      statusReplies: [{ downloaded: true, isDownloaded: false, isRead: false }],
+      blocked: true,
+    },
+    {
+      name: "reject-revoked-download-before-read",
+      fileName: "notice.pdf",
+      body: pdf,
+      statusReplies: [
+        null,
+        null,
+        null,
+        null,
+        { downloaded: false, isRead: false },
+      ],
+      expectedDownloadsOnFailure: 1,
+      blocked: true,
+    },
+    {
+      name: "visible-row-limit",
+      fileName: "notice.pdf",
+      body: pdf,
+      tasks: [{ ...first, hidden: true }, second],
+      expectedTask: "task-2",
+      expectedType: "PDF",
+    },
+    {
+      name: "mixed-react-dom-order",
+      fileName: "notice.pdf",
+      body: pdf,
+      tasks: [{ ...first, reactOnly: true }, second],
+      expectedTask: "task-1",
+      expectedType: "PDF",
+    },
+    {
+      name: "reject-long-unsigned-bdoc",
+      fileName: "n".repeat(246) + ".bdoc",
+      body: unsigned,
+      blocked: true,
+    },
+    {
+      name: "reject-trailing-adoc-dot",
+      fileName: "unsigned.adoc.",
+      body: unsigned,
+      blocked: true,
+    },
+    {
+      name: "reject-zip-as-pdf",
+      fileName: "notice.pdf",
+      body: unsigned,
+      blocked: true,
+    },
+    {
+      name: "reject-partial-206",
+      fileName: "notice.pdf",
+      body: new TextEncoder().encode("%PDF-1.7\nfragment"),
+      status: 206,
+      headers: { "content-range": "bytes 0-16/100000" },
+      blocked: true,
+    },
+    {
+      name: "reject-missing-descriptor",
+      fileName: "bad.zip",
+      body: zipFixture([
+        { name: "file.txt", body: "payload", flags: 8, omitDescriptor: true },
+      ]),
+      blocked: true,
+    },
+    {
+      name: "valid-signed-long-name",
+      fileName: "n".repeat(246) + ".bdoc",
+      body: await signedBdocFixture(),
+      expectedType: "BDOC",
+    },
+    {
+      name: "valid-sha256-reference",
+      fileName: "sha256.bdoc",
+      body: await signedBdocFixture({
+        digestAlgorithm: "http://www.w3.org/2001/04/xmlenc#sha256",
+      }),
+      expectedType: "BDOC",
+    },
+    {
+      name: "valid-cp437",
+      fileName: "cp437.zip",
+      body: zipFixture([
+        {
+          name: "é.txt",
+          rawName: new Uint8Array([0x82, 46, 116, 120, 116]),
+          flags: 0,
+          body: "one",
+        },
+        {
+          name: "ü.txt",
+          rawName: new Uint8Array([0x81, 46, 116, 120, 116]),
+          flags: 0,
+          body: "two",
+        },
+      ]),
+      expectedType: "ZIP",
+    },
+    {
+      name: "valid-data-descriptor",
+      fileName: "descriptor.zip",
+      body: zipFixture([
+        { name: "file.txt", body: "payload", flags: 8, method: 8 },
+      ]),
+      expectedType: "ZIP",
+    },
+  ];
+  let selected = scenarios[0]!;
+  let tasks: Task[] = [first];
+  const downloaded = new Set<string>();
+  const read = new Set<string>();
+  const requests: { method: string; path: string; referer?: string }[] = [];
+  const downloads: Download[] = [];
+  const errors: string[] = [];
+  const results: unknown[] = [];
+  let holdStatus = false;
+  let statusCalls = 0;
+  let statusReached = gate();
+  let statusGate = gate();
+  let context: BrowserContext | undefined;
+  try {
+    context = await chromium.launchPersistentContext(
+      resolve(scratch, "profile"),
+      {
+        executablePath:
+          process.env.AVIS_CHROMIUM_EXECUTABLE ?? chromium.executablePath(),
+        channel: "chromium",
+        headless: true,
+        acceptDownloads: true,
+        args: [
+          "--disable-extensions-except=" + extension,
+          "--load-extension=" + extension,
+        ],
+      },
+    );
+    context.on("weberror", (error) => errors.push(error.error().message));
+    await context.route("**/*", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.protocol === "chrome-extension:") return route.continue();
+      assert.equal(url.origin, origin, "Live external requests are disabled");
+      if (url.pathname === "/member/tasks")
+        return route.fulfill({
+          contentType: "text/html",
+          body: "<!doctype html><html><head><title>Fixed audit fixture</title></head><body><table><tbody></tbody></table></body></html>",
+        });
+      if (url.pathname === "/favicon.ico")
+        return route.fulfill({ status: 204 });
+      requests.push({
+        method: request.method(),
+        path: url.pathname + url.search,
+        referer: request.headers().referer,
+      });
+      for (const task of tasks) {
+        if (
+          url.pathname ===
+          `/api/karg/public/v1/incoming/tasks/exec/${task.taskId}/readTaskInfo`
+        ) {
+          ++statusCalls;
+          if (holdStatus && statusCalls === 5) {
+            statusReached.resolve();
+            await statusGate.promise;
+          }
+          return route.fulfill({
+            json: selected.statusReplies?.[statusCalls - 1] ?? {
+              downloaded: downloaded.has(task.taskId),
+              isRead: read.has(task.taskId),
+            },
+          });
+        }
+        if (
+          url.pathname ===
+          `/api/karg/public/v1/incoming/documents/${task.documentId}/attachmentFiles`
+        )
+          return route.fulfill({
+            json: {
+              attachmentFiles: selected.attachments ?? [
+                { fileId: task.fileId, name: selected.fileName },
+              ],
+            },
+          });
+        if (
+          url.pathname === "/api/file-storage/public/v2/file" &&
+          url.searchParams.get("fileId") === task.fileId
+        ) {
+          if (selected.navigateDuringFile)
+            await portal.evaluate(() =>
+              history.pushState({}, "", "/member/home"),
+            );
+          downloaded.add(task.taskId);
+          return route.fulfill({
+            status: selected.status ?? 200,
+            headers: selected.headers,
+            contentType: "application/octet-stream",
+            body: Buffer.from(selected.body),
+          });
+        }
+        if (
+          request.method() === "POST" &&
+          url.pathname ===
+            `/api/karg/public/v1/incoming/tasks/exec/${task.taskId}/markAsRead`
+        ) {
+          read.add(task.taskId);
+          return route.fulfill({ status: 204 });
+        }
+      }
+      throw new Error(
+        "Unexpected fixture request: " + request.method() + " " + url.pathname,
+      );
+    });
+    const worker =
+      context.serviceWorkers()[0] ??
+      (await context.waitForEvent("serviceworker"));
+    const extensionId = new URL(worker.url()).host;
+    const portal = await context.newPage();
+    portal.on("download", (download) => downloads.push(download));
+    await portal.goto(origin + "/member/tasks");
+    const preparePortal = () =>
+      portal.evaluate(() => {
+        localStorage.setItem("aztax-jwt", "eyJ0ZXN0.eyJ0ZXN0.c2lnbmF0dXJl");
+        const chunks: unknown[] = [];
+        Object.defineProperty(chunks, "push", {
+          value(payload: [unknown, unknown, (runtime: () => unknown) => void]) {
+            payload[2](() => ({ _3: () => crypto.randomUUID() }));
+            return 1;
+          },
+        });
+        Object.assign(window, { webpackChunkAudit: chunks });
+      });
+    await preparePortal();
+    const targetTabId = await worker.evaluate(
+      async () =>
+        (await chrome.tabs.query({})).find(
+          (tab) => tab.url === "https://avis2.taxes.gov.az/member/tasks",
+        )?.id,
+    );
+    assert(targetTabId);
+    await worker.evaluate(
+      (settings) => chrome.storage.local.set({ avisSettings: settings }),
+      settings,
+    );
+    const control = await context.newPage();
+    await control.goto(
+      `chrome-extension://${extensionId}/dashboard.html?targetTabId=${targetTabId}`,
+    );
+    await control.getByRole("button", { name: /Emalı başlat/ }).waitFor();
+    await control.waitForFunction(
+      () =>
+        !(document.querySelector(".button-primary") as HTMLButtonElement)
+          .disabled,
+    );
+    // Production React event lifetimes: exercise each control repeatedly.
+    for (let index = 0; index < 3; index++) {
+      await control.locator(".all-option input").check();
+      await control.locator(".all-option input").uncheck();
+      await control.locator("#max-tasks").fill(String(index + 2));
+      await control.locator("#interval").fill(String((index + 1) / 10));
+    }
+    await control.locator("#max-tasks").fill("1");
+    await control.locator("#interval").fill("0.1");
+    await control
+      .getByRole("button", { name: "Parametrləri yadda saxla" })
+      .click();
+    await control
+      .getByText("Parametrlər yadda saxlandı.", { exact: true })
+      .waitFor();
+    assert.equal(await control.locator("input").count(), 7);
+    assert.deepEqual(
+      await worker.evaluate(
+        async () =>
+          (await chrome.storage.local.get("avisSettings")).avisSettings,
+      ),
+      settings,
+    );
+    results.push({
+      scenario: "production-dashboard-controls",
+      controlsSurvived: ["allTasks", "maxTasks", "interval"],
+      persistedSettings: settings,
+    });
+
+    const reset = async (scenario: Scenario) => {
+      selected = scenario;
+      tasks = scenario.tasks ?? [first];
+      downloaded.clear();
+      read.clear();
+      requests.length = 0;
+      statusCalls = 0;
+      holdStatus = false;
+      await portal.evaluate((tasks) => {
+        history.replaceState({}, "", "/member/tasks");
+        const tbody = document.querySelector("tbody")!;
+        tbody.replaceChildren();
+        for (const task of tasks) {
+          const row = document.createElement("tr");
+          row.hidden = task.hidden ?? false;
+          const key = `ExamineDoc#${task.documentId}#${task.taskId}#NEW`;
+          if (task.reactOnly)
+            Object.assign(row, { __reactProps$audit: { rowKey: key } });
+          else row.setAttribute("data-row-key", key);
+          const cell = document.createElement("td");
+          cell.setAttribute("data-testid", "name-" + task.taskId);
+          cell.textContent = task.title;
+          row.appendChild(cell);
+          tbody.appendChild(row);
+        }
+        window.__AVIS_V11_RUN__ = undefined;
+      }, tasks);
+    };
+    const start = () =>
+      control.evaluate(
+        ({ targetTabId, settings }) =>
+          chrome.runtime.sendMessage({
+            type: "portal/start",
+            targetTabId,
+            settings,
+          }),
+        { targetTabId, settings },
+      );
+    const completed = async (): Promise<EngineRun> => {
+      await portal.waitForFunction(
+        () =>
+          window.__AVIS_EXTENSION_RUNNING__ === false &&
+          Boolean(window.__AVIS_V11_RUN__),
+        undefined,
+        { timeout: 20_000 },
+      );
+      const run = await portal.evaluate(() => window.__AVIS_V11_RUN__);
+      assert(run);
+      return run;
+    };
+    const instrument = (mode: "navigation" | "slow-status") =>
+      worker.evaluate((mode) => {
+        const globals = globalThis as AuditWorkerGlobal;
+        const api = globals.browser?.runtime?.id ? globals.browser : chrome;
+        const original = api.scripting.executeScript;
+        const execute = original as unknown as (injection: {
+          files?: string[];
+          args?: unknown[];
+        }) => Promise<unknown[]>;
+        let reached!: () => void;
+        let release!: () => void;
+        let held = false;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const state = {
+          reached: new Promise<void>((resolve) => {
+            reached = resolve;
+          }),
+          release: () => release(),
+          restore: () => {
+            api.scripting.executeScript = original;
+          },
+          active: 0,
+          peak: 0,
+        };
+        globals.__avisNativeAudit = state;
+        api.scripting.executeScript = (async (injection: {
+          files?: string[];
+          args?: unknown[];
+        }) => {
+          if (
+            mode === "navigation" &&
+            !held &&
+            injection.files?.includes("/console.js")
+          ) {
+            held = true;
+            reached();
+            await gate;
+          }
+          const slow =
+            mode === "slow-status" && !injection.files && !injection.args;
+          if (slow) {
+            ++state.active;
+            state.peak = Math.max(state.peak, state.active);
+            await new Promise((resolve) => setTimeout(resolve, 1800));
+          }
+          try {
+            return await execute.call(api.scripting, injection);
+          } finally {
+            if (slow) --state.active;
+          }
+        }) as unknown as typeof chrome.scripting.executeScript;
+      }, mode);
+    for (const scenario of scenarios) {
+      await reset(scenario);
+      const beforeDownloads = downloads.length;
+      assert.equal((await start()).ok, true);
+      const run = await completed();
+      if (scenario.blocked) {
+        assert.equal(run.summary.outcome, "error", scenario.name);
+        assert.equal(run.summary.readMarkedTotal, 0, scenario.name);
+        assert.equal(
+          downloads.length,
+          beforeDownloads + (scenario.expectedDownloadsOnFailure ?? 0),
+          scenario.name,
+        );
+        assert.equal(
+          requests.some((request) => request.method !== "GET"),
+          false,
+          scenario.name,
+        );
+      } else {
+        const task = run.results[0];
+        const file = task?.files[0];
+        assert(task);
+        assert(file);
+        assert.equal(run.summary.outcome, "success", scenario.name);
+        assert.equal(
+          task.taskId,
+          scenario.expectedTask ?? "task-1",
+          scenario.name,
+        );
+        assert.equal(
+          task.title,
+          tasks.find((item) => item.taskId === task.taskId)?.title,
+        );
+        assert.equal(run.summary.readMarkedTotal, 1, scenario.name);
+        assert.equal(
+          file.verification?.type,
+          scenario.expectedType,
+          scenario.name,
+        );
+        assert.equal(
+          await downloads[beforeDownloads]?.failure(),
+          null,
+          scenario.name,
+        );
+        if (scenario.name === "valid-signed-long-name") {
+          assert(file.fileName.endsWith(".bdoc"));
+          assert(file.fileName.length <= 250);
+          assert(
+            downloads[beforeDownloads]?.suggestedFilename().endsWith(".bdoc"),
+          );
+        }
+        if (scenario.name === "visible-row-limit")
+          assert.equal(
+            requests.some(
+              (request) =>
+                request.path.includes("task-1") ||
+                request.path.includes("doc-1"),
+            ),
+            false,
+          );
+      }
+      results.push({
+        scenario: scenario.name,
+        summary: run.summary,
+        files: run.results.flatMap((task) => task.files),
+        requests: [...requests],
+      });
+    }
+
+    await reset({
+      name: "navigation-during-launch",
+      fileName: "notice.pdf",
+      body: pdf,
+      tasks: [first, second],
+    });
+    await instrument("navigation");
+    const navigatingLaunch = start();
+    await deadline(
+      worker.evaluate(async () => {
+        await (globalThis as AuditWorkerGlobal).__avisNativeAudit?.reached;
+      }),
+    );
+    await portal.reload();
+    await preparePortal();
+    await reset({
+      name: "replacement-document",
+      fileName: "notice.pdf",
+      body: pdf,
+      tasks: [first, second],
+    });
+    await worker.evaluate(() => {
+      (globalThis as AuditWorkerGlobal).__avisNativeAudit?.release();
+    });
+    const navigationReply = await deadline(navigatingLaunch);
+    await worker.evaluate(() => {
+      (globalThis as AuditWorkerGlobal).__avisNativeAudit?.restore();
+    });
+    assert.equal(navigationReply.ok, false);
+    assert.equal(
+      await portal.evaluate(() => window.__AVIS_EXTENSION_RUNNING__ === true),
+      false,
+    );
+    assert.equal(requests.length, 0);
+    results.push({
+      scenario: "navigation-during-launch",
+      launchRejected: true,
+      replacementDocumentUntouched: true,
+    });
+
+    await reset({
+      name: "parallel-starts",
+      fileName: "notice.pdf",
+      body: pdf,
+      tasks: [first, second],
+    });
+    const otherSettings = { ...settings, maxTasks: 2, intervalSeconds: 0.2 };
+    const starts = await control.evaluate(
+      async ({ targetTabId, settings, otherSettings }) =>
+        Promise.all([
+          chrome.runtime.sendMessage({
+            type: "portal/start",
+            targetTabId,
+            settings,
+          }),
+          chrome.runtime.sendMessage({
+            type: "portal/start",
+            targetTabId,
+            settings: otherSettings,
+          }),
+        ]),
+      { targetTabId, settings, otherSettings },
+    );
+    assert.equal(starts.filter((reply) => reply.ok).length, 1);
+    const winner = starts[0].ok ? settings : otherSettings;
+    assert.deepEqual(
+      await portal.evaluate(() => window.__AVIS_EXTENSION_CONFIG__),
+      {
+        taskTypes: winner.taskTypes,
+        maxTasks: winner.maxTasks,
+        intervalMs: Math.round(winner.intervalSeconds * 1000),
+      },
+    );
+    assert.deepEqual(
+      await worker.evaluate(
+        async () =>
+          (await chrome.storage.local.get("avisSettings")).avisSettings,
+      ),
+      winner,
+    );
+    const concurrentRun = await completed();
+    assert.equal(concurrentRun.summary.readMarkedTotal, winner.maxTasks);
+    results.push({
+      scenario: "parallel-starts",
+      winner,
+      summary: concurrentRun.summary,
+    });
+
+    for (const panel of ["dashboard", "reopened-popup"] as const) {
+      await reset({ name: "spa-stop", fileName: "notice.pdf", body: pdf });
+      holdStatus = true;
+      statusGate = gate();
+      statusReached = gate();
+      assert.equal((await start()).ok, true);
+      await deadline(statusReached.promise);
+      await portal.evaluate(() => history.pushState({}, "", "/member/home"));
+      const status: ExtensionReply<PortalStatus> = await control.evaluate(
+        (targetTabId) =>
+          chrome.runtime.sendMessage({ type: "portal/status", targetTabId }),
+        targetTabId,
+      );
+      assert(status.ok);
+      assert.equal(status.data.running, true);
+      assert.equal(status.data.isTasksPage, false);
+      if (panel === "dashboard") {
+        await control.waitForFunction(
+          () =>
+            document
+              .querySelector(".target-copy span")
+              ?.textContent?.includes("/member/home") &&
+            !(document.querySelector(".button-stop") as HTMLButtonElement)
+              .disabled,
+        );
+        await control.locator(".button-stop").click();
+      } else {
+        const popup: Page = await context.newPage();
+        await portal.bringToFront();
+        await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+        await popup.waitForFunction(
+          () =>
+            !(document.querySelector("#stop") as HTMLButtonElement).disabled,
+        );
+        assert.equal(await popup.locator("#start").isDisabled(), true);
+        await popup.locator("#stop").click();
+        await portal.waitForFunction(
+          () => window.__AVIS_EXTENSION_STOP__ === true,
+        );
+        await popup.close();
+      }
+      await portal.waitForFunction(
+        () => window.__AVIS_EXTENSION_STOP__ === true,
+      );
+      statusGate.resolve();
+      const run: EngineRun = await completed();
+      assert.equal(run.summary.outcome, "stopped");
+      assert.equal(run.summary.fileErrors, 0);
+      assert.equal(
+        requests.some((request) => request.method !== "GET"),
+        false,
+      );
+      results.push({
+        scenario: "spa-stop-" + panel,
+        status: status.data,
+        summary: run.summary,
+      });
+    }
+
+    await reset({
+      name: "slow-dashboard-status",
+      fileName: "notice.pdf",
+      body: pdf,
+    });
+    holdStatus = true;
+    statusGate = gate();
+    statusReached = gate();
+    assert.equal((await start()).ok, true);
+    await deadline(statusReached.promise);
+    await instrument("slow-status");
+    await control.reload();
+    await control.locator(".button-stop:enabled").waitFor({ timeout: 7000 });
+    const peak = await worker.evaluate(
+      () => (globalThis as AuditWorkerGlobal).__avisNativeAudit?.peak,
+    );
+    assert.equal(peak, 1);
+    await worker.evaluate(() => {
+      (globalThis as AuditWorkerGlobal).__avisNativeAudit?.restore();
+    });
+    await control.locator(".button-stop").click();
+    await portal.waitForFunction(() => window.__AVIS_EXTENSION_STOP__ === true);
+    statusGate.resolve();
+    const slowRun = await completed();
+    assert.equal(slowRun.summary.outcome, "stopped");
+    results.push({
+      scenario: "slow-dashboard-status",
+      peakStatusRequests: peak,
+      stopUsable: true,
+      summary: slowRun.summary,
+    });
+    assert.deepEqual(errors, []);
+    const report = {
+      liveAvisAccountUsed: false,
+      nativeBoundary:
+        "Production bundle and real Chromium APIs; only the isolated test copy has an AVIS host grant.",
+      scenarios: results,
+      browserErrors: errors,
+    };
+    writeFileSync(
+      resolve(evidenceRoot, "browser-audit-regressions.json"),
+      JSON.stringify(report, null, 2) + "\n",
+    );
+    console.log(
+      JSON.stringify(
+        {
+          auditRegressionScenarios: results.length,
+          allPassed: true,
+          browserErrors: errors,
+        },
+        null,
+        2,
+      ),
+    );
+  } finally {
+    statusGate.resolve();
+    await context?.close();
+    assert(
+      resolve(scratch).startsWith(scratchRoot + sep) &&
+        basename(scratch).startsWith("fixed-audit-"),
+    );
+    rmSync(scratch, {
+      recursive: true,
+      force: true,
+      maxRetries: 3,
+      retryDelay: 100,
+    });
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.stack : String(error));
+  process.exitCode = 1;
+});

@@ -1,0 +1,2 @@
+d14f7e619f7f4455ca6731ba4882e00fc05ea51ed80cde8e9c8cfe8dfb2d3874  avis-assistant-2.1.1-chrome-mv3.zip
+8d9d7bad8a1c308635fcc0bd142570ff23839c36b51f5dfd82f61ba2f06d94e9  avis-assistant-2.1.1-firefox-mv2.zip

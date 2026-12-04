@@ -1,3 +1,4 @@
 tests/fixtures/upstream/** -text
 src/entrypoints/popup/style.css -text
 temp.json -text
+releases/*.zip binary

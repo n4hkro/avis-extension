@@ -6,28 +6,8 @@ import {
   runEngine,
 } from "./helpers/engine-harness";
 
-async function parity(scenario: EngineScenario) {
-  const original = await runEngine(scenario, "upstream");
-  const migrated = await runEngine(scenario, "typescript");
-  // The TypeScript engine now reports and applies the UI's task selection and
-  // limit. Keep full request/file/report parity checks for everything else.
-  if (original.report && migrated.report) {
-    original.report.config.TASK_TYPE_FILTERS =
-      migrated.report.config.TASK_TYPE_FILTERS;
-    original.report.config.MAX_TASKS = migrated.report.config.MAX_TASKS;
-    const configLog = original.logs.find(
-      (entry) => Array.isArray(entry) && entry[2] === "Tənzimləmələr:",
-    ) as unknown[] | undefined;
-    const loggedConfig = configLog?.[3] as
-      | { TASK_TYPE_FILTERS: string[] | null; MAX_TASKS: number }
-      | undefined;
-    if (loggedConfig) {
-      loggedConfig.TASK_TYPE_FILTERS = migrated.report.config.TASK_TYPE_FILTERS;
-      loggedConfig.MAX_TASKS = migrated.report.config.MAX_TASKS;
-    }
-  }
-  expect(migrated).toEqual(original);
-  return migrated;
+async function execute(scenario: EngineScenario) {
+  return runEngine(scenario);
 }
 
 const filePath = "/api/file-storage/public/v2/file?fileId=file-1";
@@ -37,11 +17,11 @@ const adminDownloadedPath =
   "/api/order/public/v1/tasks/review/downloaded/number-task-1";
 const nextTask = { taskType: "IntDocExamine", taskId: "later-task" };
 
-describe("upstream and TypeScript engine behavior", () => {
+describe("engine processing contract", () => {
   it.each(["AdminDocReview", "ExamineDoc", "IntDocExamine", "OutDocExamine"])(
-    "fully processes %s with identical requests, files, delays, logs and reports",
+    "fully processes %s with confirmed downloads and server state",
     async (taskType) => {
-      const result = await parity({ tasks: [{ taskType }] });
+      const result = await execute({ tasks: [{ taskType }] });
       expect(result.report?.summary.processedTasks).toBe(1);
       expect(result.downloads).toHaveLength(1);
       expect(result.report?.results[0]?.status).toBe(
@@ -71,7 +51,7 @@ describe("upstream and TypeScript engine behavior", () => {
   );
 
   it("finishes each task before discovering server state for the next", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [
         { taskType: "AdminDocReview", taskId: "admin", taskNumber: "order-77" },
         { taskType: "ExamineDoc", taskId: "incoming" },
@@ -115,7 +95,7 @@ describe("upstream and TypeScript engine behavior", () => {
   it.each(["dom", "react-props", "react-fiber", "parent"] as const)(
     "discovers and deduplicates %s row keys",
     async (keySource) => {
-      const result = await parity({
+      const result = await execute({
         tasks: [{ taskType: "IntDocExamine", keySource, duplicateRows: 2 }],
       });
       expect(result.report?.summary.processedTasks).toBe(1);
@@ -124,7 +104,7 @@ describe("upstream and TypeScript engine behavior", () => {
   );
 
   it("shows unknown types without querying or mutating them", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [{ taskType: "FutureTask", title: "Unknown notice" }],
     });
     expect(result.requests).toEqual([]);
@@ -134,7 +114,7 @@ describe("upstream and TypeScript engine behavior", () => {
   });
 
   it("keeps unknown tasks out of a mixed processing queue", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [
         { taskType: "FutureTask", taskId: "unknown" },
         { taskType: "IntDocExamine", taskId: "known" },
@@ -212,7 +192,7 @@ describe("upstream and TypeScript engine behavior", () => {
   });
 
   it("retains a zero task limit as unlimited", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [{ taskType: "IntDocExamine" }, { taskType: "OutDocExamine" }],
       config: {
         taskTypes: ["IntDocExamine", "OutDocExamine"],
@@ -232,7 +212,7 @@ describe("upstream and TypeScript engine behavior", () => {
   it.each([1, 999999])(
     "clamps the fixed interval %s without timing randomization",
     async (intervalMs) => {
-      const result = await parity({
+      const result = await execute({
         tasks: [{ taskType: "IntDocExamine" }],
         config: { intervalMs },
       });
@@ -246,7 +226,7 @@ describe("upstream and TypeScript engine behavior", () => {
   );
 
   it("retains standalone console defaults when extension config is absent", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [{ taskType: "OutDocExamine" }],
       config: null,
     });
@@ -259,7 +239,7 @@ describe("upstream and TypeScript engine behavior", () => {
     {
       tasks: [],
       path: "/member/incoming-document/123",
-      error: "detal səhifəsindəsiniz",
+      error: "/member/tasks səhifəsini açın",
     },
     {
       tasks: [{ taskType: "ExamineDoc" }],
@@ -289,7 +269,7 @@ describe("upstream and TypeScript engine behavior", () => {
   ])(
     "reports a setup failure and clears the running flag: $error",
     async ({ error, ...scenario }) => {
-      const result = await parity(scenario);
+      const result = await execute(scenario);
       expect(result.state?.error).toContain(error);
       expect(result.running).toBe(false);
       expect(result.requests).toEqual([]);
@@ -297,7 +277,7 @@ describe("upstream and TypeScript engine behavior", () => {
   );
 
   it("does not start a second engine while one is already running", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [{ taskType: "ExamineDoc" }],
       alreadyRunning: true,
     });
@@ -309,7 +289,7 @@ describe("upstream and TypeScript engine behavior", () => {
 
 describe("read-action prerequisites and safe stop", () => {
   it("normalizes AdminDocReview fileName, isConfidential and MAIN_SIGN", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [
         {
           taskType: "AdminDocReview",
@@ -329,7 +309,7 @@ describe("read-action prerequisites and safe stop", () => {
   });
 
   it("requires the AdminDocReview primary attachment before sending any mutation", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [
         {
           taskType: "AdminDocReview",
@@ -352,7 +332,7 @@ describe("read-action prerequisites and safe stop", () => {
   });
 
   it("uses the resolved taskNumber and skips an already-confirmed download mutation", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [
         {
           taskType: "AdminDocReview",
@@ -373,7 +353,7 @@ describe("read-action prerequisites and safe stop", () => {
   });
 
   it("does not complete review when reviewComplete is unavailable", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [{ taskType: "AdminDocReview", reviewComplete: false }, nextTask],
     });
     expect(result.report?.results[0]?.status).toBe("TASK_ERROR");
@@ -388,7 +368,7 @@ describe("read-action prerequisites and safe stop", () => {
   it.each(["AdminDocReview", "ExamineDoc"])(
     "does not mark %s read without downloaded=true",
     async (taskType) => {
-      const result = await parity({
+      const result = await execute({
         tasks: [{ taskType, neverConfirmDownloaded: true }, nextTask],
       });
       expect(result.report?.results[0]?.status).toBe(
@@ -407,7 +387,7 @@ describe("read-action prerequisites and safe stop", () => {
   );
 
   it("waits for isRead=true after ExamineDoc POST and halts if it never appears", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [{ taskType: "ExamineDoc", neverConfirmRead: true }, nextTask],
     });
     expect(result.report?.results[0]?.status).toBe("SERVER_READ_UNCONFIRMED");
@@ -421,7 +401,7 @@ describe("read-action prerequisites and safe stop", () => {
   });
 
   it("skips tasks the server already reports as read", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [{ taskType: "ExamineDoc", alreadyRead: true }],
     });
     expect(result.report?.summary.skippedAlreadyRead).toBe(1);
@@ -431,7 +411,7 @@ describe("read-action prerequisites and safe stop", () => {
   it.each([2, 3, 5])(
     "handles a competing read at status check %s without repeating the mutation",
     async (readOnStatusCall) => {
-      const result = await parity({
+      const result = await execute({
         tasks: [{ taskType: "ExamineDoc", readOnStatusCall }],
       });
       expect(result.report?.results[0]?.status).toBe("ALREADY_READ");
@@ -442,7 +422,7 @@ describe("read-action prerequisites and safe stop", () => {
   );
 
   it("finishes the current file and stops before the next file or read action", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [
         {
           taskType: "ExamineDoc",
@@ -466,7 +446,7 @@ describe("read-action prerequisites and safe stop", () => {
   });
 
   it("honors a stop received during preflight before starting attachments", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [{ taskType: "ExamineDoc" }],
       stopAtRequest:
         "GET /api/karg/public/v1/incoming/tasks/exec/task-1/readTaskInfo",
@@ -482,7 +462,7 @@ describe("read-action prerequisites and safe stop", () => {
   ])(
     "never retries state-changing requests: $key",
     async ({ key, taskType }) => {
-      const result = await parity({
+      const result = await execute({
         tasks: [{ taskType }, nextTask],
         responses: { [key]: [{ status: 500, json: { error: "fixture" } }] },
       });
@@ -498,7 +478,7 @@ describe("read-action prerequisites and safe stop", () => {
 
 describe("attachment selection, integrity and error parity", () => {
   it("orders main attachments first and deduplicates numeric/string IDs", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [
         {
           taskType: "IntDocExamine",
@@ -530,7 +510,7 @@ describe("attachment selection, integrity and error parity", () => {
   ] as const)(
     "reports $count and halts the queue",
     async ({ attachment, count }) => {
-      const result = await parity({
+      const result = await execute({
         tasks: [
           { taskType: "ExamineDoc", attachments: [attachment] },
           nextTask,
@@ -548,7 +528,7 @@ describe("attachment selection, integrity and error parity", () => {
   );
 
   it("accepts nonempty binary files as explicitly unverified", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [
         {
           taskType: "IntDocExamine",
@@ -561,7 +541,7 @@ describe("attachment selection, integrity and error parity", () => {
   });
 
   it("sanitizes unsafe file names without changing the source attachment metadata", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [
         {
           taskType: "IntDocExamine",
@@ -606,7 +586,7 @@ describe("attachment selection, integrity and error parity", () => {
   ])(
     "retains failure handling for $name / $error",
     async ({ error, ...file }) => {
-      const result = await parity({
+      const result = await execute({
         tasks: [
           { taskType: "ExamineDoc", files: [{ id: "file-1", ...file }] },
           nextTask,
@@ -624,7 +604,7 @@ describe("attachment selection, integrity and error parity", () => {
   it.each([429, 500, 502, 503, 504])(
     "retries transient GET %s once",
     async (status) => {
-      const result = await parity({
+      const result = await execute({
         tasks: [{ taskType: "IntDocExamine" }],
         responses: {
           ["GET " + filePath]: [{ status, json: { error: "transient" } }],
@@ -639,7 +619,7 @@ describe("attachment selection, integrity and error parity", () => {
   );
 
   it("retries a failed GET connection once", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [{ taskType: "IntDocExamine" }],
       responses: {
         ["GET " + filePath]: [{ throwError: "Fixture connection reset" }],
@@ -652,7 +632,7 @@ describe("attachment selection, integrity and error parity", () => {
   });
 
   it("does not retry authorization failures", async () => {
-    const result = await parity({
+    const result = await execute({
       tasks: [{ taskType: "ExamineDoc" }],
       responses: {
         ["GET " + filePath]: [{ status: 403, json: { error: "forbidden" } }],
@@ -670,7 +650,7 @@ describe("attachment selection, integrity and error parity", () => {
       const body = zipFixture([
         { name: "payload.txt", body: "Archive fixture", method },
       ]);
-      const result = await parity({
+      const result = await execute({
         tasks: [
           {
             taskType: "IntDocExamine",
@@ -723,7 +703,7 @@ describe("attachment selection, integrity and error parity", () => {
     "rejects $name before download or mutation",
     async ({ entries, error }) => {
       const body = zipFixture(entries);
-      const result = await parity({
+      const result = await execute({
         tasks: [
           {
             taskType: "ExamineDoc",
@@ -738,7 +718,7 @@ describe("attachment selection, integrity and error parity", () => {
 
   it("rejects ZIP64 archives", async () => {
     const body = zipFixture([{ name: "one.txt", body: "one" }], true);
-    const result = await parity({
+    const result = await execute({
       tasks: [
         {
           taskType: "IntDocExamine",
@@ -753,7 +733,7 @@ describe("attachment selection, integrity and error parity", () => {
     const body = zipFixture([
       { name: "mimetype", body: "application/vnd.bdoc-1.0" },
     ]);
-    const result = await parity({
+    const result = await execute({
       tasks: [
         {
           taskType: "ExamineDoc",
@@ -769,7 +749,7 @@ describe("attachment selection, integrity and error parity", () => {
 
   it("verifies a real RSA-SHA512 signature, certificate key and internal digests", async () => {
     const body = await signedBdocFixture();
-    const result = await parity({
+    const result = await execute({
       tasks: [
         {
           taskType: "ExamineDoc",
@@ -799,7 +779,7 @@ describe("attachment selection, integrity and error parity", () => {
     { digestAlgorithm: "unsupported-digest" },
   ])("retains BDOC signature rejection: %j", async (options) => {
     const body = await signedBdocFixture(options);
-    const result = await parity({
+    const result = await execute({
       tasks: [
         {
           taskType: "ExamineDoc",

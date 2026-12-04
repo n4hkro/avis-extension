@@ -8,6 +8,10 @@ export interface EngineLaunchOptions {
   intervalMs?: number;
 }
 
+export type EngineLaunchResult =
+  | { started: true }
+  | { started: false; error: string };
+
 export interface EngineRuntimeConfig {
   TASK_TYPE_FILTER: string | null;
   TASK_TYPE_FILTERS: string[] | null;
@@ -29,6 +33,13 @@ export interface EngineRuntimeConfig {
   DOWNLOAD_DELAY_MS: number;
   TASK_DELAY_MS: number;
   URL_REVOKE_DELAY_MS: number;
+  REQUEST_TIMEOUT_MS: number;
+  BODY_TIMEOUT_MS: number;
+  MAX_JSON_SIZE_BYTES: number;
+  MAX_ZIP_ENTRIES: number;
+  MAX_SIGNATURE_XML_BYTES: number;
+  MAX_XML_ELEMENTS: number;
+  MAX_XML_DEPTH: number;
 }
 
 export interface ReactRowProps {
@@ -221,6 +232,8 @@ export interface BdocSignatureResult {
 
 export interface ZipEntry {
   name: string;
+  rawName: ByteArray;
+  unicodeName: string | null;
   flags: number;
   method: number;
   expectedCRC: number;
@@ -253,6 +266,7 @@ export type FileStatus =
   | "DUPLICATE_ATTACHMENT_SKIPPED"
   | "CONFIDENTIAL_SKIPPED"
   | "FILE_ERROR"
+  | "DOWNLOAD_COMPLETED"
   | "DOWNLOAD_TRIGGERED";
 
 export interface FileResult {
@@ -274,6 +288,8 @@ export interface FileResult {
   size?: number;
   verification?: FileVerification;
   sha256?: string;
+  downloadId?: number;
+  downloadConfirmed?: boolean;
 }
 
 export interface TaskCounts {
@@ -293,6 +309,7 @@ export type TaskStatus =
   | "STOPPED_BY_USER"
   | "ALREADY_READ"
   | "DOWNLOAD_INCOMPLETE"
+  | "NO_ATTACHMENTS"
   | "MAIN_ATTACHMENT_NOT_CONFIRMED"
   | "SERVER_DOWNLOAD_UNCONFIRMED"
   | "SERVER_READ_UNCONFIRMED"
@@ -406,6 +423,9 @@ export interface EngineSummary extends Record<string, unknown> {
   serverDownloadedStatusUnknownBeforeRun: number;
   haltedOnTask: HaltedTask | null;
   sequentialProcessing: boolean;
+  outcome: "success" | "error" | "stopped";
+  taskErrors: number;
+  filesDownloadedCompleted: number;
 }
 
 export interface EngineRun {

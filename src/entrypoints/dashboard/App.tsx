@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_SETTINGS,
   type ProcessingSettings,
@@ -8,6 +8,7 @@ import {
 } from "@/features/task-processing/settings";
 import { sendRequest } from "@/shared/messaging";
 import type { PortalStatus } from "@/shared/protocol";
+import { runOutcome, summaryText } from "@/shared/run-presentation";
 
 const TASK_LABELS: Record<TaskType, string> = {
   AdminDocReview: "AdminDocReview",
@@ -28,10 +29,7 @@ function readTargetTabId(): number | null {
 function getSummaryText(status: PortalStatus | null): string | null {
   const summary = status?.summary;
   if (!summary) return null;
-  const processed = Number(summary.processedTasks ?? 0);
-  const downloaded = Number(summary.filesDownloadedTriggered ?? 0);
-  const failed = Number(summary.fileErrors ?? 0);
-  return `Son emal: ${processed} bildiriş · ${downloaded} fayl · ${failed} xəta`;
+  return summaryText(summary);
 }
 
 export function App() {
@@ -41,26 +39,54 @@ export function App() {
   const [status, setStatus] = useState<PortalStatus | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [statusKnown, setStatusKnown] = useState(false);
+  const statusRequest = useRef(0);
+  const activeStatusRequest = useRef<number | null>(null);
+  const mounted = useRef(false);
 
-  const refreshStatus = useCallback(async () => {
-    if (targetTabId === null) return;
-    try {
-      const nextStatus = await sendRequest({
-        type: "portal/status",
-        targetTabId,
-      });
-      setStatus(nextStatus);
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : String(error));
-    }
-  }, [targetTabId]);
+  const refreshStatus = useCallback(
+    async (force = false) => {
+      if (
+        targetTabId === null ||
+        (!force && activeStatusRequest.current !== null)
+      )
+        return;
+      const request = ++statusRequest.current;
+      activeStatusRequest.current = request;
+      try {
+        const nextStatus = await sendRequest({
+          type: "portal/status",
+          targetTabId,
+        });
+        if (mounted.current && request === statusRequest.current) {
+          setStatus(nextStatus);
+          setStatusKnown(true);
+        }
+      } catch (error) {
+        if (mounted.current && request === statusRequest.current) {
+          setStatusKnown(false);
+          setNotice(error instanceof Error ? error.message : String(error));
+        }
+      } finally {
+        if (activeStatusRequest.current === request)
+          activeStatusRequest.current = null;
+      }
+    },
+    [targetTabId],
+  );
 
   useEffect(() => {
     let cancelled = false;
+    mounted.current = true;
     void (async () => {
       try {
         const stored = await sendRequest({ type: "settings/get" });
-        if (!cancelled) setSettings(stored);
+        if (!cancelled) {
+          setSettings(stored);
+          setSettingsLoaded(true);
+        }
       } catch (error) {
         if (!cancelled)
           setNotice(error instanceof Error ? error.message : String(error));
@@ -71,6 +97,9 @@ export function App() {
     const timer = window.setInterval(() => void refreshStatus(), 1200);
     return () => {
       cancelled = true;
+      mounted.current = false;
+      ++statusRequest.current;
+      activeStatusRequest.current = null;
       window.clearInterval(timer);
     };
   }, [refreshStatus]);
@@ -88,6 +117,7 @@ export function App() {
   }
 
   async function saveSettings() {
+    if (!settingsLoaded || busy) return;
     setNotice(null);
     const parsed = ProcessingSettingsSchema.safeParse(settings);
     if (!parsed.success) {
@@ -111,7 +141,7 @@ export function App() {
   }
 
   async function startProcessing() {
-    if (targetTabId === null) return;
+    if (targetTabId === null || !settingsLoaded || busy) return;
     setNotice(null);
     const parsed = ProcessingSettingsSchema.safeParse(settings);
     if (!parsed.success) {
@@ -119,6 +149,7 @@ export function App() {
       return;
     }
 
+    ++statusRequest.current;
     setBusy(true);
     try {
       await sendRequest({
@@ -126,10 +157,7 @@ export function App() {
         targetTabId,
         settings: parsed.data,
       });
-      setNotice(
-        "Emal başladıldı. Paneli açıq saxlayaraq nəticəni izləyə bilərsiniz.",
-      );
-      await refreshStatus();
+      await refreshStatus(true);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     } finally {
@@ -139,25 +167,30 @@ export function App() {
 
   async function stopProcessing() {
     if (targetTabId === null) return;
-    setBusy(true);
+    ++statusRequest.current;
+    setStopping(true);
     setNotice(null);
     try {
       await sendRequest({ type: "portal/stop", targetTabId });
       setNotice(
         "Dayandırma istəyi göndərildi; cari sorğu bitəndən sonra yeni əməliyyat başlamayacaq.",
       );
-      await refreshStatus();
+      await refreshStatus(true);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     } finally {
-      setBusy(false);
+      setStopping(false);
     }
   }
 
   const isReady = Boolean(
-    status?.isTasksPage && status.hasSession && !status.error,
+    statusKnown && status?.isTasksPage && status.hasSession && !status.error,
   );
   const summaryText = getSummaryText(status);
+  const hasRunError =
+    Boolean(status?.runError) ||
+    runOutcome(status?.summary ?? null) === "error";
+  const wasStopped = runOutcome(status?.summary ?? null) === "stopped";
 
   return (
     <main className="shell">
@@ -169,13 +202,19 @@ export function App() {
           <p className="eyebrow">AVIS / KARG</p>
           <h1>İdarə paneli</h1>
         </div>
-        <span className={`connection ${isReady ? "is-ready" : ""}`}>
+        <span
+          className={`connection ${isReady && !hasRunError && !wasStopped ? "is-ready" : ""}`}
+        >
           <span className="connection-dot" />
           {status?.running
             ? "Emal gedir"
-            : isReady
-              ? "Portal hazırdır"
-              : "Portal yoxlanılır"}
+            : hasRunError
+              ? "Son emal xətalıdır"
+              : wasStopped
+                ? "Emal dayandırılıb"
+                : isReady
+                  ? "Portal hazırdır"
+                  : "Portal yoxlanılır"}
         </span>
       </header>
 
@@ -209,7 +248,7 @@ export function App() {
             <span className="step-number">01</span>
           </div>
 
-          <fieldset className="task-list">
+          <fieldset className="task-list" disabled={!settingsLoaded}>
             <legend>Task type seçimi</legend>
             {TASK_TYPES.map((taskType) => (
               <label className="task-option" key={taskType}>
@@ -228,12 +267,14 @@ export function App() {
               <input
                 type="checkbox"
                 checked={settings.allTasks}
-                onChange={(event) =>
+                disabled={!settingsLoaded}
+                onChange={(event) => {
+                  const checked = event.currentTarget.checked;
                   setSettings((current) => ({
                     ...current,
-                    allTasks: event.currentTarget.checked,
-                  }))
-                }
+                    allTasks: checked,
+                  }));
+                }}
               />
               <span>Bütün uyğun bildirişlər</span>
             </label>
@@ -246,13 +287,14 @@ export function App() {
                 max="100000"
                 step="1"
                 value={settings.maxTasks}
-                disabled={settings.allTasks}
-                onChange={(event) =>
+                disabled={!settingsLoaded || settings.allTasks}
+                onChange={(event) => {
+                  const value = Number(event.currentTarget.value);
                   setSettings((current) => ({
                     ...current,
-                    maxTasks: Number(event.currentTarget.value),
-                  }))
-                }
+                    maxTasks: value,
+                  }));
+                }}
               />
             </label>
             <p className="help-text">
@@ -271,12 +313,14 @@ export function App() {
                   max="60"
                   step="0.1"
                   value={settings.intervalSeconds}
-                  onChange={(event) =>
+                  disabled={!settingsLoaded}
+                  onChange={(event) => {
+                    const value = Number(event.currentTarget.value);
                     setSettings((current) => ({
                       ...current,
-                      intervalSeconds: Number(event.currentTarget.value),
-                    }))
-                  }
+                      intervalSeconds: value,
+                    }));
+                  }}
                 />
                 <span>saniyə</span>
               </span>
@@ -291,7 +335,7 @@ export function App() {
             <button
               className="button button-quiet"
               type="button"
-              disabled={busy}
+              disabled={busy || !settingsLoaded}
               onClick={saveSettings}
             >
               Parametrləri yadda saxla
@@ -301,6 +345,7 @@ export function App() {
               type="button"
               disabled={
                 busy ||
+                !settingsLoaded ||
                 !isReady ||
                 Boolean(status?.running) ||
                 targetTabId === null
@@ -323,21 +368,34 @@ export function App() {
             </div>
 
             <div
-              className={`status-card ${status?.running ? "status-running" : isReady ? "status-ready" : "status-waiting"}`}
+              className={`status-card ${status?.running ? "status-running" : hasRunError ? "status-error" : wasStopped ? "status-stopped" : isReady ? "status-ready" : "status-waiting"}`}
             >
               <span className="status-symbol" aria-hidden="true">
-                {status?.running ? "Ⅱ" : isReady ? "✓" : "…"}
+                {status?.running
+                  ? "Ⅱ"
+                  : hasRunError
+                    ? "×"
+                    : wasStopped
+                      ? "■"
+                      : isReady
+                        ? "✓"
+                        : "…"}
               </span>
               <div>
                 <strong>
                   {status?.running
                     ? "Emal davam edir"
-                    : isReady
-                      ? "İşə başlamağa hazırdır"
-                      : "Hədəf tab gözlənilir"}
+                    : hasRunError
+                      ? "Emal xəta ilə dayandı"
+                      : wasStopped
+                        ? "Emal dayandırıldı"
+                        : isReady
+                          ? "İşə başlamağa hazırdır"
+                          : "Hədəf tab gözlənilir"}
                 </strong>
                 <p>
                   {status?.error ??
+                    status?.runError ??
                     (summaryText ||
                       "Panel yalnız açıldığı AVIS tabı ilə işləyir.")}
                 </p>
@@ -347,7 +405,12 @@ export function App() {
             <button
               className="button button-stop"
               type="button"
-              disabled={busy || !status?.running || targetTabId === null}
+              disabled={
+                stopping ||
+                status?.stopRequested ||
+                !status?.running ||
+                targetTabId === null
+              }
               onClick={stopProcessing}
             >
               Təhlükəsiz dayandır

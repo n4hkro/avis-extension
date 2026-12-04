@@ -9,9 +9,14 @@ export interface ZipFixtureEntry {
   corruptCrc?: boolean;
   localName?: string;
   declaredSize?: number;
+  rawName?: Uint8Array<ArrayBuffer>;
+  extra?: Uint8Array<ArrayBuffer>;
+  omitDescriptor?: boolean;
+  descriptorSignature?: boolean;
+  startDisk?: number;
 }
 
-function crc32(bytes: Uint8Array): number {
+export function crc32(bytes: Uint8Array): number {
   let value = 0xffffffff;
   for (const byte of bytes) {
     value ^= byte;
@@ -20,6 +25,21 @@ function crc32(bytes: Uint8Array): number {
     }
   }
   return (value ^ 0xffffffff) >>> 0;
+}
+
+export function unicodePathExtra(
+  rawName: Uint8Array,
+  name: string,
+): Uint8Array<ArrayBuffer> {
+  const unicode = new TextEncoder().encode(name);
+  const extra = new Uint8Array(9 + unicode.length);
+  const view = new DataView(extra.buffer);
+  view.setUint16(0, 0x7075, true);
+  view.setUint16(2, 5 + unicode.length, true);
+  extra[4] = 1;
+  view.setUint32(5, crc32(rawName), true);
+  extra.set(unicode, 9);
+  return extra;
 }
 
 /** Build real ZIP bytes independently, using Node's deflater where requested. */
@@ -31,8 +51,11 @@ export function zipFixture(
   const centralParts: Buffer[] = [];
   let localOffset = 0;
   for (const entry of entries) {
-    const name = Buffer.from(entry.name);
-    const localName = Buffer.from(entry.localName ?? entry.name);
+    const name = Buffer.from(entry.rawName ?? Buffer.from(entry.name));
+    const localName =
+      entry.localName === undefined ? name : Buffer.from(entry.localName);
+    const extra = Buffer.from(entry.extra ?? []);
+    const flags = entry.flags ?? 0x800;
     const bytes = Buffer.from(entry.body);
     const method = entry.method ?? 0;
     const compressed = method === 8 ? deflateRawSync(bytes) : bytes;
@@ -40,27 +63,48 @@ export function zipFixture(
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(entry.flags ?? 0, 6);
+    local.writeUInt16LE(flags, 6);
     local.writeUInt16LE(method, 8);
-    local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(compressed.length, 18);
-    local.writeUInt32LE(entry.declaredSize ?? bytes.length, 22);
+    if (!(flags & 8)) {
+      local.writeUInt32LE(crc, 14);
+      local.writeUInt32LE(compressed.length, 18);
+      local.writeUInt32LE(entry.declaredSize ?? bytes.length, 22);
+    }
     local.writeUInt16LE(localName.length, 26);
-    localParts.push(local, localName, compressed);
+    local.writeUInt16LE(extra.length, 28);
+    const descriptor =
+      flags & 8 && !entry.omitDescriptor
+        ? Buffer.alloc(entry.descriptorSignature === false ? 12 : 16)
+        : Buffer.alloc(0);
+    if (descriptor.length) {
+      const p = descriptor.length === 16 ? 4 : 0;
+      if (p) descriptor.writeUInt32LE(0x08074b50);
+      descriptor.writeUInt32LE(crc, p);
+      descriptor.writeUInt32LE(compressed.length, p + 4);
+      descriptor.writeUInt32LE(entry.declaredSize ?? bytes.length, p + 8);
+    }
+    localParts.push(local, localName, extra, compressed, descriptor);
 
     const central = Buffer.alloc(46);
     central.writeUInt32LE(0x02014b50, 0);
     central.writeUInt16LE(20, 4);
     central.writeUInt16LE(20, 6);
-    central.writeUInt16LE(entry.flags ?? 0, 8);
+    central.writeUInt16LE(flags, 8);
     central.writeUInt16LE(method, 10);
     central.writeUInt32LE(crc, 16);
     central.writeUInt32LE(compressed.length, 20);
     central.writeUInt32LE(entry.declaredSize ?? bytes.length, 24);
     central.writeUInt16LE(name.length, 28);
+    central.writeUInt16LE(extra.length, 30);
+    central.writeUInt16LE(entry.startDisk ?? 0, 34);
     central.writeUInt32LE(localOffset, 42);
-    centralParts.push(central, name);
-    localOffset += local.length + localName.length + compressed.length;
+    centralParts.push(central, name, extra);
+    localOffset +=
+      local.length +
+      localName.length +
+      extra.length +
+      compressed.length +
+      descriptor.length;
   }
   const locals = Buffer.concat(localParts);
   const central = Buffer.concat(centralParts);
@@ -102,6 +146,8 @@ function integer(bytes: Uint8Array): Buffer<ArrayBuffer> {
 let signingKeys: Promise<webcrypto.CryptoKeyPair> | undefined;
 
 export interface BdocFixtureOptions {
+  transformXml?: (xml: string) => string;
+  extraFiles?: ZipFixtureEntry[];
   canonicalizationMethod?: string;
   signatureMethod?: string;
   digestAlgorithm?: string;
@@ -160,7 +206,12 @@ export async function signedBdocFixture(
   );
   const payload = Buffer.from("%PDF-1.7\nSigned BDOC fixture");
   const digest = Buffer.from(
-    await webcrypto.subtle.digest("SHA-512", payload),
+    await webcrypto.subtle.digest(
+      options.digestAlgorithm === "http://www.w3.org/2001/04/xmlenc#sha256"
+        ? "SHA-256"
+        : "SHA-512",
+      payload,
+    ),
   ).toString("base64");
   const certDigest = Buffer.from(
     await webcrypto.subtle.digest("SHA-512", certificate),
@@ -229,6 +280,10 @@ export async function signedBdocFixture(
   return zipFixture([
     { name: "mimetype", body: "application/vnd.bdoc-1.0" },
     { name: "document.pdf", body: Uint8Array.from(payload), method: 8 },
-    { name: "META-INF/signatures0.xml", body: xml },
+    {
+      name: "META-INF/signatures0.xml",
+      body: options.transformXml?.(xml) ?? xml,
+    },
+    ...(options.extraFiles ?? []),
   ]);
 }

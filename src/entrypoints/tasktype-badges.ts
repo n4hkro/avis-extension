@@ -12,6 +12,7 @@ export default defineUnlistedScript(() => {
     const BADGE_CLASS = "avis-tasktype-badge";
     let queued = false;
     let observer: MutationObserver | null = null;
+    let refreshTimer: ReturnType<typeof setInterval> | null = null;
 
     function reactKeys(element: HTMLElement) {
       const found: string[] = [];
@@ -143,37 +144,48 @@ export default defineUnlistedScript(() => {
       const value = taskType.toLowerCase();
       if (badge.textContent !== value) badge.textContent = value;
       badge.dataset.tasktype = taskType;
+      return badge;
     }
 
     function scan() {
       ensureStyle();
       const selector = "[data-row-key],tr,[role='row'],[data-testid^='row-']";
       const elements = [...document.querySelectorAll<HTMLElement>(selector)];
+      const activeBadges = new Set<HTMLElement>();
       for (const element of elements) {
         const key = extractKey(element);
-        if (key) decorate(element, key);
+        if (!key) continue;
+        const badge = decorate(element, key);
+        if (badge) activeBadges.add(badge);
       }
+      for (const badge of document.querySelectorAll<HTMLElement>(
+        `.${BADGE_CLASS}`,
+      ))
+        if (!activeBadges.has(badge)) badge.remove();
     }
 
     function scheduleScan() {
-      if (queued) return;
+      if (queued || !observer) return;
       queued = true;
       requestAnimationFrame(() => {
         queued = false;
-        scan();
+        if (observer) scan();
       });
     }
 
     function start() {
-      if (!document.documentElement) return;
+      if (!document.documentElement || observer) return;
       scan();
       observer = new MutationObserver(scheduleScan);
       observer.observe(document.documentElement, {
         childList: true,
+        characterData: true,
         subtree: true,
         attributes: true,
         attributeFilter: ["data-row-key"],
       });
+      // React may recycle a row by changing only its JS props, with no DOM event.
+      refreshTimer = setInterval(scheduleScan, 1000);
     }
 
     const api = {
@@ -181,6 +193,8 @@ export default defineUnlistedScript(() => {
       disconnect() {
         observer?.disconnect();
         observer = null;
+        if (refreshTimer !== null) clearInterval(refreshTimer);
+        refreshTimer = null;
       },
     };
     Object.defineProperty(window, KEY, { value: api, configurable: false });

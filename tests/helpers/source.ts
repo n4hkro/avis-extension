@@ -56,18 +56,11 @@ export function entrypointCode(name: EntrypointName): string {
       throw new Error("Expected a WXT main function with a block body.");
     }
     if (name === "engine") {
-      const returned = main.body.statements[0];
-      if (
-        main.body.statements.length !== 1 ||
-        !returned ||
-        !ts.isReturnStatement(returned) ||
-        !returned.expression
-      ) {
-        throw new Error(
-          "The engine entrypoint must return the original injected Promise.",
-        );
-      }
-      return returned.expression.getText(source) + ";";
+      return (
+        "(" +
+        main.getText(source) +
+        ")(); window.__AVIS_EXTENSION_LAUNCH__(window.__AVIS_EXTENSION_CONFIG__);"
+      );
     }
     statements = main.body.statements;
   }
@@ -118,37 +111,42 @@ export function runtimeStructure(code: string): string {
   return JSON.stringify(visit(source));
 }
 
-export function assertSameRuntime(name: EntrypointName): string {
-  let originalSource = upstreamCode(name);
-  if (name === "engine") {
-    // The explicit bug fix wires the popup's existing task selection/limit
-    // into CONFIG. Normalize only those two original hard-coded defaults so
-    // the remaining engine syntax is still compared in full.
-    const previous = "    TASK_TYPE_FILTERS: null,\n    MAX_TASKS: 0,";
-    const corrected =
-      "    TASK_TYPE_FILTERS: extensionOptions?.taskTypes ?? null,\n" +
-      "    MAX_TASKS: extensionOptions?.maxTasks ?? 0,";
-    if (originalSource.split(previous).length !== 2) {
-      throw new Error("Expected one upstream task-filter default block.");
-    }
-    originalSource = originalSource.replace(previous, corrected);
-  }
-  const original = runtimeStructure(originalSource);
-  const migrated = runtimeStructure(entrypointCode(name));
-  if (original !== migrated) {
-    let offset = 0;
-    while (offset < original.length && original[offset] === migrated[offset]) {
-      offset++;
-    }
-    throw new Error(
-      name +
-        " executable syntax differs at " +
-        offset +
-        "\nUpstream: " +
-        original.slice(Math.max(0, offset - 100), offset + 180) +
-        "\nMigrated: " +
-        migrated.slice(Math.max(0, offset - 100), offset + 180),
-    );
-  }
-  return createHash("sha256").update(original).digest("hex");
+/** Record deliberate runtime differences without freezing legacy bugs. */
+export function runtimeComparison(name: EntrypointName) {
+  const original = runtimeStructure(upstreamCode(name));
+  const current = runtimeStructure(entrypointCode(name));
+  return {
+    identical: original === current,
+    upstreamSha256: createHash("sha256").update(original).digest("hex"),
+    currentSha256: createHash("sha256").update(current).digest("hex"),
+  };
+}
+
+/** Exercise production helpers without allocating oversized files or waiting a minute. */
+export function engineFunctions(...names: string[]): string {
+  const source = ts.createSourceFile(
+    "engine.js",
+    entrypointCode("engine"),
+    ts.ScriptTarget.ES2022,
+    true,
+    ts.ScriptKind.JS,
+  );
+  const declarations = new Map<string, string>();
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isFunctionDeclaration(node) &&
+      node.name &&
+      names.includes(node.name.text)
+    )
+      declarations.set(node.name.text, node.getText(source));
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return names
+    .map((name) => {
+      const code = declarations.get(name);
+      if (!code) throw new Error("Missing engine function: " + name);
+      return code;
+    })
+    .join("\n");
 }

@@ -4,6 +4,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import type {
   Attachment,
   EngineLaunchOptions,
+  EngineLaunchResult,
   EngineRun,
   ExtensionState,
   PortalId,
@@ -20,6 +21,7 @@ export interface FixtureResponse {
   headers?: Record<string, string>;
   throwError?: string;
   reportedBlobSize?: number;
+  stallBody?: boolean;
 }
 
 export interface FixtureFile {
@@ -47,6 +49,10 @@ export interface TaskFixture {
   readOnStatusCall?: number;
   keySource?: "dom" | "react-props" | "react-fiber" | "parent";
   duplicateRows?: number;
+  rowStyle?: string;
+  hidden?: boolean;
+  ariaHidden?: boolean;
+  inert?: boolean;
 }
 
 export interface EngineScenario {
@@ -58,6 +64,12 @@ export interface EngineScenario {
   webpack?: "missing" | "missing-module" | "missing-generator";
   responses?: Record<string, FixtureResponse[]>;
   stopAtRequest?: string;
+  stopAtOccurrence?: number;
+  downloadError?: string;
+  cancelDownload?: boolean;
+  timeoutAtRequest?: string;
+  refreshTokenAtRequest?: { path: string; token: string };
+  taskTypeBadges?: boolean;
 }
 
 export interface RecordedRequest {
@@ -82,6 +94,7 @@ export interface EngineExecution {
   stop: boolean;
   aliasesRetained: boolean;
   downloadResultsRetained: boolean;
+  launch: EngineLaunchResult | null;
 }
 
 interface RuntimeTask {
@@ -122,13 +135,19 @@ export function fixtureResponse(value: FixtureResponse): Response {
   const status = value.status ?? 200;
   const headers = new Headers(value.headers);
   if (value.contentType) headers.set("content-type", value.contentType);
+  if (value.reportedBlobSize !== undefined)
+    headers.set("content-length", String(value.reportedBlobSize));
   const isJson = Object.hasOwn(value, "json");
   if (!headers.has("content-type") && isJson) {
     headers.set("content-type", "application/json");
   }
   const body = isJson ? JSON.stringify(value.json) : (value.body ?? "");
   const response = new Response(
-    status === 204 || status === 304 ? null : body,
+    status === 204 || status === 304
+      ? null
+      : value.stallBody
+        ? new ReadableStream()
+        : body,
     { status, headers },
   );
   if (value.reportedBlobSize !== undefined) {
@@ -256,10 +275,22 @@ export async function runEngine(
       rowIndex++
     ) {
       const row = window.document.createElement("tr");
+      if (task.fixture.rowStyle)
+        row.setAttribute("style", task.fixture.rowStyle);
+      row.hidden = task.fixture.hidden ?? false;
+      if (task.fixture.ariaHidden) row.setAttribute("aria-hidden", "true");
+      if (task.fixture.inert) row.setAttribute("inert", "");
       const cell = window.document.createElement("td");
       cell.setAttribute("data-testid", "name-" + task.taskId);
       cell.textContent =
         task.fixture.title ?? task.fixture.taskType + " notice";
+      if (scenario.taskTypeBadges) {
+        const badge = window.document.createElement("span");
+        badge.setAttribute("data-avis-tasktype-badge", "true");
+        badge.className = "avis-tasktype-badge";
+        badge.textContent = task.fixture.taskType.toLowerCase();
+        cell.prepend(badge);
+      }
       row.appendChild(cell);
       const key = [
         task.fixture.taskType,
@@ -294,6 +325,7 @@ export async function runEngine(
     }
   }
   let timerId = 0;
+  const realTimers = new Map<number, ReturnType<typeof setTimeout>>();
   Object.assign(globals, {
     Blob,
     Response,
@@ -306,6 +338,7 @@ export async function runEngine(
     ArrayBuffer,
     DataView,
     DecompressionStream,
+    AbortController,
     Date: FixtureDate,
     setTimeout: (
       callback: (...args: unknown[]) => void,
@@ -313,8 +346,23 @@ export async function runEngine(
       ...args: unknown[]
     ) => {
       delays.push(ms);
+      if (callback.name === "avisTimeout") {
+        const last = requests.at(-1);
+        const accelerate =
+          scenario.timeoutAtRequest === `${last?.method} ${last?.path}`;
+        const id = ++timerId;
+        realTimers.set(
+          id,
+          setTimeout(() => callback(...args), accelerate ? 0 : ms),
+        );
+        return id;
+      }
       queueMicrotask(() => callback(...args));
       return ++timerId;
+    },
+    clearTimeout: (id: number) => {
+      clearTimeout(realTimers.get(id));
+      realTimers.delete(id);
     },
   });
   Object.defineProperty(window, "crypto", {
@@ -331,9 +379,41 @@ export async function runEngine(
   window.URL.revokeObjectURL = () => {};
   Object.defineProperty(window.HTMLAnchorElement.prototype, "click", {
     value(this: HTMLAnchorElement) {
-      downloads.push({ name: this.download, href: this.href });
+      if (!scenario.cancelDownload)
+        downloads.push({ name: this.download, href: this.href });
     },
   });
+  window.postMessage = (message: unknown) => {
+    const envelope = message as {
+      channel?: string;
+      id?: string;
+      request?: { type?: string };
+    };
+    if (envelope.channel !== "avis-download-request") return;
+    const failure =
+      envelope.request?.type === "download/wait"
+        ? (scenario.downloadError ??
+          (scenario.cancelDownload ? "Brauzer endirməni başlatmadı." : null))
+        : null;
+    const reply = failure
+      ? { ok: false, error: failure }
+      : {
+          ok: true,
+          data:
+            envelope.request?.type === "download/prepare"
+              ? { ticket: "00000000-0000-4000-8000-000000000001" }
+              : { id: downloads.length },
+        };
+    queueMicrotask(() =>
+      window.dispatchEvent(
+        new window.MessageEvent("message", {
+          source: window as unknown as Window,
+          origin,
+          data: { channel: "avis-download-reply", id: envelope.id, reply },
+        }),
+      ),
+    );
+  };
   const token = scenario.token === undefined ? fakeToken : scenario.token;
   if (token !== null) window.localStorage.setItem("aztax-jwt", token);
   globals.__AVIS_EXTENSION_CONFIG__ =
@@ -467,7 +547,7 @@ export async function runEngine(
           task.fetched.add(String(file.id));
           if (task.fixture.taskType !== "AdminDocReview") {
             task.downloaded = task.attachments.every((attachment) =>
-              task.fetched.has(String(attachment.fileId || attachment.id)),
+              task.fetched.has(String(attachment.fileId ?? attachment.id)),
             );
           }
         }
@@ -499,8 +579,27 @@ export async function runEngine(
       credentials: options.credentials,
     });
     const override = overrides.get(key)?.shift();
+    if (scenario.timeoutAtRequest === key && !override?.stallBody) {
+      return new Promise<Response>((_resolve, reject) => {
+        options.signal?.addEventListener(
+          "abort",
+          () => reject(new Error("Fixture request aborted")),
+          { once: true },
+        );
+      });
+    }
     const response = fixtureResponse(override ?? defaultResponse(method, url));
-    if (scenario.stopAtRequest === key) globals.__AVIS_EXTENSION_STOP__ = true;
+    if (
+      scenario.stopAtRequest === key &&
+      requests.filter((request) => request.method + " " + request.path === key)
+        .length === (scenario.stopAtOccurrence ?? 1)
+    )
+      globals.__AVIS_EXTENSION_STOP__ = true;
+    if (scenario.refreshTokenAtRequest?.path === key)
+      window.localStorage.setItem(
+        "aztax-jwt",
+        scenario.refreshTokenAtRequest.token,
+      );
     return response;
   };
 
@@ -511,7 +610,8 @@ export async function runEngine(
     const result: unknown = new Script(code, {
       filename: "engine-under-test.js",
     }).runInContext(dom.getInternalVMContext(), { timeout: 10_000 });
-    await result;
+    const launch = (await result) as EngineLaunchResult | undefined;
+    await globals.__AVIS_EXTENSION_COMPLETION__;
     const report = (globals.__AVIS_V11_RUN__ as EngineRun | undefined) ?? null;
     const aliases = [
       "__KARG_V3_RUN__",
@@ -544,8 +644,10 @@ export async function runEngine(
         report !== null && aliases.every((name) => globals[name] === report),
       downloadResultsRetained:
         report !== null && globals.documentDownloadResults === report.results,
+      launch: launch ?? null,
     });
   } finally {
+    for (const timer of realTimers.values()) clearTimeout(timer);
     window.close();
   }
 }

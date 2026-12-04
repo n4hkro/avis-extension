@@ -6,6 +6,24 @@ import {
 
 const TabIdSchema = z.number().int().positive();
 
+export const DownloadRequestSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("download/prepare"),
+      url: z.string().max(2048),
+      fileName: z.string().min(1).max(250),
+    })
+    .strict(),
+  z
+    .object({ type: z.literal("download/wait"), ticket: z.string().uuid() })
+    .strict(),
+  z
+    .object({ type: z.literal("download/cancel"), ticket: z.string().uuid() })
+    .strict(),
+]);
+
+export type DownloadRequest = z.infer<typeof DownloadRequestSchema>;
+
 export const ExtensionRequestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("settings/get") }).strict(),
   z
@@ -38,6 +56,8 @@ export const ExtensionRequestSchema = z.discriminatedUnion("type", [
 export type ExtensionRequest = z.infer<typeof ExtensionRequestSchema>;
 
 export interface PortalStatus {
+  documentKey?: string;
+  documentId?: string;
   targetTabId: number;
   pageUrl: string | null;
   isAvisPage: boolean;
@@ -46,6 +66,8 @@ export interface PortalStatus {
   running: boolean;
   summary: Record<string, unknown> | null;
   error: string | null;
+  runError: string | null;
+  stopRequested: boolean;
 }
 
 export interface RequestResponseMap {

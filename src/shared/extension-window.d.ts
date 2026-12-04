@@ -1,5 +1,6 @@
 import type {
   EngineLaunchOptions,
+  EngineLaunchResult,
   EngineRun,
   ExtensionState,
   PreflightReport,
@@ -10,9 +11,15 @@ import type {
 declare global {
   interface Window {
     __AVIS_EXTENSION_CONFIG__?: EngineLaunchOptions;
+    __AVIS_EXTENSION_DOCUMENT__?: string;
+    __AVIS_EXTENSION_LAUNCH__?: (
+      options?: EngineLaunchOptions,
+    ) => Promise<EngineLaunchResult>;
     __AVIS_EXTENSION_RUNNING__?: boolean;
     __AVIS_EXTENSION_STOP__?: boolean;
     __AVIS_EXTENSION_STATE__?: ExtensionState | null;
+    __AVIS_EXTENSION_COMPLETION__?: Promise<void>;
+    __AVIS_DOWNLOAD_BRIDGE_INSTALLED__?: boolean;
     __AVIS_TASKTYPE_BADGES_V1__?: {
       scan: () => void;
       disconnect: () => void;

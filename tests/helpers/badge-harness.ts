@@ -20,7 +20,10 @@ export type BadgeAction =
   | { type: "append"; selector: string; html: string }
   | { type: "key"; selector: string; value: string }
   | { type: "inject" }
-  | { type: "disconnect" };
+  | { type: "disconnect" }
+  | { type: "react-key"; selector: string; value: string }
+  | { type: "text"; selector: string; value: string }
+  | { type: "tick" };
 
 let compiledBadges: string | undefined;
 
@@ -47,6 +50,16 @@ export async function runBadges(
     },
   });
   let frames = 0;
+  let periodicScan: (() => void) | undefined;
+  window.setInterval = (handler) => {
+    if (typeof handler !== "function")
+      throw new Error("Expected an interval callback");
+    periodicScan = () => handler();
+    return 1;
+  };
+  window.clearInterval = () => {
+    periodicScan = undefined;
+  };
   window.requestAnimationFrame = (callback) => {
     queueMicrotask(() => callback(0));
     return ++frames;
@@ -56,9 +69,11 @@ export async function runBadges(
     networkRequests++;
     throw new Error("Badges must not use the network.");
   };
+  const rowProps = new Map<Element, Record<string, string>>();
   for (const attached of fixture.reactKeys ?? []) {
     const element = window.document.querySelector(attached.selector)!;
     const props = { [attached.property ?? "data-row-key"]: attached.key };
+    rowProps.set(element, props);
     if (attached.kind === "props") {
       Object.assign(element, { __reactProps$fixture: props });
     } else {
@@ -125,6 +140,23 @@ export async function runBadges(
         window.document
           .querySelector(action.selector)!
           .setAttribute("data-row-key", action.value);
+      } else if (action.type === "react-key") {
+        const element = window.document.querySelector(action.selector);
+        const props = element ? rowProps.get(element) : undefined;
+        const property = Object.keys(props ?? {})[0];
+        if (!props || !property)
+          throw new Error("No React props found for row");
+        props[property] = action.value;
+      } else if (action.type === "text") {
+        const node = [
+          ...(window.document.querySelector(action.selector)?.childNodes ?? []),
+        ]
+          .reverse()
+          .find((child) => child.nodeType === 3);
+        if (!node) throw new Error("No existing text node found");
+        node.nodeValue = action.value;
+      } else if (action.type === "tick") {
+        periodicScan?.();
       } else if (action.type === "inject") {
         inject();
       } else {

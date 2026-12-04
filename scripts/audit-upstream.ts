@@ -5,10 +5,10 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
 import {
-  assertSameRuntime,
   type EntrypointName,
   projectRoot,
   readProject,
+  runtimeComparison,
 } from "../tests/helpers/source.ts";
 
 interface SourceFile {
@@ -140,31 +140,29 @@ function main() {
       readProject(typescriptPath),
       typescriptPath,
     );
-    assert.deepEqual(
-      migratedFunctions.map((item) => item.name),
-      originalFunctions.map((item) => item.name),
-      originalPath + " named function inventory changed",
-    );
     return {
       name,
       originalPath,
       typescriptPath,
       // Includes anonymous callbacks, operators, literals, branches and call
       // order, not just the named function inventory below.
-      executableAstParitySha256: assertSameRuntime(name),
-      functions: originalFunctions.map((item, index) => ({
+      executableRuntime: runtimeComparison(name),
+      addedFunctions: migratedFunctions.filter(
+        (item) =>
+          !originalFunctions.some((original) => original.name === item.name),
+      ),
+      functions: originalFunctions.map((item) => ({
         name: item.name,
         upstreamLine: item.line,
-        typescriptLine: migratedFunctions[index]!.line,
+        typescriptLine:
+          migratedFunctions.find((current) => current.name === item.name)
+            ?.line ?? null,
       })),
     };
   });
-  assert(
-    readFileSync(
-      resolve(projectRoot, "src/entrypoints/popup/style.css"),
-    ).equals(originals.get("popup.css")!),
-    "Popup stylesheet differs from upstream bytes",
-  );
+  const popupStylesheetIdentical = readFileSync(
+    resolve(projectRoot, "src/entrypoints/popup/style.css"),
+  ).equals(originals.get("popup.css")!);
 
   const reportPath = resolve(projectRoot, "test-results/upstream-audit.json");
   mkdirSync(resolve(projectRoot, "test-results"), { recursive: true });
@@ -179,7 +177,7 @@ function main() {
         tree,
         files,
         runtime,
-        popupStylesheetIdentical: true,
+        popupStylesheetIdentical,
       },
       null,
       2,
@@ -193,10 +191,12 @@ function main() {
         originalFilesVerified: files.length,
         runtime: runtime.map((item) => ({
           script: item.originalPath,
-          namedFunctionsPreserved: item.functions.length,
-          executableAstParityExceptTaskSettings: true,
+          namedFunctionsPreserved: item.functions.filter(
+            (fn) => fn.typescriptLine !== null,
+          ).length,
+          executableRuntime: item.executableRuntime,
         })),
-        popupStylesheetIdentical: true,
+        popupStylesheetIdentical,
         report: reportPath,
       },
       null,

@@ -2,6 +2,8 @@
 
 AVIS tapşırıqlar səhifəsində görünən qoşmaları yoxlayan, brauzerdə endirilməsini təsdiqləyən və dəstəklənən növlər üçün serverdə oxunma statusunu idarə edən TypeScript extension.
 
+6 dekabr 2026 tarixli yeni tam yoxlama: [audit hesabatı](REPOSITORY-AUDIT-COMPLETE-2026-12-06.md) və [135 fayl üzrə yekun/133 fayl üzrə ilkin inventar](REPOSITORY-AUDIT-COMPLETE-INVENTORY-2026-12-06.md). 874 test, native Chromium sınaqları, Chrome/Firefox build və təhlükəsizlik yoxlamaları yenidən icra edilib. Bu changeset yalnız sənədləşməni yeniləyir; runtime və 2.2.12 paketləri dəyişmir.
+
 **2.2.12** popup-da başlatma cavabı gözlənərkən ayarları kilidləyir və cavabdan sonra limit seçiminə uyğun açır. Başlıq altı, köməkçi və qeyd mətnlərinin kontrastı artırılıb. Üç yeni unit regression və native Chromium yoxlaması gecikmiş/uğursuz başlatmanı, parametr uyğunluğunu və popup kontrastını yoxlayır. Təkrar audit və fayl inventarı: [REPOSITORY-AUDIT-RECHECK-2026-12-05.md](REPOSITORY-AUDIT-RECHECK-2026-12-05.md).
 
 **2.2.11** dashboard-da Save/Start cavabı gözlənərkən ayarları kilidləyir; gecikmiş cavab yeni istifadəçi girişini əvəz etmir. Müvəqqəti status xətası əlaqə bərpa ediləndə silinir və ayrıca ayar/əməliyyat xətasını örtmür. Kiçik mətnlərin kontrastı artırılıb. Native Chromium testi bu halları, klaviatura keçidlərini, 320–1440 px ekranları və mətn kontrastını yoxlayır; `npm run verify` həmin testi də işlədir. Tam audit, reproduksiyalar, yoxlamalar və sərhədlər: [REPOSITORY-AUDIT-FULL-2026-12-05.md](REPOSITORY-AUDIT-FULL-2026-12-05.md).

@@ -9,12 +9,7 @@ import {
 } from "node:fs";
 import { basename, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  type BrowserContext,
-  chromium,
-  type Download,
-  type Page,
-} from "playwright-core";
+import { type BrowserContext, chromium, type Page } from "playwright-core";
 import type { EngineRun } from "../src/features/task-processing/engine-types.ts";
 import type { ExtensionReply, PortalStatus } from "../src/shared/protocol.ts";
 import {
@@ -37,6 +32,7 @@ interface Scenario {
   body: Uint8Array<ArrayBuffer>;
   status?: number;
   headers?: Record<string, string>;
+  contentType?: string;
   tasks?: Task[];
   blocked?: boolean;
   expectedTask?: string;
@@ -44,6 +40,11 @@ interface Scenario {
   attachments?: unknown[];
   statusReplies?: (Record<string, unknown> | null)[];
   expectedDownloadsOnFailure?: number;
+  expectedMutationsOnFailure?: number;
+  refreshedAttachments?: unknown[];
+  refreshAfterAttachmentCall?: number;
+  mutationResponse?: { body: string; contentType: string };
+  changeSessionDuringFile?: boolean;
   navigateDuringFile?: boolean;
 }
 type AuditWorkerGlobal = typeof globalThis & {
@@ -87,6 +88,20 @@ async function main() {
   mkdirSync(evidenceRoot, { recursive: true });
   mkdirSync(scratchRoot, { recursive: true });
   const scratch = mkdtempSync(resolve(scratchRoot, "fixed-audit-"));
+  const profile = resolve(scratch, "profile");
+  const downloadDirectory = resolve(scratch, "downloads");
+  mkdirSync(resolve(profile, "Default"), { recursive: true });
+  mkdirSync(downloadDirectory, { recursive: true });
+  writeFileSync(
+    resolve(profile, "Default/Preferences"),
+    JSON.stringify({
+      download: {
+        default_directory: downloadDirectory,
+        prompt_for_download: false,
+      },
+      profile: { default_content_setting_values: { automatic_downloads: 2 } },
+    }),
+  );
   const extension = resolve(scratch, "extension");
   cpSync(resolve(root, ".output/chrome-mv3"), extension, { recursive: true });
   const manifestPath = resolve(extension, "manifest.json");
@@ -265,6 +280,18 @@ async function main() {
       blocked: true,
     },
     {
+      name: "verified-bdoc-with-pdf-name",
+      fileName: "attachment.pdf",
+      body: await signedBdocFixture(),
+      expectedType: "BDOC",
+    },
+    {
+      name: "reject-invalid-bdoc-with-pdf-name",
+      fileName: "attachment.pdf",
+      body: await signedBdocFixture({ corruptSignature: true }),
+      blocked: true,
+    },
+    {
       name: "reject-partial-206",
       fileName: "notice.pdf",
       body: new TextEncoder().encode("%PDF-1.7\nfragment"),
@@ -321,35 +348,168 @@ async function main() {
       ]),
       expectedType: "ZIP",
     },
+    {
+      name: "large-status-json",
+      fileName: "notice.pdf",
+      body: pdf,
+      statusReplies: [
+        {
+          downloaded: false,
+          isRead: false,
+          details: "x".repeat(2 * 1024 * 1024 + 1),
+        },
+      ],
+      expectedType: "PDF",
+    },
+    {
+      name: "large-attachment-list-json",
+      fileName: "notice.pdf",
+      body: pdf,
+      attachments: [
+        {
+          fileId: "file-1",
+          name: "notice.pdf",
+          details: "x".repeat(2 * 1024 * 1024 + 1),
+        },
+      ],
+      expectedType: "PDF",
+    },
+    {
+      name: "attachment-added-before-read",
+      fileName: "notice.pdf",
+      body: pdf,
+      refreshedAttachments: [
+        { fileId: "file-1", name: "notice.pdf" },
+        { fileId: "new-file", name: "new.pdf" },
+      ],
+      blocked: true,
+      expectedDownloadsOnFailure: 1,
+      refreshAfterAttachmentCall: 2,
+    },
+    {
+      name: "attachment-became-confidential-before-read",
+      fileName: "notice.pdf",
+      body: pdf,
+      refreshedAttachments: [
+        { fileId: "file-1", name: "notice.pdf", confidential: true },
+      ],
+      blocked: true,
+      expectedDownloadsOnFailure: 1,
+      refreshAfterAttachmentCall: 2,
+    },
+    {
+      name: "attachment-became-confidential-during-file",
+      fileName: "notice.pdf",
+      body: pdf,
+      refreshedAttachments: [
+        { fileId: "file-1", name: "notice.pdf", confidential: true },
+      ],
+      blocked: true,
+    },
+    {
+      name: "next-attachment-became-confidential",
+      fileName: "notice.pdf",
+      body: pdf,
+      attachments: [
+        { fileId: "file-1", name: "notice.pdf", main: true },
+        { fileId: "file-2", name: "extra.pdf" },
+      ],
+      refreshedAttachments: [
+        { fileId: "file-1", name: "notice.pdf", main: true },
+        { fileId: "file-2", name: "extra.pdf", confidential: true },
+      ],
+      refreshAfterAttachmentCall: 2,
+      expectedDownloadsOnFailure: 1,
+      blocked: true,
+    },
+    {
+      name: "reject-mime-pdf-with-generic-name",
+      fileName: "notice.bin",
+      contentType: "application/pdf",
+      body: new TextEncoder().encode("broken binary"),
+      blocked: true,
+    },
+    {
+      name: "reject-disposition-signed-file-with-generic-name",
+      fileName: "notice.bin",
+      headers: { "content-disposition": "attachment; filename=signed.adoc" },
+      body: pdf,
+      blocked: true,
+    },
+    {
+      name: "reject-duplicate-signed-file-alias",
+      fileName: "notice.pdf",
+      body: pdf,
+      attachments: [
+        { fileId: "file-1", name: "notice.pdf", main: true },
+        { fileId: "file-1", name: "signed.adoc" },
+      ],
+      blocked: true,
+    },
+    {
+      name: "mutation-http-200-with-business-error",
+      fileName: "notice.pdf",
+      body: pdf,
+      mutationResponse: {
+        body: '{"errors":[{"code":"denied"}]}',
+        contentType: "application/json",
+      },
+      blocked: true,
+      expectedDownloadsOnFailure: 1,
+      expectedMutationsOnFailure: 1,
+    },
+    {
+      name: "mutation-http-200-with-invalid-json",
+      fileName: "notice.pdf",
+      body: pdf,
+      mutationResponse: { body: "{broken", contentType: "application/json" },
+      blocked: true,
+      expectedDownloadsOnFailure: 1,
+      expectedMutationsOnFailure: 1,
+    },
+    {
+      name: "session-switch-during-file",
+      fileName: "notice.pdf",
+      body: pdf,
+      changeSessionDuringFile: true,
+      blocked: true,
+    },
+    {
+      name: "wrong-task-identity-in-status",
+      fileName: "notice.pdf",
+      body: pdf,
+      statusReplies: [
+        { downloaded: true, isRead: false, taskNumber: "another-task" },
+      ],
+      blocked: true,
+    },
   ];
   let selected = scenarios[0]!;
   let tasks: Task[] = [first];
   const downloaded = new Set<string>();
   const read = new Set<string>();
   const requests: { method: string; path: string; referer?: string }[] = [];
-  const downloads: Download[] = [];
   const errors: string[] = [];
   const results: unknown[] = [];
   let holdStatus = false;
   let statusCalls = 0;
+  const attachmentCalls = new Map<string, number>();
   let statusReached = gate();
   let statusGate = gate();
   let context: BrowserContext | undefined;
   try {
-    context = await chromium.launchPersistentContext(
-      resolve(scratch, "profile"),
-      {
-        executablePath:
-          process.env.AVIS_CHROMIUM_EXECUTABLE ?? chromium.executablePath(),
-        channel: "chromium",
-        headless: true,
-        acceptDownloads: true,
-        args: [
-          "--disable-extensions-except=" + extension,
-          "--load-extension=" + extension,
-        ],
-      },
-    );
+    context = await chromium.launchPersistentContext(profile, {
+      executablePath:
+        process.env.AVIS_CHROMIUM_EXECUTABLE ?? chromium.executablePath(),
+      channel: "chromium",
+      headless: true,
+      acceptDownloads: true,
+      downloadsPath: downloadDirectory,
+      args: [
+        "--disable-extensions-except=" + extension,
+        "--load-extension=" + extension,
+      ],
+    });
     context.on("weberror", (error) => errors.push(error.error().message));
     await context.route("**/*", async (route) => {
       const request = route.request();
@@ -371,6 +531,11 @@ async function main() {
       for (const task of tasks) {
         if (
           url.pathname ===
+          `/api/karg/public/v1/examineDoc/${task.taskId}/actions`
+        )
+          return route.fulfill({ json: { examine: true } });
+        if (
+          url.pathname ===
           `/api/karg/public/v1/incoming/tasks/exec/${task.taskId}/readTaskInfo`
         ) {
           ++statusCalls;
@@ -388,14 +553,21 @@ async function main() {
         if (
           url.pathname ===
           `/api/karg/public/v1/incoming/documents/${task.documentId}/attachmentFiles`
-        )
+        ) {
+          const calls = (attachmentCalls.get(task.taskId) ?? 0) + 1;
+          attachmentCalls.set(task.taskId, calls);
           return route.fulfill({
             json: {
-              attachmentFiles: selected.attachments ?? [
-                { fileId: task.fileId, name: selected.fileName },
-              ],
+              attachmentFiles: (calls >
+              (selected.refreshAfterAttachmentCall ?? 1)
+                ? selected.refreshedAttachments
+                : undefined) ??
+                selected.attachments ?? [
+                  { fileId: task.fileId, name: selected.fileName },
+                ],
             },
           });
+        }
         if (
           url.pathname === "/api/file-storage/public/v2/file" &&
           url.searchParams.get("fileId") === task.fileId
@@ -404,11 +576,18 @@ async function main() {
             await portal.evaluate(() =>
               history.pushState({}, "", "/member/home"),
             );
+          if (selected.changeSessionDuringFile)
+            await portal.evaluate(() =>
+              localStorage.setItem(
+                "aztax-jwt",
+                "eyJvdGhlcg.eyJvdGhlcg.c2lnbmF0dXJl",
+              ),
+            );
           downloaded.add(task.taskId);
           return route.fulfill({
             status: selected.status ?? 200,
             headers: selected.headers,
-            contentType: "application/octet-stream",
+            contentType: selected.contentType ?? "application/octet-stream",
             body: Buffer.from(selected.body),
           });
         }
@@ -417,6 +596,8 @@ async function main() {
           url.pathname ===
             `/api/karg/public/v1/incoming/tasks/exec/${task.taskId}/markAsRead`
         ) {
+          if (selected.mutationResponse)
+            return route.fulfill(selected.mutationResponse);
           read.add(task.taskId);
           return route.fulfill({ status: 204 });
         }
@@ -428,21 +609,21 @@ async function main() {
     const worker =
       context.serviceWorkers()[0] ??
       (await context.waitForEvent("serviceworker"));
+    const browserDownloads = () =>
+      worker.evaluate(async () =>
+        (await chrome.downloads.search({})).sort((a, b) => a.id - b.id),
+      );
     const extensionId = new URL(worker.url()).host;
     const portal = await context.newPage();
-    portal.on("download", (download) => downloads.push(download));
+    const downloadPolicy = await context.newCDPSession(portal);
+    await downloadPolicy.send("Browser.setDownloadBehavior", {
+      behavior: "default",
+      eventsEnabled: true,
+    });
     await portal.goto(origin + "/member/tasks");
     const preparePortal = () =>
       portal.evaluate(() => {
         localStorage.setItem("aztax-jwt", "eyJ0ZXN0.eyJ0ZXN0.c2lnbmF0dXJl");
-        const chunks: unknown[] = [];
-        Object.defineProperty(chunks, "push", {
-          value(payload: [unknown, unknown, (runtime: () => unknown) => void]) {
-            payload[2](() => ({ _3: () => crypto.randomUUID() }));
-            return 1;
-          },
-        });
-        Object.assign(window, { webpackChunkAudit: chunks });
       });
     await preparePortal();
     const targetTabId = await worker.evaluate(
@@ -502,7 +683,9 @@ async function main() {
       read.clear();
       requests.length = 0;
       statusCalls = 0;
+      attachmentCalls.clear();
       holdStatus = false;
+      await preparePortal();
       await portal.evaluate((tasks) => {
         history.replaceState({}, "", "/member/tasks");
         const tbody = document.querySelector("tbody")!;
@@ -601,20 +784,21 @@ async function main() {
       }, mode);
     for (const scenario of scenarios) {
       await reset(scenario);
-      const beforeDownloads = downloads.length;
+      const beforeDownloads = (await browserDownloads()).length;
       assert.equal((await start()).ok, true);
       const run = await completed();
+      const newDownloads = (await browserDownloads()).slice(beforeDownloads);
       if (scenario.blocked) {
         assert.equal(run.summary.outcome, "error", scenario.name);
         assert.equal(run.summary.readMarkedTotal, 0, scenario.name);
         assert.equal(
-          downloads.length,
-          beforeDownloads + (scenario.expectedDownloadsOnFailure ?? 0),
+          newDownloads.length,
+          scenario.expectedDownloadsOnFailure ?? 0,
           scenario.name,
         );
         assert.equal(
-          requests.some((request) => request.method !== "GET"),
-          false,
+          requests.filter((request) => request.method !== "GET").length,
+          scenario.expectedMutationsOnFailure ?? 0,
           scenario.name,
         );
       } else {
@@ -638,17 +822,19 @@ async function main() {
           scenario.expectedType,
           scenario.name,
         );
-        assert.equal(
-          await downloads[beforeDownloads]?.failure(),
-          null,
+        const saved = newDownloads.find((item) => item.id === file.downloadId);
+        assert(saved, scenario.name);
+        assert.equal(saved.state, "complete", scenario.name);
+        assert.equal(saved.byExtensionId, extensionId, scenario.name);
+        assert.deepEqual(
+          readFileSync(saved.filename),
+          Buffer.from(scenario.body),
           scenario.name,
         );
         if (scenario.name === "valid-signed-long-name") {
           assert(file.fileName.endsWith(".bdoc"));
           assert(file.fileName.length <= 250);
-          assert(
-            downloads[beforeDownloads]?.suggestedFilename().endsWith(".bdoc"),
-          );
+          assert(basename(saved.filename).endsWith(".bdoc"));
         }
         if (scenario.name === "visible-row-limit")
           assert.equal(

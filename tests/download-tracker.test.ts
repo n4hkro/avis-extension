@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DownloadTracker } from "../src/background/download-tracker";
 
-function fixture() {
+function fixture(completionTimeoutMs = 1000) {
   const created: ((item: chrome.downloads.DownloadItem) => void)[] = [];
   const changed: ((delta: chrome.downloads.DownloadDelta) => void)[] = [];
   let state = "in_progress";
+  const download = vi.fn(async () => 7);
+  const search = vi.fn(async () => [{ id: 7, state }]);
   const api = {
+    download,
     onCreated: {
       addListener: (listener: (item: chrome.downloads.DownloadItem) => void) =>
         created.push(listener),
@@ -15,12 +18,17 @@ function fixture() {
         listener: (delta: chrome.downloads.DownloadDelta) => void,
       ) => changed.push(listener),
     },
-    search: async () => [{ id: 7, state }],
+    search,
   } as unknown as typeof chrome.downloads;
-  const tracker = new DownloadTracker(api, 100, 1000);
+  const tracker = new DownloadTracker(api, 100, completionTimeoutMs);
   const url = "blob:https://avis2.taxes.gov.az/audit-file";
   return {
     tracker,
+    download,
+    search,
+    setState: (value: string) => {
+      state = value;
+    },
     url,
     created: (value = "in_progress") => {
       state = value;
@@ -37,6 +45,62 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe("browser download confirmation", () => {
+  it("starts a native save with the original basename and waits for its returned ID", async () => {
+    const { tracker, url, download, changed } = fixture();
+    const ticket = await tracker.start(41, url, "notice.pdf", "document");
+    expect(download).toHaveBeenCalledExactlyOnceWith({
+      url,
+      filename: "notice.pdf",
+      conflictAction: "uniquify",
+      saveAs: false,
+    });
+    const waiting = tracker.wait(41, ticket, "document");
+    await expect(tracker.wait(41, ticket, "replacement")).rejects.toThrow();
+    changed({ id: 7, state: { current: "complete" } });
+    await expect(waiting).resolves.toEqual({ id: 7 });
+  });
+
+  it("handles native completion events arriving before downloads.download resolves", async () => {
+    const { tracker, url, download, created, search } = fixture();
+    download.mockImplementationOnce(async () => {
+      created("complete");
+      return 7;
+    });
+    const ticket = await tracker.start(41, url, "notice.pdf");
+    await expect(tracker.wait(41, ticket)).resolves.toEqual({ id: 7 });
+    expect(search).toHaveBeenCalledTimes(1);
+  });
+
+  it("confirms the native API ID even if no onCreated event was received", async () => {
+    const { tracker, url, setState } = fixture();
+    setState("complete");
+    const ticket = await tracker.start(41, url, "notice.pdf");
+    await expect(tracker.wait(41, ticket)).resolves.toEqual({ id: 7 });
+  });
+
+  it("recovers a missed completion event by polling and stops polling after completion", async () => {
+    const { tracker, url, setState, search } = fixture(3000);
+    const ticket = await tracker.start(41, url, "notice.pdf");
+    const waiting = tracker.wait(41, ticket);
+    setState("complete");
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(waiting).resolves.toEqual({ id: 7 });
+    expect(search).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(search).toHaveBeenCalledTimes(2);
+  });
+
+  it("releases the tab's watch when the native API rejects startup", async () => {
+    const { tracker, url, download, search } = fixture();
+    download.mockRejectedValueOnce(new Error("USER_CANCELED"));
+    await expect(tracker.start(41, url, "notice.pdf")).rejects.toThrow(
+      "USER_CANCELED",
+    );
+    expect(search).not.toHaveBeenCalled();
+    const next = tracker.prepare(41, url);
+    tracker.cancel(41, next);
+  });
+
   it("does not let a replacement document consume a previous document's ticket", async () => {
     const { tracker, url, created } = fixture();
     const ticket = tracker.prepare(41, url, "old-document");

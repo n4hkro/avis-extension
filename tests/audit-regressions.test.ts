@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { signedBdocFixture, zipFixture } from "./helpers/archive";
 import { runBadges } from "./helpers/badge-harness";
-import { fakeToken, runEngine } from "./helpers/engine-harness";
+import { fakeToken, runEngine, tokenFixture } from "./helpers/engine-harness";
 
 const filePath = "/api/file-storage/public/v2/file?fileId=file-1";
 const adminDownloaded =
@@ -196,34 +196,36 @@ describe("audited workflow regressions", () => {
     },
   );
 
-  it("refreshes actions that become available after download (12)", async () => {
+  it("loads current actions after the download rather than caching pre-download permission (12)", async () => {
     const path =
       "/api/order/public/v1/tasks/adminDocReview/number-task-1/actions";
     const result = await runEngine({
       tasks: [{ taskType: "AdminDocReview" }],
       responses: {
-        ["GET " + path]: [
-          { json: { reviewComplete: false } },
-          { json: { reviewComplete: true } },
-        ],
+        ["GET " + path]: [{ json: { reviewComplete: true } }],
       },
     });
     expect(result.report?.results[0]?.status).toBe("READ_MARKED");
+    const actionIndex = result.requests.findIndex(
+      (request) => request.path === path,
+    );
+    expect(actionIndex).toBeGreaterThan(
+      result.requests.findIndex((request) =>
+        request.path.startsWith("/api/file-storage/"),
+      ),
+    );
     expect(
-      result.requests.filter((request) => request.path === path).length,
-    ).toBeGreaterThan(1);
+      result.requests.filter((request) => request.path === path),
+    ).toHaveLength(1);
   });
 
-  it("does not use an outdated reviewComplete=true permission (12)", async () => {
+  it("does not complete when the final reviewComplete permission is false (12)", async () => {
     const path =
       "/api/order/public/v1/tasks/adminDocReview/number-task-1/actions";
     const result = await runEngine({
       tasks: [{ taskType: "AdminDocReview" }],
       responses: {
-        ["GET " + path]: [
-          { json: { reviewComplete: true } },
-          { json: { reviewComplete: false } },
-        ],
+        ["GET " + path]: [{ json: { reviewComplete: false } }],
       },
     });
     expect(result.report?.results[0]?.status).toBe("TASK_ERROR");
@@ -362,7 +364,7 @@ describe("audited workflow regressions", () => {
   });
 
   it("uses the current session after token refresh (17)", async () => {
-    const updated = "eyJ1cGRhdGVk.eyJyZWZyZXNoZWQ.bmV3";
+    const updated = tokenFixture({ iat: 100, exp: 200 });
     const result = await runEngine({
       tasks: [{ taskType: "ExamineDoc" }],
       refreshTokenAtRequest: { path: "GET " + filePath, token: updated },

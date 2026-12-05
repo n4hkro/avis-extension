@@ -27,6 +27,7 @@ const fixture = vi.hoisted(() => {
     storage: { local: { get: async () => ({}), set: async () => {} } },
     tabs: { onRemoved: { addListener: vi.fn() } },
     downloads: {
+      download: vi.fn(async () => 7),
       onCreated: {
         addListener: (
           listener: (item: chrome.downloads.DownloadItem) => void,
@@ -49,9 +50,16 @@ describe("Firefox MV2 background and message boundary", () => {
         callback?.([{ id: 7, state: "complete" }]);
       },
     );
+    const chromeDownload = vi.fn(
+      (_options: unknown, callback?: (id: number) => void) => callback?.(7),
+    );
     vi.stubGlobal("chrome", {
       ...fixture.api,
-      downloads: { ...fixture.api.downloads, search: chromeSearch },
+      downloads: {
+        ...fixture.api.downloads,
+        search: chromeSearch,
+        download: chromeDownload,
+      },
     });
     await import("../src/entrypoints/background");
     expect(fixture.clicks).toHaveLength(1);
@@ -125,6 +133,22 @@ describe("Firefox MV2 background and message boundary", () => {
     await expect(waiting).resolves.toMatchObject({ ok: true, data: { id: 7 } });
     expect(fixture.api.downloads.search).toHaveBeenCalledWith({ id: 7 });
     expect(chromeSearch).not.toHaveBeenCalled();
+    const native = await downloadMessage({
+      type: "download/start",
+      url: "blob:https://avis2.taxes.gov.az/native-firefox-test",
+      fileName: "native.pdf",
+    });
+    expect(native.ok).toBe(true);
+    await expect(
+      downloadMessage({ type: "download/wait", ticket: native.data.ticket }),
+    ).resolves.toMatchObject({ ok: true, data: { id: 7 } });
+    expect(fixture.api.downloads.download).toHaveBeenCalledExactlyOnceWith({
+      url: "blob:https://avis2.taxes.gov.az/native-firefox-test",
+      filename: "native.pdf",
+      conflictAction: "uniquify",
+      saveAs: false,
+    });
+    expect(chromeDownload).not.toHaveBeenCalled();
     const spaPrepared = await downloadMessage(
       {
         type: "download/prepare",

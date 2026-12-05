@@ -277,7 +277,7 @@ describe("current audit: AdminDocReview state and stop (11, 12, 21)", () => {
             },
           },
         ],
-        [adminActions]: [{ json: { reviewComplete: true } }, { status: 403 }],
+        [adminActions]: [{ status: 403 }],
       },
     });
     expect(result.report?.results[0]?.status).toBe("ALREADY_READ");
@@ -285,7 +285,7 @@ describe("current audit: AdminDocReview state and stop (11, 12, 21)", () => {
       result.requests.filter(
         (request) => "GET " + request.path === adminActions,
       ),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
     expect(
       result.requests.some((request) =>
         request.path.includes("/review/complete/"),
@@ -297,11 +297,7 @@ describe("current audit: AdminDocReview state and stop (11, 12, 21)", () => {
     const result = await runEngine({
       tasks: [{ taskType: "AdminDocReview" }, later],
       responses: {
-        [adminActions]: [
-          { json: { reviewComplete: true } },
-          { json: { reviewComplete: true } },
-          { status: 403 },
-        ],
+        [adminActions]: [{ json: { reviewComplete: true } }, { status: 403 }],
       },
     });
     expect(result.report?.results[0]?.status).toBe("READ_MARKED");
@@ -310,18 +306,14 @@ describe("current audit: AdminDocReview state and stop (11, 12, 21)", () => {
       result.requests.filter(
         (request) => "GET " + request.path === adminActions,
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
     expect(result.report?.results.at(-1)?.taskId).toBe("later-task");
   });
   it("polls metadata without requiring action availability while waiting for read confirmation", async () => {
     const result = await runEngine({
       tasks: [{ taskType: "AdminDocReview", neverConfirmRead: true }, later],
       responses: {
-        [adminActions]: [
-          { json: { reviewComplete: true } },
-          { json: { reviewComplete: true } },
-          { status: 403 },
-        ],
+        [adminActions]: [{ json: { reviewComplete: true } }, { status: 403 }],
       },
     });
     expect(result.report?.results[0]?.status).toBe("SERVER_READ_UNCONFIRMED");
@@ -329,7 +321,7 @@ describe("current audit: AdminDocReview state and stop (11, 12, 21)", () => {
       result.requests.filter(
         (request) => "GET " + request.path === adminActions,
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
   });
   it("does not count safe stop during a GET retry as a file error", async () => {
     const result = await runEngine({

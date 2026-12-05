@@ -5,13 +5,28 @@ import {
 } from "@/features/task-processing/settings";
 
 const TabIdSchema = z.number().int().positive();
+const DownloadNameSchema = z
+  .string()
+  .min(1)
+  .max(250)
+  .refine(
+    (name) => !/[\\/]/.test(name) && name !== "." && name !== "..",
+    "Endirmə adı qovluq yolu ola bilməz.",
+  );
 
 export const DownloadRequestSchema = z.discriminatedUnion("type", [
   z
     .object({
+      type: z.literal("download/start"),
+      url: z.string().max(2048),
+      fileName: DownloadNameSchema,
+    })
+    .strict(),
+  z
+    .object({
       type: z.literal("download/prepare"),
       url: z.string().max(2048),
-      fileName: z.string().min(1).max(250),
+      fileName: DownloadNameSchema,
     })
     .strict(),
   z

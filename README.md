@@ -1,12 +1,20 @@
-# AVIS/KARG Attachment Assistant 2.1.1
+# AVIS/KARG Attachment Assistant 2.2.2
 
 AVIS tapşırıqlar səhifəsində görünən qoşmaları yoxlayan, brauzerdə endirilməsini təsdiqləyən və dəstəklənən növlər üçün serverdə oxunma statusunu idarə edən TypeScript extension.
+
+**2.2.2** qoşmaları hər fayl saxlanmazdan və növbəti fayl sorğusundan əvvəl yenidən yoxlayır. Format yoxlaması bütün metadata adlarını, Content-Disposition və MIME tipini birlikdə nəzərə alır. Natamam JSON, uyğunsuz Content-Length və ziddiyyətli ORDER oxunma bayraqları rədd edilir. Lokal replay bütün 20 tutulmuş status snapshot-ını ayrıca yoxlayır; uyğun qoşma siyahısı olan 19 axında real fayl baytları istifadə olunur.
+
+**2.2.1** ilkin arxivlə təkrar tutuşdurmadan sonra status sorğularında keşi söndürür, hesab/sessiya dəyişəndə emalı dayandırır və hər oxunma əməliyyatından əvvəl qoşmaların dəyişmədiyini yenidən yoxlayır. HTTP 200 ilə gələn biznes xətası, HTML və pozulmuş JSON uğurlu əməliyyat sayılmır. Qəbul edilmiş oxunma əməliyyatının sonrakı təsdiqi alınmasa, hesabat bunu ayrıca saxlayır.
+
+**2.2.0** AVİS-in `catched/catcher-AI-f2aada23` paketindəki real sorğulara və frontend mənbələrinə əsaslanır. `IntDocExamine` və `OutDocExamine` üçün ayrıca oxunma əməliyyatları, bütün sənəd növləri üçün aktual action yoxlaması, AdminDocReview `familiarized` təsdiqi və `.pdf` adlı imzalı BDOC dəstəyi əlavə edilib. Sorğu ID-ləri Webpack modul nömrəsindən asılı deyil. Mənbə və dəyişiklik xəritəsi: [AVIS-CAPTURE-ANALYSIS.md](AVIS-CAPTURE-ANALYSIS.md).
 
 3 dekabr 2026 auditindəki 29 tapıntının düzəliş xəritəsi və yoxlama sərhədləri [AUDIT-FIXES.md](AUDIT-FIXES.md) daxilindədir. İlkin audit [REPO-AUDIT.md](REPO-AUDIT.md) faylında tarixi qeyd kimi saxlanılır.
 
 4 dekabr 2026 tarixli 2.1.1 düzəlişləri sonrakı 25 tapıntını əhatə edir. Hər maddənin kod/test xəritəsi [AUDIT-FIXES-CURRENT.md](AUDIT-FIXES-CURRENT.md), ilkin müşahidələr [REPO-AUDIT-CURRENT.md](REPO-AUDIT-CURRENT.md) daxilindədir.
 
 Davam edən auditin üç mərhələsi və kəsilmədən sonrakı yekun düzəlişlər [DEEP-AUDIT-2026-12-04.md](DEEP-AUDIT-2026-12-04.md) daxilindədir.
+
+5 dekabr 2026 tarixli **2.1.2** buraxılışı böyük portal JSON cavablarının köhnə 2 MiB həddində dayanmasını və səhifənin süni endirmə kliklərindən asılılığı aradan qaldırır. Metadata cavabları 32 MiB-ə qədər məhdud stream ilə oxunur. Faylları extension-un native `downloads` API-si başladır; yalnız brauzerdə tamamlanmış endirmə uğurlu sayılır. Panel natamam endirmədə problemli faylın adını və konkret səbəbi, ölçü xətasında isə endpoint-i və tətbiq edilən həddi göstərir.
 
 ## Quraşdırma
 
@@ -38,16 +46,24 @@ Firefox üçün `npm run build:firefox` işlədin. Çıxış `.output/firefox-mv
 - Başlatma cavabı növbənin tamamlanmasını gözləmir. Popup və dashboard statusu yeniləyir; stop işləyən emalda aktivdir.
 - Eyni tabda paralel start rədd edilir; yalnız qəbul edilən sorğunun parametrləri saxlanır və tətbiq edilir. Ayarlar alınmayanda Start bağlı qalır.
 - Gizli/inaktiv sətirlər emala daxil edilmir; DOM və React açarları eyni sənəd sırası ilə yığılır. Filtrə uyğun sətir yoxdursa emal sıfır nəticə ilə tamamlanır.
-- Stop cari fayl/sorğunu bitirir, lakin növbəti sorğu və oxunma mutasiyasına keçmir. Sorğular və endirmə gözləmələri vaxtla məhdudlaşdırılır.
+- Stop cari sorğunu və artıq başlanmış brauzer endirməsini bitirir, lakin yeni sorğu, endirmə və oxunma əməliyyatına keçmir. Fayl hələ diskə yazılmayıbsa və aktual qoşma siyahısını yoxlamaq mümkün deyilsə, həmin fayl saxlanmır. Gözləmələr vaxtla məhdudlaşdırılır.
 - Eyni document daxilində başqa AVIS route-una keçmək işləyən emalı paneldən gizlətmir; popup yenidən açılsa da Stop əlçatandır.
 - Browser download tamamlanmadan fayl uğurlu sayılmır. Ləğv edilmiş və ya bloklanmış endirmə oxunma əməliyyatına səbəb olmur.
 - Zəruri server statusu alınmadıqda, qoşma siyahısı boş olduqda və ya task təsdiqlənmədikdə növbə xəta ilə dayanır. Boş siyahı üçün `NO_ATTACHMENTS` qaytarılır.
-- AdminDocReview yalnız təsdiqlənmiş `MAIN_SIGN` endirməsindən, server `downloaded=true` təsdiqindən və aktual `reviewComplete=true` cavabından sonra complete göndərir. Son metadata-da `READ` statusu və ya `READ`/`ADMIN_DOC_REVIEW_READ` son əməliyyatı təsdiq edilməlidir.
-- AdminDocReview başqa tərəfdən artıq oxunubsa mutasiya təkrarlanmır. Complete-dən sonrakı read təsdiqi ayrıca metadata poll-u ilə aparılır; actions resursunun açıq qalması tələb olunmur.
-- ExamineDoc bütün qoşmaların endirilməsini və server downloaded statusunu təsdiqləyir, sonra markAsRead göndərib `isRead=true` gözləyir.
-- IntDocExamine və OutDocExamine üçün ayrı endpoint-lər və server download təsdiqi tətbiq edilir; oxunma mutasiyası təxmin edilmir.
+- AdminDocReview yalnız təsdiqlənmiş `MAIN_SIGN` endirməsindən, server `downloaded=true` təsdiqindən və aktual `reviewComplete=true` cavabından sonra complete göndərir. Oxunma ayrıca review DTO-sunda `familiarized=true`/`isRead=true`, yaxud metadata-da `READ` statusu və ya `READ`/`ADMIN_DOC_REVIEW_READ` son əməliyyatı ilə təsdiqlənir.
+- AdminDocReview başqa tərəfdən artıq oxunubsa mutasiya təkrarlanmır. Action yalnız complete-dən əvvəl alınır; sonrakı təsdiq poll-u actions resursunu sorğulamır.
+- ExamineDoc və OutDocExamine üçün aktual `examine=true`, IntDocExamine üçün `read=true` tələb olunur. Bütün qoşmaların brauzerdə endirilməsi və serverdə `downloaded=true` təsdiqindən sonra hər növ öz `markAsRead` endpoint-inə `{comment:""}` göndərir və həmin növün statusunda `isRead=true` gözləyir. OutDocExamine-in `isDownloaded` sahəsi normallaşdırılır.
+- Status cavabında verilən task növü/nömrəsi və sənəd nömrəsi seçilmiş sətirlə uyğun gəlməlidir. File Storage sorğusunda yalnız `fileId` istifadə edilir; qoşma qeydinin ayrıca `id` sahəsi onu əvəz etmir.
+- Hər fayl saxlanmazdan, növbəti fayl sorğusundan və oxunma əməliyyatından, ORDER üçün həm də `downloaded` PUT-undan əvvəl qoşma siyahısı yenidən alınır. Fayl əlavə/silinibsə və ya `fileId`, hash, `name`/`fileName`, əsas qoşma və məxfilik məlumatı dəyişibsə `ATTACHMENTS_CHANGED` ilə dayanır. Siyahının yoxlanması uğursuz olsa da növbə davam etmir. Sıra dəyişikliyi və eyni sətrin təkrarı qəbul edilir. `fileHash` yalnız versiyaları tutuşdurmaq üçündür; alqoritmi təxmin edilmir.
+- Sorğular `no-store` ilə göndərilir və redirect qəbul etmir. Eyni istifadəçi/sessiya üçün token yenilənməsi işləyir; istifadəçi dəyişməsi, yeni giriş və logout zamanı növbəti əməliyyat bloklanır. Tokenlər və sessiya dəyərləri hesabata yazılmır.
 
 ## Fayl yoxlamalarının sərhədləri
+
+Portal JSON cavabları ayrıca 32 MiB həddi ilə oxunur; bu hədd həm `Content-Length`, həm də faktiki stream üzrə yoxlanılır. İmza XML-i üçün 2 MiB həddi ayrıca qüvvədədir.
+
+Status, action və qoşma JSON-ları üçün bütöv HTTP 200 tələb olunur; `Content-Range` rədd edilir. HTTP sıxılmamış faylda verilmiş `Content-Length` faktiki bayt sayı ilə uyğun gəlməlidir. Gzip/Brotli ilə gələn cavabda sıxılmış uzunluq açılmış baytlarla müqayisə edilmir; faktiki açılmış stream həddi qüvvədədir. ORDER `familiarized` və `isRead` birlikdə verilirsə, onların ziddiyyətli olması təsdiq sayılmır.
+
+Format yoxlaması eyni `fileId` üçün bütün metadata `name`/`fileName` dəyərlərini, HTTP `Content-Disposition` adını və MIME tipini nəzərə alır. `.bin` adı digər mənbədəki PDF və ya imzalı konteyner tələbini aradan qaldırmır. Format hint-i yoxdursa, PDF baytları da tanınır.
 
 250 MiB fayl limiti `Content-Length` və faktiki oxunan stream üzrə tətbiq edilir. File Storage-dan bütöv HTTP 200 cavabı tələb olunur; 206 və Content-Range cavabları rədd edilir. ZIP üçün sıxılmış və cəmi açılmış məlumat həddi 100 MiB-dir; həddi keçən ZIP unverified kimi buraxılmır. Entry sayı 10000-dən artıq olmamalıdır. CRC32, local/central header, data descriptor, entry disk və overlap sahələri yoxlanılır. UTF-8 flag-i, CP437 və CRC ilə uyğun Unicode Path extra field-i nəzərə alınır.
 
@@ -57,7 +73,7 @@ ADOC/BDOC genişlənməsi olan fayl adi ZIP kimi qəbul edilmir. BDOC payload fa
 
 Yalnız `META-INF` qovluğunun birbaşa daxilindəki ilk uyğun signature XML yoxlanır; əlavə imzalar ayrıca təsdiqlənmir. `mimetype`, `META-INF/manifest.xml` və birbaşa signature XML faylları payload əhatəsi tələbindən kənardır. Background yenidən başladıqda yaddaşdakı endirmə təsdiqi itə bilər; təsdiq alınmasa emal oxunma əməliyyatına keçmədən xəta ilə dayanır və yenidən başladılmalıdır.
 
-Format təsnifatı tam orijinal ada əsaslanır; saxlanacaq ad qısaldılarkən genişlənmə qorunur. PDF adı altında ZIP qəbul edilmir. XML imza hissələri seçilən Signature daxilində tələb olunan strukturla bağlanır. Confidential alias-larından hər hansı biri true-dursa fayl endirilmir; yanlış bayraq tipi rədd edilir.
+Format təsnifatı tam orijinal ada və fayl baytlarına əsaslanır; saxlanacaq ad qısaldılarkən genişlənmə qorunur. `.pdf` adı altında adi ZIP rədd edilir. Arxivdə müşahidə olunan xüsusi halda BDOC-un imzası və bütün payload digest-ləri tam təsdiqlənərsə konteyner `.adoc` adı ilə saxlanır; ilkin ad `originalFileName` sahəsində qalır. XML imza hissələri seçilən Signature daxilində tələb olunan strukturla bağlanır. Confidential alias-larından hər hansı biri true-dursa fayl endirilmir; yanlış bayraq tipi rədd edilir.
 
 İmzalama, approval, qeydiyyat, dispatch və başqa əməkdaşa yönləndirmə əməliyyatları yoxdur.
 
@@ -70,6 +86,8 @@ npm run build:firefox
 ```
 
 `verify`: strict TypeScript, Biome, Vitest, Chrome build və native Chromium sınaqları. `test:browser` həm əsas smoke, həm `browser-audit-regressions.ts` işlədir: panel input-ları, paralel start, gizli/qarışıq sətirlər, təhlükəli faylların rəddi, real download completion və SPA-dan sonra stop yoxlanılır. AVIS sorğuları yaddaşda qarşılanır; canlı hesab istifadə edilmir. Browser sınağı toolbar `activeTab` jestini əvəz etmək üçün yalnız ayrıca test build-inə AVIS host icazəsi verir. Nəticələr `test-results/browser-report.json` və `test-results/browser-audit-regressions.json` altındadır. Əvvəlki `test-results/current-audit/` defect probe-ları tarixi sübutdur; düzgün davranışı tələb edən cari regression suite `tests/` daxilindədir.
+
+`tests/capture-contracts.test.ts`, `tests/capture-consistency.test.ts` və `tests/capture-download-safety.test.ts` şəxsi məlumat daşımayan API müqavilələrini, endirmə zamanı dəyişən qoşmaları, format alias-larını, sessiya keçidini və server xətalarını yoxlayır. Lokal paket varsa `tests/capture-local.test.ts` beş real BDOC-u, 14 tam File Storage cavabını HTTP başlıqları ilə və bütün 20 status snapshot-ını şəbəkəsiz yoxlayır. Uyğun sənəd siyahısı olan 19 axında real qoşma/fayl baytları işlədilir; INTERNAL `H00291` üçün başqa sənədin siyahısı əvəz edilmir. Sonrakı oxunma təsdiqləri test modeli ilə yaradılır; müşahidə olunmuş capture cavabı kimi təqdim edilmir. Paket olmadıqda lokal sınaqlar ötürülür. Fərqli yol üçün `AVIS_CAPTURE_ROOT` verilə bilər. Real tokenlər testlərə və extension paketlərinə köçürülmür.
 
 Upstream-in dəyişməz səkkiz faylı `tests/fixtures/upstream/` daxilində saxlanılıb. Provenance testləri hash/blob/tree uyğunluğunu qoruyur; düzəldilmiş runtime-ın legacy xətaları təkrar etməsi tələb olunmur. Mövcud lokal upstream klonunu ayrıca yoxlamaq üçün:
 

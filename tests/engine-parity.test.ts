@@ -24,11 +24,7 @@ describe("engine processing contract", () => {
       const result = await execute({ tasks: [{ taskType }] });
       expect(result.report?.summary.processedTasks).toBe(1);
       expect(result.downloads).toHaveLength(1);
-      expect(result.report?.results[0]?.status).toBe(
-        ["AdminDocReview", "ExamineDoc"].includes(taskType)
-          ? "READ_MARKED"
-          : "DOWNLOAD_COMPLETE",
-      );
+      expect(result.report?.results[0]?.status).toBe("READ_MARKED");
       expect(result.aliasesRetained).toBe(true);
       expect(result.downloadResultsRetained).toBe(true);
       expect(result.running).toBe(false);
@@ -37,9 +33,7 @@ describe("engine processing contract", () => {
         expect(request.headers.authorization).toBe("Bearer " + fakeToken);
         expect(request.headers["x-authorization"]).toBe("Bearer " + fakeToken);
         expect(request.credentials).toBe("same-origin");
-        expect(request.headers["x-request-id"]).toMatch(
-          /^fixture-request-\d+$/,
-        );
+        expect(request.headers["x-request-id"]).toMatch(/^\d+$/);
       }
       const download = result.requests.find(
         (request) => request.path === filePath,
@@ -76,7 +70,7 @@ describe("engine processing contract", () => {
     ).toBeLessThan(
       paths.indexOf("GET /api/internal/public/v1/tasks/acquaintce/internal"),
     );
-    expect(result.report?.summary.readMarkedTotal).toBe(2);
+    expect(result.report?.summary.readMarkedTotal).toBe(4);
     const mutations = result.requests.filter(
       (request) => request.method !== "GET",
     );
@@ -84,9 +78,13 @@ describe("engine processing contract", () => {
       "PUT",
       "PUT",
       "POST",
+      "POST",
+      "POST",
     ]);
     expect(mutations.map((request) => request.body)).toEqual([
       null,
+      '{"comment":""}',
+      '{"comment":""}',
       '{"comment":""}',
       '{"comment":""}',
     ]);
@@ -251,21 +249,6 @@ describe("engine processing contract", () => {
       token: "not-a-jwt",
       error: "JWT tapılmadı",
     },
-    {
-      tasks: [{ taskType: "ExamineDoc" }],
-      webpack: "missing" as const,
-      error: "Webpack runtime tapılmadı",
-    },
-    {
-      tasks: [{ taskType: "ExamineDoc" }],
-      webpack: "missing-module" as const,
-      error: "90205 əldə edilmədi",
-    },
-    {
-      tasks: [{ taskType: "ExamineDoc" }],
-      webpack: "missing-generator" as const,
-      error: "generator (90205._3) tapılmadı",
-    },
   ])(
     "reports a setup failure and clears the running flag: $error",
     async ({ error, ...scenario }) => {
@@ -421,7 +404,7 @@ describe("read-action prerequisites and safe stop", () => {
     },
   );
 
-  it("finishes the current file and stops before the next file or read action", async () => {
+  it("finishes the current fetch and stops before an unchecked save, next file or read action", async () => {
     const result = await execute({
       tasks: [
         {
@@ -436,7 +419,8 @@ describe("read-action prerequisites and safe stop", () => {
       stopAtRequest: "GET " + filePath,
     });
     expect(result.report?.results[0]?.status).toBe("STOPPED_BY_USER");
-    expect(result.downloads.map((file) => file.name)).toEqual(["first.pdf"]);
+    expect(result.downloads).toEqual([]);
+    expect(result.requests.at(-1)?.path).toBe(filePath);
     expect(
       result.requests.filter((request) => request.method !== "GET"),
     ).toEqual([]);

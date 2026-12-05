@@ -59,8 +59,9 @@ export default defineUnlistedScript(() => {
       //   -> POST /incoming/tasks/exec/{taskId}/markAsRead with {comment:""}
       //   -> verify readTaskInfo.isRead=true.
       //
-      // IntDocExamine / OutDocExamine retain their separate status and attachment
-      // handling. Their mark-as-read mutations are not inferred from the KARG API.
+      // IntDocExamine / OutDocExamine use their own captured frontend contracts:
+      //   downloaded -> current read/examine action -> POST markAsRead
+      //   -> verify isRead=true on the corresponding status resource.
       // sendToRead / sendForExamine (routing to other employees) is never invoked.
       // No approval, execution, registration, dispatch, or signature action runs.
       // ============================================================
@@ -72,7 +73,6 @@ export default defineUnlistedScript(() => {
         NEVER_INVOKE_ACTION_KEYS: Object.freeze([
           "submitForReview",
           "submitForExamine",
-          "examine",
           "sendForExamine",
           "approve",
           "sign",
@@ -101,7 +101,7 @@ export default defineUnlistedScript(() => {
         // true = all attachments; false = main attachment, or first if no main
         DOWNLOAD_ALL_ATTACHMENTS: true,
 
-        // Confidential files are reported as skipped, not as failures
+        // Confidential files are skipped; an incomplete task is never marked read.
         SKIP_CONFIDENTIAL: true,
 
         // Integrity and signature checks
@@ -124,6 +124,8 @@ export default defineUnlistedScript(() => {
         // ExamineDoc: use the KARG markAsRead mutation only after
         // every selected attachment succeeds and readTaskInfo.downloaded=true.
         MARK_EXAMINE_DOC_AS_READ: true,
+        MARK_INT_DOC_EXAMINE_AS_READ: true,
+        MARK_OUT_DOC_EXAMINE_AS_READ: true,
 
         REQUEST_RETRIES: 1,
         SERVER_STATUS_POLL_ATTEMPTS: 8,
@@ -135,7 +137,9 @@ export default defineUnlistedScript(() => {
         URL_REVOKE_DELAY_MS: 60000,
         REQUEST_TIMEOUT_MS: 15_000,
         BODY_TIMEOUT_MS: 60_000,
-        MAX_JSON_SIZE_BYTES: 2 * 1024 * 1024,
+        // Portal status/detail and attachment-list responses can exceed 2 MiB.
+        // Keep a separate bounded metadata budget; archive/XML limits stay strict.
+        MAX_JSON_SIZE_BYTES: 32 * 1024 * 1024,
         MAX_ZIP_ENTRIES: 10_000,
         MAX_SIGNATURE_XML_BYTES: 2 * 1024 * 1024,
         MAX_XML_ELEMENTS: 20_000,
@@ -159,64 +163,85 @@ export default defineUnlistedScript(() => {
       // 1. SESSION TOKEN
       // ------------------------------------------------------------
 
+      let boundSession: string | undefined;
+      let checkedToken: string | undefined;
+
+      function sessionIdentity(token: string): string {
+        try {
+          const payload = token.split(".")[1]!;
+          const decoded: unknown = JSON.parse(
+            atob(payload.replace(/-/g, "+").replace(/_/g, "/")),
+          );
+          if (
+            decoded &&
+            typeof decoded === "object" &&
+            !Array.isArray(decoded)
+          ) {
+            const claims = decoded as Record<string, unknown>;
+            // Captured JWTs identify both the employee and login session.
+            // exp/iat and the signature may change during a normal refresh.
+            if (
+              typeof claims.sub === "string" &&
+              claims.sub &&
+              typeof claims.sessionId === "string" &&
+              claims.sessionId
+            )
+              return JSON.stringify([
+                claims.iss,
+                claims.sub,
+                claims.fin,
+                claims.sessionId,
+              ]);
+          }
+        } catch {
+          // Unrecognized tokens can only continue while their bytes stay equal.
+        }
+        return token;
+      }
+
       function sessionToken(): string {
         const token = localStorage
           .getItem("aztax-jwt")
           ?.match(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/)?.[0];
-        if (!token) fail("JWT tapılmadı. AVİS portalına yenidən daxil olun.");
+        if (!token) {
+          const error = new Error(
+            "JWT tapılmadı. AVİS portalına yenidən daxil olun.",
+          );
+          if (boundSession !== undefined)
+            error.name = "AvisSessionChangedError";
+          throw error;
+        }
+        if (token !== checkedToken) {
+          const identity = sessionIdentity(token);
+          if (boundSession !== undefined && identity !== boundSession) {
+            const error = new Error(
+              "AVİS istifadəçisi və ya sessiyası dəyişdi; emalı yenidən başladın.",
+            );
+            error.name = "AvisSessionChangedError";
+            throw error;
+          }
+          boundSession = identity;
+          checkedToken = token;
+        }
         return token;
       }
       sessionToken();
 
       // ------------------------------------------------------------
-      // 2. WEBPACK REQUEST ID GENERATOR
+      // 2. REQUEST IDS
       // ------------------------------------------------------------
 
-      function getWebpackRequire(): Engine.WebpackRequire {
-        const names = Object.keys(window).filter((x) =>
-          x.startsWith("webpackChunk"),
-        );
-
-        for (const name of names) {
-          const chunks = (window as unknown as Record<string, unknown>)[name];
-          if (!Array.isArray(chunks)) continue;
-
-          let req: Engine.WebpackRequire | undefined;
-          try {
-            chunks.push([
-              ["karg_v3_" + Date.now()],
-              {},
-              (runtime: Engine.WebpackRequire) => {
-                req = runtime;
-              },
-            ]);
-          } catch {
-            continue;
-          }
-
-          if (typeof req === "function") return req;
-        }
-
-        fail("Webpack runtime tapılmadı.");
-      }
-
-      const appRequire = getWebpackRequire();
-      let requestModule: Engine.RequestIdModule;
-
-      try {
-        requestModule = appRequire(90205);
-      } catch (error) {
-        fail(
-          "Request ID modulu 90205 əldə edilmədi: " + (error as Error).message,
-        );
-      }
-
-      if (typeof requestModule?._3 !== "function") {
-        fail("Request ID generator (90205._3) tapılmadı.");
-      }
+      // S02270 refreshToken.ts uses a random decimal prefix * 10^7 and a
+      // BigInt counter. Own the counter so portal bundle/module renumbering
+      // cannot break processing or require executing its Webpack modules.
+      const requestSeed = crypto.getRandomValues(new Uint32Array(2));
+      let requestCounter =
+        (((BigInt(requestSeed[0]!) << 32n) | BigInt(requestSeed[1]!)) %
+          10_000_000_000_000_000n) *
+        10_000_000n;
 
       function makeRequestId() {
-        const id = String(requestModule._3());
+        const id = String(++requestCounter);
         localStorage.setItem("X-Request-Id", id);
         return id;
       }
@@ -261,15 +286,24 @@ export default defineUnlistedScript(() => {
       ): Promise<Response> {
         throwIfStopped();
         const controller = new AbortController();
-        return timed(
+        const response = await timed(
           fetch(new URL(path, location.origin), {
             ...options,
+            cache: "no-store",
+            redirect: "error",
             signal: controller.signal,
           }),
           CONFIG.REQUEST_TIMEOUT_MS,
           "HTTP sorğusu",
           () => controller.abort(),
         );
+        try {
+          sessionToken();
+        } catch (error) {
+          void response.body?.cancel().catch(() => {});
+          throw error;
+        }
+        return response;
       }
 
       async function readLimitedStream(
@@ -299,7 +333,12 @@ export default defineUnlistedScript(() => {
             size += next.value.byteLength;
             if (size > limit) {
               void reader.cancel().catch(() => {});
-              fail(label + ": ölçü maksimum limitdən böyükdür.");
+              fail(
+                label +
+                  ": ölçü maksimum limitdən böyükdür (limit " +
+                  limit / (1024 * 1024) +
+                  " MiB).",
+              );
             }
             parts.push(Uint8Array.from(next.value));
           }
@@ -320,20 +359,29 @@ export default defineUnlistedScript(() => {
       async function readResponse(
         response: Response,
         limit: number,
+        label = "HTTP cavabı",
       ): Promise<Engine.ByteArray> {
         const length = Number(response.headers.get("content-length"));
         if (Number.isFinite(length) && length > limit) {
           void response.body?.cancel().catch(() => {});
-          fail("Cavab ölçüsü maksimum limitdən böyükdür.");
+          fail(
+            label +
+              ": ölçü maksimum limitdən böyükdür (limit " +
+              limit / (1024 * 1024) +
+              " MiB).",
+          );
         }
         return response.body
-          ? readLimitedStream(response.body, limit, "HTTP cavabı")
+          ? readLimitedStream(response.body, limit, label)
           : new Uint8Array();
       }
 
-      async function responseText(response: Response): Promise<string> {
+      async function responseText(
+        response: Response,
+        label: string,
+      ): Promise<string> {
         return new TextDecoder().decode(
-          await readResponse(response, CONFIG.MAX_JSON_SIZE_BYTES),
+          await readResponse(response, CONFIG.MAX_JSON_SIZE_BYTES, label),
         );
       }
 
@@ -387,25 +435,54 @@ export default defineUnlistedScript(() => {
 
       async function apiJson<T>(path: string, label: string): Promise<T> {
         const response = await apiGet(path);
-        if (!response.ok) fail(`${label}: HTTP ${response.status}`);
+        if (response.status !== 200 || response.headers.has("content-range")) {
+          void response.body?.cancel().catch(() => {});
+          fail(
+            `${label} [${path}]: tam HTTP 200 JSON cavabı tələb olunur (HTTP ${response.status}).`,
+          );
+        }
 
         const contentType = response.headers.get("content-type") || "";
         if (
           !contentType.includes("application/json") &&
           !contentType.includes("+json")
         ) {
+          void response.body?.cancel().catch(() => {});
           fail(
-            `${label}: JSON əvəzinə ${contentType || "naməlum content-type"} alındı.`,
+            `${label} [${path}]: JSON əvəzinə ${contentType || "naməlum content-type"} alındı.`,
           );
         }
 
-        return JSON.parse(await responseText(response)) as T;
+        const data: unknown = JSON.parse(
+          await responseText(response, `${label} [${path}]`),
+        );
+        if (hasApiError(data))
+          fail(`${label} [${path}]: server xəta qaytardı.`);
+        return data as T;
       }
 
-      // Narrowly scoped PUT helper for the two AdminDocReview operations
-      // explicitly exposed by the portal's order-api bundle. No retry is used
-      // for mutations to avoid accidentally repeating a state transition.
-      async function apiPut(
+      function hasApiError(data: unknown): boolean {
+        if (!data || typeof data !== "object" || Array.isArray(data))
+          return false;
+        const result = data as Record<string, unknown>;
+        return ["error", "errors", "validationException"].some((key) => {
+          const value = result[key];
+          if (Array.isArray(value)) return value.length > 0;
+          if (value && typeof value === "object")
+            return Object.keys(value).length > 0;
+          return (
+            value !== undefined &&
+            value !== null &&
+            value !== false &&
+            value !== ""
+          );
+        });
+      }
+
+      // Only the download/read operations call this helper. Mutations are
+      // single-shot, and a transport success still needs a valid response body.
+      async function apiMutation(
+        method: "PUT" | "POST",
         path: string,
         body: unknown,
         label: string,
@@ -421,7 +498,7 @@ export default defineUnlistedScript(() => {
         };
 
         const options: RequestInit = {
-          method: "PUT",
+          method,
           credentials: "same-origin",
           headers,
         };
@@ -433,27 +510,28 @@ export default defineUnlistedScript(() => {
 
         const response = await boundedFetch(path, options);
         if (!response.ok) {
-          fail(`${label}: HTTP ${response.status}`);
+          void response.body?.cancel().catch(() => {});
+          fail(`${label} [${path}]: HTTP ${response.status}`);
         }
 
         const contentType = response.headers.get("content-type") || "";
         let data: unknown = null;
 
-        try {
-          const text = await responseText(response);
-          if (text) {
-            if (
-              contentType.includes("application/json") ||
-              contentType.includes("+json")
-            ) {
-              data = JSON.parse(text);
-            } else {
-              data = { responseLength: text.length };
-            }
+        const text = (
+          await responseText(response, `${label} [${path}]`)
+        ).trim();
+        if (text) {
+          if (!/application\/json|\+json/i.test(contentType))
+            fail(
+              `${label} [${path}]: əməliyyat JSON əvəzinə naməlum cavab qaytardı.`,
+            );
+          try {
+            data = JSON.parse(text);
+          } catch {
+            fail(`${label} [${path}]: əməliyyatın JSON cavabı düzgün deyil.`);
           }
-        } catch (error) {
-          if (!(error instanceof SyntaxError)) throw error;
-          data = { responseParseError: true };
+          if (hasApiError(data))
+            fail(`${label} [${path}]: server əməliyyat üçün xəta qaytardı.`);
         }
 
         return {
@@ -463,60 +541,20 @@ export default defineUnlistedScript(() => {
         };
       }
 
-      // Single-shot POST helper reserved for the confirmed ExamineDoc
-      // markAsRead endpoint. No retry is used for state-changing requests.
-      async function apiPost(
+      function apiPut(
         path: string,
         body: unknown,
         label: string,
       ): Promise<Engine.HttpMutationResult> {
-        throwIfStopped();
-        const token = sessionToken();
-        const requestId = makeRequestId();
-        const headers: Record<string, string> = {
-          Authorization: `Bearer ${token}`,
-          "x-authorization": `Bearer ${token}`,
-          "X-Request-Id": requestId,
-          Accept: "application/json",
-          "Content-Type": "application/json",
-        };
+        return apiMutation("PUT", path, body, label);
+      }
 
-        const response = await boundedFetch(path, {
-          method: "POST",
-          credentials: "same-origin",
-          headers,
-          body: JSON.stringify(body),
-        });
-
-        if (!response.ok) {
-          fail(`${label}: HTTP ${response.status}`);
-        }
-
-        const contentType = response.headers.get("content-type") || "";
-        let data: unknown = null;
-
-        try {
-          const text = await responseText(response);
-          if (text) {
-            if (
-              contentType.includes("application/json") ||
-              contentType.includes("+json")
-            ) {
-              data = JSON.parse(text);
-            } else {
-              data = { responseLength: text.length };
-            }
-          }
-        } catch (error) {
-          if (!(error instanceof SyntaxError)) throw error;
-          data = { responseParseError: true };
-        }
-
-        return {
-          status: response.status,
-          contentType,
-          data,
-        };
+      function apiPost(
+        path: string,
+        body: unknown,
+        label: string,
+      ): Promise<Engine.HttpMutationResult> {
+        return apiMutation("POST", path, body, label);
       }
 
       // biome-ignore lint/correctness/noUnusedVariables: Retain the upstream helper for exact runtime parity.
@@ -2059,6 +2097,7 @@ export default defineUnlistedScript(() => {
       async function inspectFile(
         blob: Blob,
         fileName: string,
+        relatedNames: readonly string[] = [],
       ): Promise<Engine.FileVerification> {
         if (!blob.size)
           return { valid: false, type: "EMPTY", error: "Fayl boşdur." };
@@ -2073,11 +2112,53 @@ export default defineUnlistedScript(() => {
         }
 
         // Classification uses the full source name, before download-name truncation.
-        const expectedName = fileName.trim().replace(/[.\s]+$/, "");
+        const expectedNames = [fileName, ...relatedNames].map((name) =>
+          name.trim().replace(/[.\s]+$/, ""),
+        );
+        const mimeType = blob.type.split(";", 1)[0]?.trim().toLowerCase();
+        const expectsBdoc =
+          expectedNames.some((name) => /\.(adoc|bdoc)$/i.test(name)) ||
+          mimeType === "application/vnd.bdoc-1.0";
+        const expectsPdf =
+          expectedNames.some((name) => /\.pdf$/i.test(name)) ||
+          mimeType === "application/pdf";
+        const expectsZip =
+          expectedNames.some((name) => /\.zip$/i.test(name)) ||
+          mimeType === "application/zip" ||
+          mimeType === "application/x-zip-compressed";
+        const expectedName = expectsBdoc ? "document.bdoc" : expectedNames[0]!;
         const firstBytes = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
         const isZip = firstBytes[0] === 0x50 && firstBytes[1] === 0x4b;
 
-        if (/\.pdf$/i.test(expectedName)) {
+        // Every supplied name and the HTTP MIME type may require a stronger
+        // check. A generic metadata alias must not hide a PDF or signed file.
+        if (expectsBdoc || expectsZip) {
+          if (!isZip)
+            return {
+              valid: false,
+              type: expectsBdoc ? "BDOC" : "ZIP",
+              error: "Arxiv faylında ZIP imzası tapılmadı.",
+            };
+          const archive = await inspectZip(blob, expectedName);
+          if (!expectsPdf || archive.type === "BDOC") return archive;
+          return {
+            valid: false,
+            type: "PDF",
+            error: "PDF adı və ya Content-Type altında adi ZIP qəbul edilmir.",
+          };
+        }
+
+        if (expectsPdf) {
+          if (isZip) {
+            const archive = await inspectZip(blob, expectedName);
+            if (archive.type === "BDOC") return archive;
+            return {
+              valid: false,
+              type: "PDF",
+              error:
+                "PDF imzası düzgün deyil; PDF adı altında yalnız kriptoqrafik təsdiqlənmiş BDOC konteyneri qəbul edilir.",
+            };
+          }
           const header = await blob.slice(0, 5).text();
           return {
             valid: header === "%PDF-",
@@ -2088,11 +2169,10 @@ export default defineUnlistedScript(() => {
 
         if (isZip) return inspectZip(blob, expectedName);
 
-        if (/\.(adoc|bdoc|zip)$/i.test(expectedName)) {
+        if (new TextDecoder().decode(firstBytes.slice(0, 5)) === "%PDF-") {
           return {
-            valid: false,
-            type: /\.zip$/i.test(expectedName) ? "ZIP" : "BDOC",
-            error: "Arxiv faylında ZIP imzası tapılmadı.",
+            valid: true,
+            type: "PDF",
           };
         }
 
@@ -2188,23 +2268,19 @@ export default defineUnlistedScript(() => {
         blob: Blob,
         fileName: string,
       ): Promise<number> {
+        throwIfStopped();
+        sessionToken();
         const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = fileName;
-        link.style.display = "none";
-        document.body.appendChild(link);
 
         let ticket: string | undefined;
         try {
           const prepared = await downloadBridge(
-            { type: "download/prepare", url, fileName },
-            5_000,
+            { type: "download/start", url, fileName },
+            15_000,
           );
           if (typeof prepared.ticket !== "string")
             fail("Endirmə müşahidəsi başladılmadı.");
           ticket = prepared.ticket;
-          link.click();
           const completed = await downloadBridge(
             { type: "download/wait", ticket },
             125_000,
@@ -2214,7 +2290,6 @@ export default defineUnlistedScript(() => {
           ticket = undefined;
           return completed.id;
         } finally {
-          link.remove();
           URL.revokeObjectURL(url);
           if (ticket)
             void downloadBridge(
@@ -2267,6 +2342,7 @@ export default defineUnlistedScript(() => {
             "AdminDocReview Task Management cavabında task.taskNumber tapılmadı.",
           );
         }
+        validateTaskIdentity(task, taskManagement, String(taskNumber));
         if (
           task.taskNumber !== undefined &&
           task.taskNumber !== String(taskNumber)
@@ -2375,18 +2451,24 @@ export default defineUnlistedScript(() => {
         for (const path of paths) {
           const response = await apiGet(path);
 
-          if (response.ok) {
+          if (
+            response.status === 200 &&
+            !response.headers.has("content-range")
+          ) {
             const contentType = response.headers.get("content-type") || "";
             if (
               !contentType.includes("application/json") &&
               !contentType.includes("+json")
             ) {
+              void response.body?.cancel().catch(() => {});
               failures.push(path + " — JSON deyil: " + contentType);
               continue;
             }
 
-            const data = JSON.parse(await responseText(response)) as T;
-            if (!validator || validator(data)) {
+            const data = JSON.parse(
+              await responseText(response, `${label} [${path}]`),
+            ) as T;
+            if (!hasApiError(data) && (!validator || validator(data))) {
               return { data, path, status: response.status };
             }
 
@@ -2394,6 +2476,7 @@ export default defineUnlistedScript(() => {
             continue;
           }
 
+          void response.body?.cancel().catch(() => {});
           failures.push(path + " — HTTP " + response.status);
           if ([401, 403].includes(response.status)) break;
         }
@@ -2405,7 +2488,7 @@ export default defineUnlistedScript(() => {
         task: Engine.DiscoveredTask,
       ): Promise<Engine.ApiCandidate<Engine.TaskInfo>> {
         if (task.taskType === "AdminDocReview") {
-          const context = await ensureAdminDocReviewContext(task);
+          const context = await ensureAdminDocReviewContext(task, false, false);
           if (adminReviewIsRead(context)) {
             return {
               data: {
@@ -2424,6 +2507,7 @@ export default defineUnlistedScript(() => {
             "AdminDocReview Review Status",
             (data) => isTaskInfo(data, false),
           );
+          validateTaskIdentity(task, result.data, context.taskNumber);
 
           if (
             result.data.downloaded === undefined &&
@@ -2439,7 +2523,10 @@ export default defineUnlistedScript(() => {
             ...result.data,
             taskNumber: context.taskNumber,
             adminDocReviewContext: context,
-            isRead: result.data.isRead === true || adminReviewIsRead(context),
+            isRead:
+              result.data.familiarized === true ||
+              result.data.isRead === true ||
+              adminReviewIsRead(context),
           };
 
           return result;
@@ -2448,8 +2535,9 @@ export default defineUnlistedScript(() => {
         const result = await apiJsonFromCandidates<Engine.TaskInfo>(
           taskInfoPaths(task),
           "Task Info",
-          (data) => isTaskInfo(data, task.taskType === "ExamineDoc"),
+          (data) => isTaskInfo(data, true),
         );
+        validateTaskIdentity(task, result.data);
 
         // OutDocExamine returns isDownloaded, while the other confirmed
         // endpoints use downloaded. Normalize it for the shared processing
@@ -2474,7 +2562,12 @@ export default defineUnlistedScript(() => {
         if (!data || typeof data !== "object" || Array.isArray(data))
           return false;
         const info = data as Record<string, unknown>;
-        for (const flag of ["downloaded", "isDownloaded", "isRead"])
+        for (const flag of [
+          "downloaded",
+          "isDownloaded",
+          "isRead",
+          "familiarized",
+        ])
           if (info[flag] !== undefined && typeof info[flag] !== "boolean")
             return false;
         if (
@@ -2488,7 +2581,59 @@ export default defineUnlistedScript(() => {
           info.downloaded !== info.isDownloaded
         )
           return false;
+        if (
+          !requireRead &&
+          info.familiarized !== undefined &&
+          info.isRead !== undefined &&
+          info.familiarized !== info.isRead
+        )
+          return false;
         return !requireRead || typeof info.isRead === "boolean";
+      }
+
+      function validateTaskIdentity(
+        task: Engine.DiscoveredTask,
+        data: Pick<
+          Engine.TaskInfo,
+          "task" | "taskNumber" | "document" | "registerNumber"
+        >,
+        taskNumber = task.taskId,
+      ) {
+        // Captured status DTOs identify the task and document. Check any
+        // supplied identity before using its booleans, also on every poll.
+        if (
+          data.taskNumber != null &&
+          (!isPortalId(data.taskNumber) ||
+            String(data.taskNumber) !== taskNumber)
+        )
+          fail("Task Info taskNumber seçilmiş tapşırıqla uyğun gəlmir.");
+        if (data.task != null) {
+          if (typeof data.task !== "object" || Array.isArray(data.task))
+            fail("Task Info task obyekti düzgün deyil.");
+          if (
+            data.task.taskNumber != null &&
+            (!isPortalId(data.task.taskNumber) ||
+              String(data.task.taskNumber) !== taskNumber)
+          )
+            fail("Task Info taskNumber seçilmiş tapşırıqla uyğun gəlmir.");
+          if (data.task.type != null && data.task.type !== task.taskType)
+            fail("Task Info type seçilmiş tapşırıqla uyğun gəlmir.");
+        }
+        if (
+          data.document != null &&
+          (typeof data.document !== "object" || Array.isArray(data.document))
+        )
+          fail("Task Info document obyekti düzgün deyil.");
+        for (const number of [
+          data.registerNumber,
+          data.document?.documentNumber,
+          data.document?.registerNumber,
+        ])
+          if (
+            number != null &&
+            (!isPortalId(number) || String(number) !== task.documentId)
+          )
+            fail("Task Info sənəd nömrəsi seçilmiş sənədlə uyğun gəlmir.");
       }
 
       function isPortalId(value: unknown): value is Engine.PortalId {
@@ -2578,8 +2723,10 @@ export default defineUnlistedScript(() => {
 
       async function markAdminDocReviewMainAttachmentDownloaded(
         task: Engine.DiscoveredTask,
+        attachments: readonly Engine.NormalizedAttachment[],
       ): Promise<Engine.DownloadMutation> {
         const context = await ensureAdminDocReviewContext(task);
+        await assertAttachmentSnapshot(task, attachments);
         const path =
           "/api/order/public/v1/tasks/review/downloaded/" +
           encodeURIComponent(context.taskNumber);
@@ -2599,6 +2746,7 @@ export default defineUnlistedScript(() => {
 
       async function markAdminDocReviewRead(
         task: Engine.DiscoveredTask,
+        attachments: readonly Engine.NormalizedAttachment[],
       ): Promise<Engine.ReadMutation | null> {
         throwIfStopped();
         const context = await ensureAdminDocReviewContext(task, true);
@@ -2617,6 +2765,7 @@ export default defineUnlistedScript(() => {
           fail(
             "AdminDocReview son status downloaded=true təsdiqləmədi; complete göndərilmədi.",
           );
+        await assertAttachmentSnapshot(task, attachments);
 
         const path =
           "/api/order/public/v1/tasks/review/complete/" +
@@ -2650,7 +2799,19 @@ export default defineUnlistedScript(() => {
           attempt <= CONFIG.SERVER_STATUS_POLL_ATTEMPTS;
           attempt++
         ) {
-          const confirmed = adminReviewIsRead(context);
+          let confirmed = adminReviewIsRead(context);
+          if (!confirmed) {
+            // H00154/H00158 expose familiarized on the dedicated review DTO.
+            // Completion can precede the task-management metadata update.
+            const review = await apiJsonFromCandidates<Engine.TaskInfo>(
+              taskInfoPaths(task),
+              "AdminDocReview Read Confirmation",
+              (data) => isTaskInfo(data, false),
+            );
+            validateTaskIdentity(task, review.data, context.taskNumber);
+            confirmed =
+              review.data.familiarized === true || review.data.isRead === true;
+          }
           if (confirmed) return { confirmed: true, context, attempts: attempt };
           if (attempt < CONFIG.SERVER_STATUS_POLL_ATTEMPTS) {
             await delay(CONFIG.SERVER_STATUS_POLL_INTERVAL_MS);
@@ -2665,29 +2826,71 @@ export default defineUnlistedScript(() => {
         };
       }
 
-      async function markExamineDocRead(
-        task: Engine.DiscoveredTask,
-      ): Promise<Engine.ReadMutation> {
-        if (task.taskType !== "ExamineDoc") {
-          fail("KARG markAsRead yalnız ExamineDoc üçün nəzərdə tutulub.");
+      function documentReadContract(task: Engine.DiscoveredTask) {
+        const taskId = encodeURIComponent(task.taskId);
+        switch (task.taskType) {
+          case "ExamineDoc":
+            return {
+              enabled: CONFIG.MARK_EXAMINE_DOC_AS_READ,
+              action: "EXAMINEDOC_MARK_AS_READ",
+              path:
+                "/api/karg/public/v1/incoming/tasks/exec/" +
+                taskId +
+                "/markAsRead",
+              actionsPath:
+                "/api/karg/public/v1/examineDoc/" + taskId + "/actions",
+              actionKey: "examine",
+            };
+          case "IntDocExamine":
+            return {
+              enabled: CONFIG.MARK_INT_DOC_EXAMINE_AS_READ,
+              action: "INTDOCEXAMINE_MARK_AS_READ",
+              path:
+                "/api/internal/public/v1/tasks/acquaintce/" +
+                taskId +
+                "/markAsRead",
+              actionsPath:
+                "/api/internal/public/v1/tasks/intDocExamine/" +
+                taskId +
+                "/actions",
+              actionKey: "read",
+            };
+          case "OutDocExamine":
+            return {
+              enabled: CONFIG.MARK_OUT_DOC_EXAMINE_AS_READ,
+              action: "OUTDOCEXAMINE_MARK_AS_READ",
+              path:
+                "/api/outgoing/public/v1/tasks/acquaintance/" +
+                taskId +
+                "/markAsRead",
+              actionsPath:
+                "/api/outgoing/public/v1/outDocExamine/" + taskId + "/actions",
+              actionKey: "examine",
+            };
+          default:
+            return fail(
+              "Bu taskType üçün oxunma əməliyyatı yoxdur: " + task.taskType,
+            );
         }
+      }
 
-        const path =
-          "/api/karg/public/v1/incoming/tasks/exec/" +
-          encodeURIComponent(task.taskId) +
-          "/markAsRead";
+      async function markDocumentRead(
+        task: Engine.DiscoveredTask,
+        attachments: readonly Engine.NormalizedAttachment[],
+      ): Promise<Engine.ReadMutation> {
+        const { path, action } = documentReadContract(task);
+        await assertAttachmentSnapshot(task, attachments);
 
-        // The UI hook passes { taskId, approvalRequestDto: { comment } }.
-        // The generated API endpoint sends approvalRequestDto itself as the body,
-        // therefore the actual HTTP body is { comment: "" }.
+        // S01864/S01881/S01889 and their UI hooks send the DTO itself.
+        // Outgoing H00019/H00453 also observe the actual {comment:""} body.
         const response = await apiPost(
           path,
           { comment: "" },
-          "ExamineDoc KARG markAsRead",
+          task.taskType + " markAsRead",
         );
 
         return {
-          action: "EXAMINEDOC_MARK_AS_READ",
+          action,
           method: "POST",
           path,
           httpStatus: response.status,
@@ -2719,13 +2922,20 @@ export default defineUnlistedScript(() => {
           for (const id of [file.fileId, file.id])
             if (id != null && !isPortalId(id))
               fail("Qoşmanın fileId/id formatı düzgün deyil.");
-          for (const text of [file.name, file.fileName, file.attachmentType])
+          for (const text of [
+            file.name,
+            file.fileName,
+            file.attachmentType,
+            file.fileHash,
+            file.origin,
+          ])
             if (text != null && typeof text !== "string")
               fail("Qoşmanın adı/növü düzgün mətn deyil.");
           for (const flag of [
             file.confidential,
             file.isConfidential,
             file.main,
+            file.asanImzaSign,
           ])
             if (flag != null && typeof flag !== "boolean")
               fail(
@@ -2758,11 +2968,20 @@ export default defineUnlistedScript(() => {
         const confidentialIds = new Set(
           normalizedAttachments
             .filter((file) => file.confidential)
-            .map((file) => String(file.fileId ?? file.id ?? "")),
+            .map((file) => String(file.fileId ?? "")),
         );
         for (const file of normalizedAttachments)
-          if (confidentialIds.has(String(file.fileId ?? file.id ?? "")))
+          if (confidentialIds.has(String(file.fileId ?? "")))
             file.confidential = true;
+
+        const hashes = new Map<string, string>();
+        for (const file of normalizedAttachments) {
+          if (file.fileId == null || !file.fileHash) continue;
+          const id = String(file.fileId);
+          if (hashes.has(id) && hashes.get(id) !== file.fileHash)
+            fail("Eyni fileId üçün ziddiyyətli fileHash qaytarıldı.");
+          hashes.set(id, file.fileHash);
+        }
 
         return {
           ...result,
@@ -2770,6 +2989,60 @@ export default defineUnlistedScript(() => {
             attachmentFiles: normalizedAttachments,
           },
         };
+      }
+
+      function attachmentSnapshot(
+        attachments: readonly Engine.NormalizedAttachment[],
+      ): string {
+        // Order and exact duplicate rows do not change a logical attachment.
+        // Hashes are opaque version identifiers; their algorithm is not guessed.
+        return JSON.stringify(
+          [
+            ...new Set(
+              attachments.map((file) =>
+                JSON.stringify([
+                  file.fileId == null ? null : String(file.fileId),
+                  file.name?.trim() || null,
+                  file.fileName?.trim() || null,
+                  file.main,
+                  file.attachmentType,
+                  file.confidential,
+                  file.fileHash ?? null,
+                  file.origin ?? null,
+                  file.asanImzaSign ?? null,
+                ]),
+              ),
+            ),
+          ].sort(),
+        );
+      }
+
+      async function assertAttachmentSnapshot(
+        task: Engine.DiscoveredTask,
+        attachments: readonly Engine.NormalizedAttachment[],
+      ): Promise<void> {
+        let current: Awaited<ReturnType<typeof getAttachmentsAny>>;
+        try {
+          current = await getAttachmentsAny(task);
+        } catch (error) {
+          if (
+            !["AvisStopError", "AvisSessionChangedError"].includes(
+              (error as Error).name,
+            )
+          )
+            (error as Error).name = "AvisAttachmentCheckError";
+          throw error;
+        }
+        if (
+          attachmentSnapshot(current.data.attachmentFiles) !==
+          attachmentSnapshot(attachments)
+        ) {
+          const error = new Error(
+            "Qoşma siyahısı və ya fayl məlumatları emal zamanı dəyişdi; növbəti endirmə və oxunma əməliyyatı dayandırıldı. Emalı yenidən başladın.",
+          );
+          error.name = "AvisAttachmentsChangedError";
+          throw error;
+        }
       }
 
       async function preflightTask(
@@ -2900,7 +3173,9 @@ export default defineUnlistedScript(() => {
           let allFilesSucceeded = true;
 
           for (const file of selected) {
-            const fileId = file?.fileId ?? file?.id ?? null;
+            // Internal H00134 has different attachment id and storage fileId.
+            // Only fileId is accepted by the captured File Storage contract.
+            const fileId = file.fileId ?? null;
             const fileName = String(file?.name ?? "").trim();
 
             if (fileId === null) {
@@ -2908,7 +3183,8 @@ export default defineUnlistedScript(() => {
                 fileName,
                 fileId: null,
                 status: "MISSING_FILE_ID",
-                error: "Qoşmada fileId/id yoxdur.",
+                error:
+                  "Qoşmada File Storage fileId yoxdur; attachment id istifadə edilmir.",
               });
               taskResult.counts.missingFileId++;
               allFilesSucceeded = false;
@@ -2933,6 +3209,7 @@ export default defineUnlistedScript(() => {
                 fileId: normalizedId,
                 confidential: true,
                 status: "CONFIDENTIAL_SKIPPED",
+                error: "Məxfi qoşma avtomatik endirilmir.",
               });
               taskResult.counts.confidentialSkipped++;
               allFilesSucceeded = false;
@@ -2950,6 +3227,12 @@ export default defineUnlistedScript(() => {
               break;
             }
 
+            // The portal re-queries attachments between file requests. Refresh
+            // here as well so a later private/replaced file is never requested
+            // from the stale initial list. The first file uses the initial GET.
+            if (file !== unique[0])
+              await assertAttachmentSnapshot(task, attachments);
+
             try {
               const fileUrl = new URL(
                 "/api/file-storage/public/v2/file",
@@ -2965,8 +3248,10 @@ export default defineUnlistedScript(() => {
                 { "X-Task-Id": task.taskId },
               );
 
-              if (!fileResponse.ok)
+              if (!fileResponse.ok) {
+                void fileResponse.body?.cancel().catch(() => {});
                 fail("File Storage HTTP " + fileResponse.status);
+              }
               if (
                 fileResponse.status !== 200 ||
                 fileResponse.headers.has("content-range")
@@ -2980,13 +3265,32 @@ export default defineUnlistedScript(() => {
               const contentType =
                 fileResponse.headers.get("content-type") || "";
               if (/application\/json|\+json|text\/html/i.test(contentType)) {
+                void fileResponse.body?.cancel().catch(() => {});
                 fail("Fayl əvəzinə JSON/HTML cavabı alındı: " + contentType);
               }
 
               const bytes = await readResponse(
                 fileResponse,
                 CONFIG.MAX_FILE_SIZE_BYTES,
+                `Fayl "${file.name || file.fileId}"`,
               );
+              const contentLength = fileResponse.headers.get("content-length");
+              const contentEncoding = fileResponse.headers
+                .get("content-encoding")
+                ?.trim()
+                .toLowerCase();
+              // Fetch exposes decoded bytes. Content-Length describes those
+              // bytes only when no HTTP content encoding was applied.
+              if (
+                contentLength !== null &&
+                (!contentEncoding || contentEncoding === "identity") &&
+                (!/^\d+$/.test(contentLength.trim()) ||
+                  !Number.isSafeInteger(Number(contentLength)) ||
+                  Number(contentLength) !== bytes.byteLength)
+              )
+                fail(
+                  "File Storage Content-Length faktiki fayl ölçüsü ilə uyğun gəlmir; natamam fayl saxlanmadı.",
+                );
               const blob = new Blob([bytes], { type: contentType });
               if (!blob.size) fail("Fayl boşdur.");
               if (blob.size > CONFIG.MAX_FILE_SIZE_BYTES) {
@@ -2997,9 +3301,17 @@ export default defineUnlistedScript(() => {
                 fileResponse.headers.get("content-disposition"),
               );
               const originalName = file.name || dispositionName || file.fileId;
-              const fileName = sanitizeFileName(originalName);
 
-              const verification = await inspectFile(blob, originalName);
+              const relatedNames = selected
+                .filter((alias) => String(alias.fileId) === file.fileId)
+                .flatMap((alias) => [alias.name, alias.fileName])
+                .filter((name): name is string => typeof name === "string");
+              if (dispositionName) relatedNames.push(dispositionName);
+              const verification = await inspectFile(
+                blob,
+                originalName,
+                relatedNames,
+              );
 
               if (verification.valid === false) {
                 fail(
@@ -3021,17 +3333,26 @@ export default defineUnlistedScript(() => {
 
               if (verification.valid === null) taskResult.counts.unverified++;
 
-              const downloadId = await triggerDownload(blob, fileName);
+              // H00009 is an actual signed BDOC with a .pdf name in both
+              // metadata and Content-Disposition. Preserve its source name in
+              // the report and save the verified container with its real type.
+              const downloadName =
+                verification.type === "BDOC" &&
+                /\.pdf[.\s]*$/i.test(originalName)
+                  ? originalName.replace(/\.pdf[.\s]*$/i, ".adoc")
+                  : originalName;
+              const fileName = sanitizeFileName(downloadName);
 
-              const sha256 = bytesToHex(
-                await digestBytes(
-                  new Uint8Array(await blob.arrayBuffer()),
-                  "SHA-256",
-                ),
-              );
+              const sha256 = bytesToHex(await digestBytes(bytes, "SHA-256"));
+
+              // A large body or signature check may outlive a metadata edit.
+              // Recheck before saving the already fetched bytes to disk.
+              await assertAttachmentSnapshot(task, attachments);
+              const downloadId = await triggerDownload(blob, fileName);
 
               taskResult.files.push({
                 fileName,
+                originalFileName: originalName,
                 fileId: file.fileId,
                 main: file.main === true,
                 attachmentType: file.attachmentType ?? null,
@@ -3056,7 +3377,14 @@ export default defineUnlistedScript(() => {
               taskResult.counts.downloadTriggered++;
               log("FAYL UĞURLU:", fileName, blob.size, "byte");
             } catch (fileError) {
-              if ((fileError as Error).name === "AvisStopError")
+              if (
+                [
+                  "AvisStopError",
+                  "AvisSessionChangedError",
+                  "AvisAttachmentsChangedError",
+                  "AvisAttachmentCheckError",
+                ].includes((fileError as Error).name)
+              )
                 throw fileError;
               taskResult.files.push({
                 fileName: file.name,
@@ -3093,7 +3421,21 @@ export default defineUnlistedScript(() => {
 
           if (!allFilesSucceeded || incomplete > 0) {
             taskResult.status = "DOWNLOAD_INCOMPLETE";
-            taskResult.error = "Bütün qoşmalar uğurla endirilmədi.";
+            const issues = taskResult.files.filter((file) => file.error);
+            const details = issues
+              .slice(0, 3)
+              .map(
+                (file) =>
+                  `${(file.fileName || file.fileId || "Adsız qoşma").slice(0, 250)}: ${file.error}`,
+              );
+            if (issues.length > details.length)
+              details.push(
+                `Əlavə ${issues.length - details.length} qoşmada problem var.`,
+              );
+            taskResult.error = [
+              "Bütün qoşmalar uğurla endirilmədi.",
+              ...details,
+            ].join(" ");
             return taskResult;
           }
 
@@ -3141,8 +3483,10 @@ export default defineUnlistedScript(() => {
             let mutationResult = null;
 
             if (statusBeforeConfirmation.data?.downloaded !== true) {
-              mutationResult =
-                await markAdminDocReviewMainAttachmentDownloaded(task);
+              mutationResult = await markAdminDocReviewMainAttachmentDownloaded(
+                task,
+                attachments,
+              );
             }
 
             const serverConfirmation = await waitForServerDownloaded(task);
@@ -3182,7 +3526,10 @@ export default defineUnlistedScript(() => {
             }
 
             if (CONFIG.MARK_ADMIN_DOC_REVIEW_AS_READ) {
-              const readConfirmation = await markAdminDocReviewRead(task);
+              const readConfirmation = await markAdminDocReviewRead(
+                task,
+                attachments,
+              );
               if (!readConfirmation) {
                 taskResult.status = "ALREADY_READ";
                 taskResult.after = {
@@ -3202,6 +3549,7 @@ export default defineUnlistedScript(() => {
               };
               const updatedContext = serverRead.context;
               taskResult.after = {
+                isRead: serverRead.confirmed,
                 taskStatus: updatedContext.taskStatus,
                 isNew: updatedContext.isNew,
                 lastActionCode: updatedContext.lastActionCode,
@@ -3220,9 +3568,9 @@ export default defineUnlistedScript(() => {
             } else {
               taskResult.status = "DOWNLOAD_COMPLETE";
             }
-          } else if (task.taskType === "ExamineDoc") {
-            // Do not send markAsRead unless the KARG status endpoint confirms
-            // the downloaded flag after the selected attachments were fetched.
+          } else {
+            // Each document module has its own status, action and mutation
+            // routes. The shared prerequisites apply to all three.
             const statusBeforeRead = await getTaskInfoOptional(task);
 
             if (statusBeforeRead.data?.isRead === true) {
@@ -3256,12 +3604,18 @@ export default defineUnlistedScript(() => {
             if (!serverDownload.confirmed) {
               taskResult.status = "SERVER_DOWNLOAD_UNCONFIRMED";
               taskResult.error =
-                "Qoşmalar endirildi, lakin KARG readTaskInfo downloaded=true təsdiq etmədi. " +
+                task.taskType +
+                ": server downloaded=true təsdiq etmədi. " +
                 "markAsRead göndərilmədi.";
               return taskResult;
             }
 
-            if (CONFIG.MARK_EXAMINE_DOC_AS_READ) {
+            const readContract = documentReadContract(task);
+            if (readContract.enabled) {
+              const actions = await apiJson<Record<string, unknown>>(
+                readContract.actionsPath,
+                task.taskType + " Read Actions",
+              );
               const readStatusBeforeMutation = await getTaskInfoOptional(task);
 
               if (readStatusBeforeMutation.data?.isRead === true) {
@@ -3289,7 +3643,21 @@ export default defineUnlistedScript(() => {
                 return taskResult;
               }
 
-              const mutation = await markExamineDocRead(task);
+              if (
+                !actions ||
+                typeof actions !== "object" ||
+                Array.isArray(actions) ||
+                actions[readContract.actionKey] !== true
+              )
+                fail(
+                  task.taskType +
+                    ": aktual actions cavabında " +
+                    readContract.actionKey +
+                    "=true deyil; markAsRead göndərilmədi.",
+                );
+
+              const mutation = await markDocumentRead(task, attachments);
+              taskResult.readConfirmation = mutation;
               const serverRead = await waitForServerRead(task);
 
               taskResult.readConfirmation = {
@@ -3312,7 +3680,8 @@ export default defineUnlistedScript(() => {
               if (!serverRead.confirmed) {
                 taskResult.status = "SERVER_READ_UNCONFIRMED";
                 taskResult.error =
-                  "KARG markAsRead POST-u qəbul edildi, lakin readTaskInfo isRead=true təsdiq etmədi.";
+                  task.taskType +
+                  ": markAsRead POST-u qəbul edildi, lakin server isRead=true təsdiq etmədi.";
                 return taskResult;
               }
 
@@ -3320,37 +3689,24 @@ export default defineUnlistedScript(() => {
             } else {
               taskResult.status = "DOWNLOAD_COMPLETE";
             }
-          } else {
-            const serverDownload = await waitForServerDownloaded(task);
-            if (serverDownload.data?.isRead === true) {
-              taskResult.status = "ALREADY_READ";
-              taskResult.after = {
-                isRead: true,
-                downloaded: serverDownload.data.downloaded ?? null,
-              };
-              return taskResult;
-            }
-            taskResult.downloadConfirmation = {
-              statusEndpoint: serverDownload.path,
-              confirmed: serverDownload.confirmed,
-              downloaded: serverDownload.data?.downloaded ?? null,
-              attempts: serverDownload.attempts,
-              error: null,
-            };
-            if (!serverDownload.confirmed) {
-              taskResult.status = "SERVER_DOWNLOAD_UNCONFIRMED";
-              taskResult.error =
-                "Server qoşmaların endirilməsini təsdiqləmədi.";
-              return taskResult;
-            }
-            taskResult.status = "DOWNLOAD_COMPLETE";
           }
         } catch (error) {
           taskResult.status =
             (error as Error).name === "AvisStopError"
               ? "STOPPED_BY_USER"
-              : "TASK_ERROR";
+              : (error as Error).name === "AvisAttachmentsChangedError"
+                ? "ATTACHMENTS_CHANGED"
+                : taskResult.readConfirmation?.accepted
+                  ? "SERVER_READ_UNCONFIRMED"
+                  : "TASK_ERROR";
           taskResult.error = (error as Error).message;
+          if (
+            taskResult.readConfirmation?.accepted &&
+            !taskResult.readConfirmation.confirmed
+          ) {
+            taskResult.readConfirmation.confirmed = false;
+            taskResult.readConfirmation.error = taskResult.error;
+          }
           console.error(TAG, "TASK ERROR:", error);
         }
 
@@ -3578,6 +3934,12 @@ export default defineUnlistedScript(() => {
         examineDocReadMarked: taskResults.filter(
           (x) => x.taskType === "ExamineDoc" && x.status === "READ_MARKED",
         ).length,
+        intDocExamineReadMarked: taskResults.filter(
+          (x) => x.taskType === "IntDocExamine" && x.status === "READ_MARKED",
+        ).length,
+        outDocExamineReadMarked: taskResults.filter(
+          (x) => x.taskType === "OutDocExamine" && x.status === "READ_MARKED",
+        ).length,
         examineDocServerDownloadUnconfirmed: taskResults.filter(
           (x) =>
             x.taskType === "ExamineDoc" &&
@@ -3624,14 +3986,16 @@ export default defineUnlistedScript(() => {
       };
 
       const run = {
-        version: "AVIS V11 — EXAMINEDOC MARK-AS-READ + ADMIN DOC REVIEW READ",
+        version: "AVIS V12 — CAPTURE-BASED DOCUMENT READ CONTRACTS",
         startedAt,
         completedAt: new Date().toISOString(),
         config: { ...CONFIG },
         safety: {
           networkMethodsUsedByScript: ["GET", "POST", "PUT"],
-          postEndpointsUsedOnlyForExamineDocRead: [
+          postEndpointsUsedOnlyForDocumentRead: [
             "/api/karg/public/v1/incoming/tasks/exec/{taskId}/markAsRead",
+            "/api/internal/public/v1/tasks/acquaintce/{taskId}/markAsRead",
+            "/api/outgoing/public/v1/tasks/acquaintance/{taskId}/markAsRead",
           ],
           putEndpointsUsedOnlyForAdminDocReview: [
             "/api/order/public/v1/tasks/review/downloaded/{taskNumber}",
@@ -3641,6 +4005,9 @@ export default defineUnlistedScript(() => {
           waitForServerDownloadedTrue: true,
           adminDocReviewReadActionEnabled: CONFIG.MARK_ADMIN_DOC_REVIEW_AS_READ,
           examineDocReadActionEnabled: CONFIG.MARK_EXAMINE_DOC_AS_READ,
+          intDocExamineReadActionEnabled: CONFIG.MARK_INT_DOC_EXAMINE_AS_READ,
+          outDocExamineReadActionEnabled: CONFIG.MARK_OUT_DOC_EXAMINE_AS_READ,
+          documentReadRequiresCurrentAction: true,
           examineDocReadRequiresServerDownloadedTrue: true,
           examineDocReadRequiresServerIsReadTrueAfterMutation: true,
           sendToReadOrSendForExamineInvoked: false,

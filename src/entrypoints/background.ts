@@ -38,6 +38,18 @@ async function handleMessage(
   ) {
     try {
       const request = downloadRequest.data;
+      if (request.type === "download/start")
+        return {
+          ok: true,
+          data: {
+            ticket: await downloads.start(
+              sender.tab.id,
+              request.url,
+              request.fileName,
+              sender.documentId,
+            ),
+          },
+        };
       if (request.type === "download/prepare")
         return {
           ok: true,

@@ -1,4 +1,4 @@
-/** Portal contracts used by the original V11 engine. Types add no runtime logic. */
+/** Portal contracts checked against the AVIS f2aada23 capture and frontend sources. */
 export type ByteArray = Uint8Array<ArrayBuffer>;
 export type PortalId = string | number;
 
@@ -27,6 +27,8 @@ export interface EngineRuntimeConfig {
   VERIFY_SERVER_STATUS: boolean;
   MARK_ADMIN_DOC_REVIEW_AS_READ: boolean;
   MARK_EXAMINE_DOC_AS_READ: boolean;
+  MARK_INT_DOC_EXAMINE_AS_READ: boolean;
+  MARK_OUT_DOC_EXAMINE_AS_READ: boolean;
   REQUEST_RETRIES: number;
   SERVER_STATUS_POLL_ATTEMPTS: number;
   SERVER_STATUS_POLL_INTERVAL_MS: number;
@@ -55,12 +57,6 @@ export interface ReactFiber {
   return?: ReactFiber | null;
 }
 
-export interface RequestIdModule {
-  _3: () => unknown;
-}
-
-export type WebpackRequire = (moduleId: number) => RequestIdModule;
-
 export interface ReviewActions {
   sendForReaders?: boolean | null;
   reviewComplete?: boolean | null;
@@ -80,6 +76,7 @@ export interface TaskMetadata {
 
 export interface TaskManagementResponse {
   task?: TaskMetadata | null;
+  document?: { documentNumber?: PortalId | null } | null;
 }
 
 export interface AdminDocReviewContext {
@@ -109,6 +106,12 @@ export interface TaskInfo {
   downloaded?: boolean | null;
   isDownloaded?: boolean | null;
   isRead?: boolean | null;
+  familiarized?: boolean | null;
+  registerNumber?: PortalId | null;
+  document?: {
+    documentNumber?: PortalId | null;
+    registerNumber?: PortalId | null;
+  } | null;
   taskNumber?: PortalId | null;
   task?: TaskMetadata | null;
   adminDocReviewContext?: AdminDocReviewContext | null;
@@ -271,6 +274,7 @@ export type FileStatus =
 
 export interface FileResult {
   fileName: string;
+  originalFileName?: string;
   fileId: string | null;
   status: FileStatus;
   error?: string;
@@ -309,6 +313,7 @@ export type TaskStatus =
   | "STOPPED_BY_USER"
   | "ALREADY_READ"
   | "DOWNLOAD_INCOMPLETE"
+  | "ATTACHMENTS_CHANGED"
   | "NO_ATTACHMENTS"
   | "MAIN_ATTACHMENT_NOT_CONFIRMED"
   | "SERVER_DOWNLOAD_UNCONFIRMED"
@@ -412,6 +417,8 @@ export interface EngineSummary extends Record<string, unknown> {
   readMarkedTotal: number;
   adminDocReviewReadMarked: number;
   examineDocReadMarked: number;
+  intDocExamineReadMarked: number;
+  outDocExamineReadMarked: number;
   examineDocServerDownloadUnconfirmed: number;
   examineDocServerReadUnconfirmed: number;
   adminDocReviewServerDownloadConfirmed: number;

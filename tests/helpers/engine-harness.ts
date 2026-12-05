@@ -31,6 +31,7 @@ export interface FixtureFile {
   contentType?: string;
   status?: number;
   reportedBlobSize?: number;
+  headers?: Record<string, string>;
 }
 
 export interface TaskFixture {
@@ -44,6 +45,7 @@ export interface TaskFixture {
   alreadyRead?: boolean;
   initialDownloaded?: boolean;
   reviewComplete?: boolean;
+  readActionAvailable?: boolean;
   neverConfirmDownloaded?: boolean;
   neverConfirmRead?: boolean;
   readOnStatusCall?: number;
@@ -66,9 +68,11 @@ export interface EngineScenario {
   stopAtRequest?: string;
   stopAtOccurrence?: number;
   downloadError?: string;
+  downloadStartError?: string;
   cancelDownload?: boolean;
+  blockPageDownloads?: boolean;
   timeoutAtRequest?: string;
-  refreshTokenAtRequest?: { path: string; token: string };
+  refreshTokenAtRequest?: { path: string; token: string | null };
   taskTypeBadges?: boolean;
 }
 
@@ -78,6 +82,8 @@ export interface RecordedRequest {
   headers: Record<string, string>;
   body: string | null;
   credentials: RequestCredentials | undefined;
+  cache: RequestCache | undefined;
+  redirect: RequestRedirect | undefined;
 }
 
 export interface EngineExecution {
@@ -110,7 +116,22 @@ interface RuntimeTask {
   fetched: Set<string>;
 }
 
-export const fakeToken = "eyJ0ZXN0.eyJ0ZXN0.c2lnbmF0dXJl";
+export function tokenFixture(claims: Record<string, unknown> = {}): string {
+  return [
+    Buffer.from('{"alg":"fixture"}').toString("base64url"),
+    Buffer.from(
+      JSON.stringify({
+        iss: "fixture",
+        sub: "fixture-user",
+        fin: "fixture-fin",
+        sessionId: "fixture-session",
+        ...claims,
+      }),
+    ).toString("base64url"),
+    "c2lnbmF0dXJl",
+  ].join(".");
+}
+export const fakeToken = tokenFixture();
 const frozenTime = "2026-12-03T16:00:00.000Z";
 const origin = "https://avis2.taxes.gov.az";
 let compiledEngine: string | undefined;
@@ -379,6 +400,8 @@ export async function runEngine(
   window.URL.revokeObjectURL = () => {};
   Object.defineProperty(window.HTMLAnchorElement.prototype, "click", {
     value(this: HTMLAnchorElement) {
+      if (scenario.blockPageDownloads)
+        throw new Error("Synthetic page downloads are blocked");
       if (!scenario.cancelDownload)
         downloads.push({ name: this.download, href: this.href });
     },
@@ -387,20 +410,32 @@ export async function runEngine(
     const envelope = message as {
       channel?: string;
       id?: string;
-      request?: { type?: string };
+      request?: { type?: string; url?: string; fileName?: string };
     };
     if (envelope.channel !== "avis-download-request") return;
     const failure =
       envelope.request?.type === "download/wait"
         ? (scenario.downloadError ??
           (scenario.cancelDownload ? "Brauzer endirməni başlatmadı." : null))
-        : null;
+        : envelope.request?.type === "download/start"
+          ? (scenario.downloadStartError ?? null)
+          : null;
+    if (
+      envelope.request?.type === "download/start" &&
+      !failure &&
+      !scenario.cancelDownload
+    )
+      downloads.push({
+        name: envelope.request.fileName ?? "",
+        href: envelope.request.url ?? "",
+      });
     const reply = failure
       ? { ok: false, error: failure }
       : {
           ok: true,
           data:
-            envelope.request?.type === "download/prepare"
+            envelope.request?.type === "download/prepare" ||
+            envelope.request?.type === "download/start"
               ? { ticket: "00000000-0000-4000-8000-000000000001" }
               : { id: downloads.length },
         };
@@ -505,12 +540,38 @@ export async function runEngine(
               : { downloaded }),
             isRead: task.read,
             task: {
+              taskNumber:
+                task.fixture.taskType === "AdminDocReview"
+                  ? task.taskNumber
+                  : task.taskId,
               status: task.read ? "READ" : "NEW",
               type: task.fixture.taskType,
             },
           },
         };
       }
+      const readActions: Record<string, { path: string; key: string }> = {
+        ExamineDoc: {
+          path: "/api/karg/public/v1/examineDoc/" + taskId + "/actions",
+          key: "examine",
+        },
+        IntDocExamine: {
+          path:
+            "/api/internal/public/v1/tasks/intDocExamine/" +
+            taskId +
+            "/actions",
+          key: "read",
+        },
+        OutDocExamine: {
+          path: "/api/outgoing/public/v1/outDocExamine/" + taskId + "/actions",
+          key: "examine",
+        },
+      };
+      const readAction = readActions[task.fixture.taskType];
+      if (method === "GET" && readAction && path === readAction.path)
+        return {
+          json: { [readAction.key]: task.fixture.readActionAvailable ?? true },
+        };
       if (method === "GET" && path === attachmentsPath(task)) {
         return {
           json:
@@ -532,7 +593,19 @@ export async function runEngine(
             "/api/order/public/v1/tasks/review/complete/" + taskNumber) ||
         (method === "POST" &&
           path ===
-            "/api/karg/public/v1/incoming/tasks/exec/" + taskId + "/markAsRead")
+            "/api/karg/public/v1/incoming/tasks/exec/" +
+              taskId +
+              "/markAsRead") ||
+        (method === "POST" &&
+          path ===
+            "/api/internal/public/v1/tasks/acquaintce/" +
+              taskId +
+              "/markAsRead") ||
+        (method === "POST" &&
+          path ===
+            "/api/outgoing/public/v1/tasks/acquaintance/" +
+              taskId +
+              "/markAsRead")
       ) {
         if (!task.fixture.neverConfirmRead) task.read = true;
         return { status: 204 };
@@ -556,6 +629,7 @@ export async function runEngine(
           body: file.body ?? "%PDF-1.7\nfixture",
           contentType: file.contentType ?? "application/octet-stream",
           reportedBlobSize: file.reportedBlobSize,
+          headers: file.headers,
         };
       }
     }
@@ -577,6 +651,8 @@ export async function runEngine(
       headers: Object.fromEntries(new Headers(options.headers)),
       body: options.body === undefined ? null : String(options.body),
       credentials: options.credentials,
+      cache: options.cache,
+      redirect: options.redirect,
     });
     const override = overrides.get(key)?.shift();
     if (scenario.timeoutAtRequest === key && !override?.stallBody) {
@@ -595,11 +671,15 @@ export async function runEngine(
         .length === (scenario.stopAtOccurrence ?? 1)
     )
       globals.__AVIS_EXTENSION_STOP__ = true;
-    if (scenario.refreshTokenAtRequest?.path === key)
-      window.localStorage.setItem(
-        "aztax-jwt",
-        scenario.refreshTokenAtRequest.token,
-      );
+    if (scenario.refreshTokenAtRequest?.path === key) {
+      if (scenario.refreshTokenAtRequest.token === null)
+        window.localStorage.removeItem("aztax-jwt");
+      else
+        window.localStorage.setItem(
+          "aztax-jwt",
+          scenario.refreshTokenAtRequest.token,
+        );
+    }
     return response;
   };
 

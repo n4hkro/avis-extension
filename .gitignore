@@ -3,6 +3,8 @@ node_modules/
 .wxt/
 coverage/
 avis_raw_capture*/
+# Local capture evidence contains credentials and personal data.
+/catched/
 .migration/
 .browser-test-profile/
 test-results/

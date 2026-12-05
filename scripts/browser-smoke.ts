@@ -9,17 +9,12 @@ import {
 } from "node:fs";
 import { basename, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type BrowserContext, chromium, type Download } from "playwright-core";
+import { type BrowserContext, chromium } from "playwright-core";
 import type { EngineRun } from "../src/features/task-processing/engine-types.ts";
 import type {
   ProcessingSettings,
   TaskType,
 } from "../src/features/task-processing/settings.ts";
-
-interface AuditWindow extends Window {
-  __avisCancelDownloads?: boolean;
-  webpackChunkAudit?: unknown[];
-}
 
 function gate() {
   let resolveGate!: () => void;
@@ -54,6 +49,20 @@ async function main() {
   mkdirSync(evidence, { recursive: true });
   mkdirSync(scratchRoot, { recursive: true });
   const scratch = mkdtempSync(resolve(scratchRoot, "smoke-"));
+  const profile = resolve(scratch, "profile");
+  const downloadDirectory = resolve(scratch, "downloads");
+  mkdirSync(resolve(profile, "Default"), { recursive: true });
+  mkdirSync(downloadDirectory, { recursive: true });
+  writeFileSync(
+    resolve(profile, "Default/Preferences"),
+    JSON.stringify({
+      download: {
+        default_directory: downloadDirectory,
+        prompt_for_download: false,
+      },
+      profile: { default_content_setting_values: { automatic_downloads: 2 } },
+    }),
+  );
   const extension = resolve(scratch, "extension");
   cpSync(output, extension, { recursive: true });
   const manifestPath = resolve(extension, "manifest.json");
@@ -96,7 +105,6 @@ async function main() {
   const downloaded = new Set<string>();
   const read = new Set<string>();
   const requests: { method: string; path: string }[] = [];
-  const browserDownloads: Download[] = [];
   const browserErrors: string[] = [];
   const blocked: string[] = [];
   let heldFile: string | null = tasks[0]?.fileId ?? null;
@@ -107,21 +115,19 @@ async function main() {
   let mutationGate = gate();
   let context: BrowserContext | undefined;
   try {
-    context = await chromium.launchPersistentContext(
-      resolve(scratch, "profile"),
-      {
-        executablePath:
-          process.env.AVIS_CHROMIUM_EXECUTABLE ?? chromium.executablePath(),
-        channel: "chromium",
-        headless: true,
-        acceptDownloads: true,
-        viewport: { width: 360, height: 760 },
-        args: [
-          "--disable-extensions-except=" + extension,
-          "--load-extension=" + extension,
-        ],
-      },
-    );
+    context = await chromium.launchPersistentContext(profile, {
+      executablePath:
+        process.env.AVIS_CHROMIUM_EXECUTABLE ?? chromium.executablePath(),
+      channel: "chromium",
+      headless: true,
+      acceptDownloads: true,
+      downloadsPath: downloadDirectory,
+      viewport: { width: 360, height: 760 },
+      args: [
+        "--disable-extensions-except=" + extension,
+        "--load-extension=" + extension,
+      ],
+    });
     context.on("weberror", (error) =>
       browserErrors.push(error.error().message),
     );
@@ -171,6 +177,15 @@ async function main() {
             reviewComplete: !read.has(task.taskId),
             sendForReaders: true,
           });
+        const actionPaths = [
+          "/api/karg/public/v1/examineDoc/" + task.taskId + "/actions",
+          "/api/internal/public/v1/tasks/intDocExamine/" +
+            task.taskId +
+            "/actions",
+          "/api/outgoing/public/v1/outDocExamine/" + task.taskId + "/actions",
+        ];
+        if (method === "GET" && actionPaths.includes(path))
+          return json({ examine: true, read: true });
         const statusPaths: Record<TaskType, string> = {
           AdminDocReview:
             "/api/order/public/v1/tasks/exec/review/" + task.taskNumber,
@@ -259,6 +274,16 @@ async function main() {
             path ===
               "/api/karg/public/v1/incoming/tasks/exec/" +
                 task.taskId +
+                "/markAsRead") ||
+          (method === "POST" &&
+            path ===
+              "/api/internal/public/v1/tasks/acquaintce/" +
+                task.taskId +
+                "/markAsRead") ||
+          (method === "POST" &&
+            path ===
+              "/api/outgoing/public/v1/tasks/acquaintance/" +
+                task.taskId +
                 "/markAsRead")
         ) {
           read.add(task.taskId);
@@ -271,37 +296,30 @@ async function main() {
     const worker =
       context.serviceWorkers()[0] ??
       (await context.waitForEvent("serviceworker", { timeout: 15_000 }));
+    const browserDownloads = () =>
+      worker.evaluate(async () =>
+        (await chrome.downloads.search({})).sort((a, b) => a.id - b.id),
+      );
     const extensionId = new URL(worker.url()).host;
     const popup = await context.newPage();
     const portal = await context.newPage();
-    portal.on("download", (download) => browserDownloads.push(download));
+    // DevTools allow/allowAndName overrides extensions' requested filenames.
+    // Use normal browser behavior and this isolated profile's download directory.
+    const downloadPolicy = await context.newCDPSession(portal);
+    await downloadPolicy.send("Browser.setDownloadBehavior", {
+      behavior: "default",
+      eventsEnabled: true,
+    });
     await portal.goto("https://avis2.taxes.gov.az/member/tasks");
-    const installRuntime = () =>
-      portal.evaluate(() => {
-        localStorage.setItem("aztax-jwt", "eyJ0ZXN0.eyJ0ZXN0.c2lnbmF0dXJl");
-        const chunks: unknown[] = [];
-        let id = 0;
-        Object.defineProperty(chunks, "push", {
-          value(
-            payload: [
-              unknown,
-              unknown,
-              (runtime: (moduleId: number) => unknown) => void,
-            ],
-          ) {
-            payload[2](() => ({ _3: () => "browser-" + ++id }));
-            return 1;
-          },
-        });
-        (window as AuditWindow).webpackChunkAudit = chunks;
-      });
-    await installRuntime();
+    // The engine must work without access to portal Webpack modules.
+    await portal.evaluate(() => {
+      localStorage.setItem("aztax-jwt", "eyJ0ZXN0.eyJ0ZXN0.c2lnbmF0dXJl");
+    });
     await portal.evaluate(() =>
       document.addEventListener(
         "click",
         (event) => {
           if (
-            (window as AuditWindow).__avisCancelDownloads &&
             event.target instanceof HTMLAnchorElement &&
             event.target.download
           )
@@ -357,7 +375,7 @@ async function main() {
     await portal.waitForFunction(
       () =>
         window.__AVIS_EXTENSION_RUNNING__ === false &&
-        window.__AVIS_V11_RUN__?.summary.processedTasks === 3,
+        Boolean(window.__AVIS_V11_RUN__),
       undefined,
       { timeout: 20_000 },
     );
@@ -365,13 +383,28 @@ async function main() {
       () => window.__AVIS_V11_RUN__,
     )) as EngineRun;
     assert.equal(normalRun.summary.filesDownloadedCompleted, 3);
-    assert.equal(normalRun.summary.readMarkedTotal, 2);
+    assert.equal(normalRun.summary.readMarkedTotal, 3);
+    assert.equal(normalRun.summary.intDocExamineReadMarked, 1);
     assert.equal(normalRun.summary.outcome, "success");
-    assert.equal(browserDownloads.length, 3);
+    const nativeDownloads = await browserDownloads();
+    assert.equal(nativeDownloads.length, 3);
     assert.deepEqual(
-      await Promise.all(browserDownloads.map((download) => download.failure())),
-      [null, null, null],
+      nativeDownloads.map((download) => download.state),
+      ["complete", "complete", "complete"],
     );
+    assert(nativeDownloads.every((item) => item.byExtensionId === extensionId));
+    for (const task of normalRun.results)
+      for (const file of task.files) {
+        const saved = nativeDownloads.find(
+          (item) => item.id === file.downloadId,
+        );
+        assert(saved);
+        assert.equal(basename(saved.filename), file.fileName);
+        assert.equal(
+          readFileSync(saved.filename, "utf8"),
+          "%PDF-1.7\nBrowser download fixture " + file.fileId,
+        );
+      }
     assert.equal(
       requests.some(
         (request) =>
@@ -383,7 +416,7 @@ async function main() {
       requests
         .filter((request) => request.method !== "GET")
         .map((request) => request.method),
-      ["PUT", "PUT", "POST"],
+      ["PUT", "PUT", "POST", "POST"],
     );
     await popup.waitForFunction(
       () => !(document.querySelector("#start") as HTMLButtonElement).disabled,
@@ -401,10 +434,37 @@ async function main() {
         if (!tbody) throw new Error("Missing fixture table");
         tbody.innerHTML = html;
         window.__AVIS_V11_RUN__ = undefined;
-        (window as AuditWindow).__avisCancelDownloads = false;
       }, row(task));
       return task;
     };
+    const outgoing = await reset("OutDocExamine");
+    heldFile = null;
+    await popup.locator("#start").click();
+    await portal.waitForFunction(
+      () => window.__AVIS_V11_RUN__?.summary.outcome === "success",
+      undefined,
+      { timeout: 15_000 },
+    );
+    const outgoingRun = (await portal.evaluate(
+      () => window.__AVIS_V11_RUN__,
+    )) as EngineRun;
+    assert.equal(outgoingRun.summary.outDocExamineReadMarked, 1);
+    assert.equal(outgoingRun.results[0]?.readConfirmation?.confirmed, true);
+    assert.deepEqual(
+      requests.filter((request) => request.method !== "GET"),
+      [
+        {
+          method: "POST",
+          path:
+            "/api/outgoing/public/v1/tasks/acquaintance/" +
+            outgoing.taskId +
+            "/markAsRead",
+        },
+      ],
+    );
+    await popup.waitForFunction(
+      () => !(document.querySelector("#start") as HTMLButtonElement).disabled,
+    );
     const admin = await reset("AdminDocReview");
     heldFile = null;
     heldMutation =
@@ -460,12 +520,14 @@ async function main() {
     );
     await dashboard.locator(".status-stopped").waitFor();
 
-    // Suppressing the page's synthetic click produces no confirmed download/read.
+    // A real browser-level denial must not produce download/read confirmation.
     await reset("ExamineDoc");
     heldFile = null;
-    const downloadCount = browserDownloads.length;
+    const downloadCount = (await browserDownloads()).length;
+    await downloadPolicy.send("Browser.setDownloadBehavior", {
+      behavior: "deny",
+    });
     await portal.evaluate(() => {
-      (window as AuditWindow).__avisCancelDownloads = true;
       const notice = document.createElement("section");
       notice.id = "avis-unknown-tasktype-notice";
       notice.textContent = "Previous unknown task warning";
@@ -482,7 +544,8 @@ async function main() {
     )) as EngineRun;
     assert.equal(cancelled.summary.filesDownloadedCompleted, 0);
     assert.equal(cancelled.summary.readMarkedTotal, 0);
-    assert.equal(browserDownloads.length, downloadCount);
+    const deniedDownloads = (await browserDownloads()).slice(downloadCount);
+    assert(deniedDownloads.every((item) => item.state !== "complete"));
     assert.equal(
       requests.some((request) => request.method === "POST"),
       false,
@@ -493,11 +556,25 @@ async function main() {
     );
     await dashboard.locator(".status-error").waitFor();
     await popup.locator(".status.error").waitFor();
+    assert(cancelled.results[0]?.error?.includes(examine.fileId + ".pdf"));
+    assert.notEqual(
+      cancelled.results[0]?.error,
+      "Bütün qoşmalar uğurla endirilmədi.",
+    );
+    await downloadPolicy.send("Browser.setDownloadBehavior", {
+      behavior: "default",
+    });
+    await downloadPolicy.detach();
 
     // Synchronous setup failure is returned to the caller and remains in status.
     await reset("ExamineDoc");
     await portal.evaluate(() => {
-      delete (window as AuditWindow).webpackChunkAudit;
+      Object.defineProperty(crypto, "getRandomValues", {
+        configurable: true,
+        value: () => {
+          throw new Error("Fixture request ID initialization failed");
+        },
+      });
     });
     const failure = await deadline(
       dashboard.evaluate(
@@ -511,13 +588,19 @@ async function main() {
       ),
     );
     assert.equal(failure.ok, false);
-    assert.match(failure.error as string, /Webpack runtime tapılmadı/);
+    assert.match(
+      failure.error as string,
+      /Fixture request ID initialization failed/,
+    );
     const status = await dashboard.evaluate(
       (targetTabId) =>
         chrome.runtime.sendMessage({ type: "portal/status", targetTabId }),
       targetTabId,
     );
-    assert.match(status.data.runError as string, /Webpack runtime tapılmadı/);
+    assert.match(
+      status.data.runError as string,
+      /Fixture request ID initialization failed/,
+    );
     assert.equal(status.data.running, false);
     await dashboard.locator(".status-error").waitFor();
     const malformed = await popup.evaluate(() =>
@@ -540,8 +623,13 @@ async function main() {
       productionHasNoHostPermission: true,
       launchReturnsBeforeCompletion: true,
       completedBrowserDownloads: normalRun.summary.filesDownloadedCompleted,
+      pageDownloadClicksBlocked: true,
+      nativeDownloadContentsVerified: true,
       configuredTaskLimitApplied: true,
       serverReadConfirmed: true,
+      internalServerReadConfirmed: true,
+      outgoingServerReadConfirmed: true,
+      webpackNotRequired: true,
       popupStopsDuringMutation: true,
       dashboardStopsDuringFileRequest: true,
       cancelledDownloadNeverMarksRead: true,
@@ -560,6 +648,7 @@ async function main() {
             "Real scripting, storage, messaging and downloads; test copy grants AVIS host access in place of the toolbar activeTab gesture.",
           portalNetwork: "Every AVIS request fulfilled in memory.",
           normalRun,
+          outgoingRun,
           cancelledRun: cancelled,
           browserErrors,
           blocked,

@@ -88,9 +88,9 @@ Bu auditdə üç yeni problem təsdiqlənib və düzəldilib. Yeni təsdiqlənmi
 | Secret — tarixçə | Gitleaks 8.30.1 `git . --log-opts=--all --redact=100 --ignore-gitleaks-allow` | 163 commit; 1 sintetik fixture tapıntısı, scanner exit 1; aşağıda triage | `E/gitleaks-history.json`, `E/gitleaks-triage.json` |
 | Secret — ilkin tracked snapshot | Gitleaks `dir`, archive depth 1, decode depth 5, redacted | 122 tracked fayl və 26 ZIP; 0 finding | `E/gitleaks-working-tree.json`, `.log` |
 | Release | Yalnız `.output/chrome-mv3` və `.output/firefox-mv2` fayllarından deterministik ZIP; CRC/hash/manifest/byte comparison | 2 yeni paket × 12 fayl build ilə eyni; 26 əvvəlki ZIP dəyişməyib | `E/release-verification.json`, `releases/SHA256SUMS.txt` |
-| Diff | `git diff --check`, tam diff və stage inventarı | Final precommit yoxlamasında ayrıca qeydə alınır | `E/` |
+| Diff | `git diff --check`, tam diff və stage inventarı | Keçdi; 17 məqsədli fayl, reviewed index və commit tree eynidir | `E/precommit-files.json`, `E/reviewed-tree.txt` |
 
-Son indeks secret scan-i: commitdən əvvəl yeni mənbə, sənədlər və paketlər daxil olmaqla icra ediləcək.
+Son 127 fayllıq staged snapshot üçün Gitleaks scan-i də keçdi: 28 ZIP daxil olmaqla 0 finding. Sübut: `E/gitleaks-final-index.json` və `E/gitleaks-final-index.log` (17.66 MB skan edildi).
 
 Unit/integration testlər source funksiyaları və izolyasiya olunmuş portal modelindən istifadə edir. 43 lokal capture testi bu maşındakı ignored evidence ilə işləyib; sonrakı server keçidləri modeldir. Capture olmayan təkrar sınaq GitHub checkout-un şəxsi evidence tələb etmədiyini göstərir. Native Chromium sınaqları real extension messaging, scripting, storage və downloads API-lərini işlədir. Toolbar `activeTab` jesti yalnız disposable test nüsxəsində host grant ilə əvəz edilir; production paketində belə icazə yoxdur. Bütün portal HTTP sorğuları lokal qarşılanır və gözlənilməyən şəbəkə sorğuları bloklanır. Heç bir canlı AVIS hesabında əməliyyat aparılmayıb.
 
@@ -141,8 +141,10 @@ Davranış dəyişikliyi yalnız dashboard state/kontrastıdır; portal API, set
 
 - Hədəf: `origin/main`, `https://github.com/n4hkro/avis-extension.git`.
 - GitHub branch API-si audit zamanı `protected=false`, tətbiq edilən branch rules üçün boş siyahı qaytardı. Origin HEAD başlanğıc commit-lə uyğun idi.
-- Push statusu: hələ edilməyib; diff, stage və son secret scan sonrası normal commit/push icra ediləcək.
-- Təsdiq: push-dan sonra local/remote SHA müqayisəsi və GitHub commit API yoxlaması bu bölmədə qeydə alınacaq.
+- Runtime/release commit: `b2f29bde925af3a552dabae20934f062b65f41e3` — `Fix dashboard state and contrast; audit release 2.2.11`.
+- Push statusu: `git push --dry-run origin main` və normal `git push origin main` keçdi; 2026-12-05T18:59:53.3246012+04:00 tarixində təsdiqlənib.
+- Təsdiq: `git ls-remote --heads origin main` və `gh api repos/n4hkro/avis-extension/commits/main --jq .sha` həmin anda lokal `b2f29bde925af3a552dabae20934f062b65f41e3` ilə eyni SHA qaytardı. Sübut: `E/implementation-push-receipt.json`.
+- Bu təsdiqi əlavə edən sənədləşmə commit-i runtime/test/paket fayllarını dəyişmir. Onun öz hash-i mətninə yazılmır; son branch SHA yoxlaması `E/final-push-receipt.json` və icranın yekun cavabında ayrıca qeydə alınır.
 - Force push, history rewrite, credential dəyişməsi və production deploy bu işin hissəsi deyil.
 
 Ətraflı fayl inventarı: [REPOSITORY-AUDIT-INVENTORY-2026-12-05.md](REPOSITORY-AUDIT-INVENTORY-2026-12-05.md). Lokal loglarda real credential dəyərləri açıqlanmır; bütün capture baytları və browser profilləri ignore edilmiş sahədə saxlanılır.

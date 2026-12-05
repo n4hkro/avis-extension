@@ -58,7 +58,7 @@ Sətir sayı yekun iş ağacındakı mətn üçündür; yeni native skript büt�
 | `REPO-AUDIT-CURRENT.md` | M18 | 117 | Tarixi sənəd: struktur, məhdudiyyət və link/code müqayisəsi | Tarixi record; yeni test sübutu sayılmır |
 | `REPO-AUDIT.md` | M18 | 109 | Tarixi sənəd: struktur, məhdudiyyət və link/code müqayisəsi | Tarixi record; yeni test sübutu sayılmır |
 | `REPOSITORY-AUDIT-2026-12-05.md` | M18 | 145 | Tarixi sənəd: struktur, məhdudiyyət və link/code müqayisəsi | Tarixi record; yeni test sübutu sayılmır |
-| `REPOSITORY-AUDIT-FULL-2026-12-05.md` | M17 | 148 | Cari sənəd: məzmun/code/nəticə/link müqayisəsi | Yenilənib/yoxlanıb |
+| `REPOSITORY-AUDIT-FULL-2026-12-05.md` | M17 | 150 | Cari sənəd: məzmun/code/nəticə/link müqayisəsi | Yenilənib/yoxlanıb |
 | `REPOSITORY-AUDIT-INVENTORY-2026-12-05.md` | M17 | — | Cari sənəd: məzmun/code/nəticə/link müqayisəsi | Yenilənib/yoxlanıb |
 | `biome.json` | M16 | 54 | Bütün aktiv sətirlər manual oxunub; uyğun statik/davranış testi | Keçdi |
 | `package-lock.json` | M22 | 3326 | Generated JSON graph, registry, npm ci/audit | Keçdi; dependency dəyişikliyi yoxdur |

@@ -18,3 +18,5 @@ d03492663fd743c908baf25289915145b788a642c8a3e7c940bea7e095b175f8  avis-assistant
 40af87dadaf7f3395fe289f3c95cf4fca3a0b4b1dacec0e3d58938de67025841  avis-assistant-2.2.6-firefox-mv2.zip
 be802d5cd54f0af317e4e24bcd2a5681dab64a220ddd1ecb72af7531be8b5762  avis-assistant-2.2.7-chrome-mv3.zip
 a6d4303ba6ad4ad338b248c49f1cad724e0ca4bb5d92155ba091a6b6f5c6a127  avis-assistant-2.2.7-firefox-mv2.zip
+f621ab5cfca888b5de73b09136fba9eafd9acd248ad1d38a5d2fd7ce87fc4814  avis-assistant-2.2.8-chrome-mv3.zip
+c0e03be4193a6a547c2269841aafbd0fd65254858d37d56b89c9ce6d3d6a6046  avis-assistant-2.2.8-firefox-mv2.zip

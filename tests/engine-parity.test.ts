@@ -40,7 +40,9 @@ describe("engine processing contract", () => {
       );
       expect(download?.headers["x-task-id"]).toBe("task-1");
       expect(download?.headers.accept).toBe("*/*");
-      expect(download?.headers.accepts).toBeUndefined();
+      // S02268 and the captured File Storage requests retain this header
+      // independently from the ordinary Accept: */* negotiation.
+      expect(download?.headers.accepts).toBe("application/json");
     },
   );
 

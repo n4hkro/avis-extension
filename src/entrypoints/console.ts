@@ -457,25 +457,68 @@ export default defineUnlistedScript(() => {
         }
       }
 
+      function requestHeaders(
+        accept = "application/json",
+        extraHeaders: Record<string, string> = {},
+      ): Record<string, string> {
+        const token = sessionToken();
+        const headers: Record<string, string> = {
+          Authorization: `Bearer ${token}`,
+          "x-authorization": `Bearer ${token}`,
+          "X-Request-Id": makeRequestId(),
+          Accept: accept,
+          // S02268 sets this portal-specific header on every request,
+          // including File Storage GETs and the PUT/POST read operations.
+          accepts: "application/json",
+          ...extraHeaders,
+        };
+
+        // S02268/S02272 forward encrypted device metadata when available.
+        // Read it fresh, without retaining the values in reports or storage.
+        const storedDevice = localStorage.getItem("device-info");
+        if (!storedDevice) return headers;
+        let device: unknown;
+        try {
+          device = JSON.parse(storedDevice);
+        } catch {
+          return fail("AVİS device-info JSON məlumatı düzgün deyil.");
+        }
+        if (device === null) return headers;
+        if (typeof device !== "object" || Array.isArray(device))
+          fail("AVİS device-info məlumatı obyekt olmalıdır.");
+        for (const [property, header] of [
+          ["ip", "X-Enc-Client-IP"],
+          ["mac", "X-Enc-Client-Mac"],
+          ["userName", "X-Enc-Client-UserName"],
+        ] as const) {
+          const value = (device as Record<string, unknown>)[property];
+          if (value == null || value === "") continue;
+          if (typeof value !== "string")
+            fail("AVİS device-info sahəsi düzgün mətn deyil: " + property);
+          try {
+            headers[header] = new Headers({ [header]: value }).get(header)!;
+          } catch {
+            fail("AVİS device-info HTTP başlığı düzgün deyil: " + property);
+          }
+        }
+        return headers;
+      }
+
       async function apiGet(
         path: string,
         accept = "application/json",
         extraHeaders: Record<string, string> = {},
+        beforeRetry?: () => Promise<void>,
       ): Promise<Response> {
         let lastError: unknown;
 
         for (let attempt = 0; attempt <= CONFIG.REQUEST_RETRIES; attempt++) {
           throwIfStopped();
-          const token = sessionToken();
-          const requestId = makeRequestId();
-          const headers: Record<string, string> = {
-            Authorization: `Bearer ${token}`,
-            "x-authorization": `Bearer ${token}`,
-            "X-Request-Id": requestId,
-            Accept: accept,
-            ...(accept !== "*/*" ? { accepts: "application/json" } : {}),
-            ...extraHeaders,
-          };
+          // A retry is another file request: its original manifest may have
+          // become private, changed version or disappeared during backoff.
+          // Keep this outside the retry catch so a failed check cannot retry.
+          if (attempt > 0) await beforeRetry?.();
+          const headers = requestHeaders(accept, extraHeaders);
 
           try {
             const response = await boundedFetch(path, {
@@ -619,14 +662,7 @@ export default defineUnlistedScript(() => {
         task: Engine.DiscoveredTask,
       ): Promise<Engine.HttpMutationResult> {
         throwIfStopped();
-        const token = sessionToken();
-        const requestId = makeRequestId();
-        const headers: Record<string, string> = {
-          Authorization: `Bearer ${token}`,
-          "x-authorization": `Bearer ${token}`,
-          "X-Request-Id": requestId,
-          Accept: "application/json",
-        };
+        const headers = requestHeaders();
 
         const options: RequestInit = {
           method,
@@ -880,11 +916,54 @@ export default defineUnlistedScript(() => {
       // S02409 and all four captured MHTML snapshots identify the main table.
       // Side panels and nested history/attachment tables are not queue rows.
       // Retain discovery on older portal layouts without this marker.
-      const taskTable = document.querySelector<HTMLElement>(
-        '[data-testid="task-table"]',
-      );
+      const taskTables = [
+        ...document.querySelectorAll<HTMLElement>('[data-testid="task-table"]'),
+      ];
+      const visibleTaskTables = taskTables.filter(isVisibleTaskElement);
+      if (taskTables.length && visibleTaskTables.length !== 1)
+        fail(
+          visibleTaskTables.length
+            ? "Birdən çox görünən tapşırıq cədvəli var; emal siyahısı birmənalı deyil."
+            : "Tapşırıq cədvəli görünmür; aktiv siyahını açıb yenidən başladın.",
+        );
+      const taskTable = visibleTaskTables[0] ?? null;
+      for (
+        let node: HTMLElement | null = taskTable;
+        node;
+        node = node.parentElement
+      ) {
+        // S02409 passes isFetching to S02124's enclosing Spin. The portal
+        // keeps its previous rows mounted while S02066 blurs that container.
+        const spinning =
+          node.classList.contains("vis-spin-nested-loading") &&
+          [...node.querySelectorAll<HTMLElement>(".vis-spin-spinning")].some(
+            (spinner) =>
+              spinner.closest(".vis-spin-nested-loading") === node &&
+              isVisibleTaskElement(spinner),
+          );
+        if (
+          node.classList.contains("vis-spin-blur") ||
+          node.getAttribute("aria-busy")?.trim().toLowerCase() === "true" ||
+          spinning
+        )
+          fail(
+            "Tapşırıq cədvəli yüklənir; yüklənmə bitəndən sonra yenidən başladın.",
+          );
+      }
+      // Captured RcTable has separate header/body tables. Only its data
+      // region owns queue rows; header/footer widgets must never take a limit.
+      const taskBody = taskTable?.classList.contains("vis-table")
+        ? [
+            ...taskTable.querySelectorAll<HTMLElement>(
+              ".vis-table-body,.vis-table-content",
+            ),
+          ].find((region) => region.closest(".vis-table") === taskTable)
+        : null;
+      const dataTable = taskBody?.querySelector("table");
       const candidateElements = (
-        taskTable ?? document
+        taskBody ??
+        taskTable ??
+        document
       ).querySelectorAll<HTMLElement>(
         "[data-row-key],tr,[role='row'],[data-testid^='row-']",
       );
@@ -893,6 +972,7 @@ export default defineUnlistedScript(() => {
       const seenKeys = new Set();
 
       for (const element of candidateElements) {
+        if (dataTable && element.closest("table") !== dataTable) continue;
         const enclosingRow = element
           .closest("tr,[role='row']")
           ?.parentElement?.closest("tr,[role='row']");
@@ -1083,7 +1163,15 @@ export default defineUnlistedScript(() => {
       log("Dəstəklənən tapşırıqlar:", supportedTasks.length);
       log("Emal ediləcək:", tasks.length);
 
-      if (!uniqueTasks.length) {
+      const emptyPlaceholder = taskBody?.querySelector<HTMLElement>(
+        ".vis-table-placeholder",
+      );
+      const confirmedEmpty =
+        taskTable?.classList.contains("vis-table-empty") &&
+        emptyPlaceholder &&
+        isVisibleTaskElement(emptyPlaceholder) &&
+        emptyPlaceholder.closest("table") === dataTable;
+      if (!uniqueTasks.length && !confirmedEmpty) {
         const detailHint = location.pathname.includes("incoming-document")
           ? "Hazırda sənədin detal səhifəsindəsiniz. Tapşırıqlarım cədvəlinə qayıdın və ya həmin tapşırığın siyahı sətrini DOM-da görünən edin."
           : "Səhifədə data-row-key tapılmadı. Tapşırıqlarım cədvəlinin tam yükləndiyini yoxlayın.";
@@ -2925,6 +3013,19 @@ export default defineUnlistedScript(() => {
           (typeof data.document !== "object" || Array.isArray(data.document))
         )
           fail(label + " document obyekti düzgün deyil.");
+        const categories: Record<string, string> = {
+          AdminDocReview: "ORDER",
+          ExamineDoc: "INCOMING",
+          IntDocExamine: "INTERNAL",
+          OutDocExamine: "OUTGOING",
+        };
+        if (
+          data.document?.category != null &&
+          data.document.category !== categories[task.taskType]
+        )
+          fail(
+            label + " document.category seçilmiş sənəd növü ilə uyğun gəlmir.",
+          );
         for (const number of [
           data.registerNumber,
           data.document?.documentNumber,
@@ -3564,6 +3665,7 @@ export default defineUnlistedScript(() => {
                 fileUrl.pathname + fileUrl.search,
                 "*/*",
                 { "X-Task-Id": task.taskId },
+                () => assertAttachmentSnapshot(task, attachments),
               );
 
               if (!fileResponse.ok) {

@@ -61,6 +61,18 @@ interface Scenario {
   statusBody?: Uint8Array<ArrayBuffer>;
   navigateDuringFile?: boolean;
   unrelatedRows?: boolean;
+  deviceInfo?: { ip: string; mac: string; userName: string };
+  firstFileFailure?: boolean;
+  expectedFileRequests?: number;
+  tableState?:
+    | "loading"
+    | "busy"
+    | "spinner"
+    | "empty"
+    | "hidden-first"
+    | "multiple"
+    | "data-region";
+  expectedStartupError?: string;
 }
 type AuditWorkerGlobal = typeof globalThis & {
   browser?: typeof chrome;
@@ -150,6 +162,87 @@ async function main() {
   ]);
   const traversalName = new TextEncoder().encode("../outside.txt");
   const scenarios: Scenario[] = [
+    ...(["loading", "busy", "spinner", "multiple"] as const).map(
+      (tableState) => ({
+        name: "table-lifecycle-" + tableState,
+        tableState,
+        fileName: "notice.pdf",
+        body: pdf,
+        expectedStartupError:
+          tableState === "multiple" ? "Birdən çox" : "yüklənir",
+      }),
+    ),
+    {
+      name: "confirmed-empty-portal-table",
+      tableState: "empty",
+      tasks: [],
+      fileName: "notice.pdf",
+      body: pdf,
+    },
+    ...(["hidden-first", "data-region"] as const).map((tableState) => ({
+      name: "primary-table-" + tableState,
+      tableState,
+      fileName: "notice.pdf",
+      body: pdf,
+      expectedType: "PDF",
+    })),
+    {
+      name: "source-defined-encrypted-device-headers",
+      fileName: "notice.pdf",
+      body: pdf,
+      expectedType: "PDF",
+      deviceInfo: {
+        ip: "fixture-enc-ip",
+        mac: "fixture-enc-mac",
+        userName: "fixture-enc-user",
+      },
+    },
+    {
+      name: "file-retry-rechecks-current-privacy",
+      fileName: "notice.pdf",
+      body: pdf,
+      firstFileFailure: true,
+      expectedFileRequests: 1,
+      refreshedAttachments: [
+        { fileId: "file-1", name: "notice.pdf", confidential: true },
+      ],
+      blocked: true,
+    },
+    {
+      name: "file-retry-rechecks-current-version",
+      fileName: "notice.pdf",
+      body: pdf,
+      firstFileFailure: true,
+      expectedFileRequests: 1,
+      attachments: [
+        { fileId: "file-1", name: "notice.pdf", fileHash: "version-1" },
+      ],
+      refreshedAttachments: [
+        { fileId: "file-1", name: "notice.pdf", fileHash: "version-2" },
+      ],
+      blocked: true,
+    },
+    {
+      name: "file-retry-unchanged-metadata-succeeds",
+      fileName: "notice.pdf",
+      body: pdf,
+      firstFileFailure: true,
+      expectedFileRequests: 2,
+      expectedType: "PDF",
+    },
+    {
+      name: "wrong-document-category-in-status",
+      fileName: "notice.pdf",
+      body: pdf,
+      statusReplies: [
+        {
+          downloaded: true,
+          isRead: false,
+          document: { documentNumber: "doc-1", category: "OUTGOING" },
+        },
+      ],
+      blocked: true,
+    },
     ...["application/pdf", "application/zip", "application/vnd.bdoc-1.0"].map(
       (contentType) => ({
         name: "reject-metadata-mime-" + contentType.split("/")[1],
@@ -881,6 +974,21 @@ async function main() {
       );
       assert.equal(typeof storedRequestId, "string");
       assert.equal(storedRequestId, headerRequestId);
+      assert.equal(request.headers().accepts, "application/json");
+      if (selected.deviceInfo) {
+        assert.equal(
+          request.headers()["x-enc-client-ip"],
+          selected.deviceInfo.ip,
+        );
+        assert.equal(
+          request.headers()["x-enc-client-mac"],
+          selected.deviceInfo.mac,
+        );
+        assert.equal(
+          request.headers()["x-enc-client-username"],
+          selected.deviceInfo.userName,
+        );
+      }
       requests.push({
         method: request.method(),
         path: url.pathname + url.search,
@@ -941,6 +1049,15 @@ async function main() {
           url.pathname === "/api/file-storage/public/v2/file" &&
           url.searchParams.get("fileId") === task.fileId
         ) {
+          if (
+            selected.firstFileFailure &&
+            requests.filter((entry) => entry.path === url.pathname + url.search)
+              .length === 1
+          )
+            return route.fulfill({
+              status: 503,
+              body: "fixture transient error",
+            });
           if (selected.navigateDuringFile)
             await portal.evaluate(() =>
               history.pushState({}, "", "/member/home"),
@@ -1029,6 +1146,7 @@ async function main() {
       portal.evaluate(() => {
         localStorage.setItem("aztax-jwt", "eyJ0ZXN0.eyJ0ZXN0.c2lnbmF0dXJl");
         localStorage.setItem("session-id", "native-fixture-login");
+        localStorage.removeItem("device-info");
       });
     await preparePortal();
     const targetTabId = await worker.evaluate(
@@ -1092,13 +1210,14 @@ async function main() {
       holdStatus = false;
       await preparePortal();
       await portal.evaluate(
-        ({ tasks, unrelatedRows }) => {
+        ({ tasks, unrelatedRows, tableState, deviceInfo }) => {
           history.replaceState({}, "", "/member/tasks");
-          document
-            .querySelectorAll("[data-audit-unrelated]")
-            .forEach((node) => {
-              node.remove();
-            });
+          // Match S02124 and the four captured MHTML tables, including the
+          // separate header and data regions; reset synthetic DOM per case.
+          document.body.innerHTML =
+            '<div class="vis-table" data-testid="task-table"><div class="vis-table-header"><table><thead></thead></table></div><div class="vis-table-body"><table><tbody></tbody></table></div></div>';
+          if (deviceInfo)
+            localStorage.setItem("device-info", JSON.stringify(deviceInfo));
           const tbody = document.querySelector(
             '[data-testid="task-table"] tbody',
           )!;
@@ -1137,6 +1256,42 @@ async function main() {
             row.appendChild(cell);
             tbody.appendChild(row);
           }
+          const primary = document.querySelector<HTMLElement>(
+            '[data-testid="task-table"]',
+          )!;
+          if (tableState === "loading" || tableState === "spinner") {
+            const spin = document.createElement("div");
+            spin.className = "vis-spin-nested-loading";
+            primary.replaceWith(spin);
+            const container = document.createElement("div");
+            container.className =
+              "vis-spin-container" +
+              (tableState === "loading" ? " vis-spin-blur" : "");
+            container.append(primary);
+            spin.append(container);
+            if (tableState === "spinner")
+              spin.insertAdjacentHTML(
+                "afterbegin",
+                '<div><div class="vis-spin vis-spin-spinning">Loading</div></div>',
+              );
+          } else if (tableState === "busy") {
+            primary.setAttribute("aria-busy", "true");
+          } else if (tableState === "empty") {
+            primary.classList.add("vis-table-empty");
+            tbody.innerHTML =
+              '<tr class="vis-table-placeholder"><td><div class="vis-empty">No tasks</div></td></tr>';
+          } else if (
+            tableState === "hidden-first" ||
+            tableState === "multiple"
+          ) {
+            primary.insertAdjacentHTML(
+              tableState === "hidden-first" ? "beforebegin" : "afterend",
+              `<div ${tableState === "hidden-first" ? "hidden" : ""} data-testid="task-table"><table><tr data-row-key="ExamineDoc#other-doc#other-task#NEW"><td>Other view</td></tr></table></div>`,
+            );
+          } else if (tableState === "data-region") {
+            primary.querySelector(".vis-table-header table")!.innerHTML =
+              '<tr data-row-key="ExamineDoc#other-doc#other-task#NEW"><td>Header widget</td></tr>';
+          }
           if (unrelatedRows) {
             const root = document.querySelector('[data-testid="task-table"]')!;
             root.insertAdjacentHTML(
@@ -1152,7 +1307,12 @@ async function main() {
           }
           window.__AVIS_V11_RUN__ = undefined;
         },
-        { tasks, unrelatedRows: scenario.unrelatedRows },
+        {
+          tasks,
+          unrelatedRows: scenario.unrelatedRows,
+          tableState: scenario.tableState,
+          deviceInfo: scenario.deviceInfo,
+        },
       );
     };
     const start = () =>
@@ -1234,8 +1394,54 @@ async function main() {
     for (const scenario of scenarios) {
       await reset(scenario);
       const beforeDownloads = (await browserDownloads()).length;
-      assert.equal((await start()).ok, true);
+      const launch = await start();
+      if (scenario.expectedStartupError) {
+        assert.equal(launch.ok, false, scenario.name);
+        assert(String(launch.error).includes(scenario.expectedStartupError));
+        assert.equal(requests.length, 0, scenario.name);
+        assert.equal((await browserDownloads()).length, beforeDownloads);
+        assert.equal(
+          await portal.evaluate(() => window.__AVIS_EXTENSION_RUNNING__),
+          false,
+        );
+        results.push({ scenario: scenario.name, launchRejected: true });
+        continue;
+      }
+      assert.equal(launch.ok, true, scenario.name);
       const run = await completed();
+      if (scenario.tableState === "empty") {
+        assert.equal(run.summary.outcome, "success");
+        assert.equal(run.summary.processedTasks, 0);
+        assert.equal(requests.length, 0);
+        assert.equal((await browserDownloads()).length, beforeDownloads);
+        results.push({ scenario: scenario.name, summary: run.summary });
+        continue;
+      }
+      if (scenario.expectedFileRequests !== undefined)
+        assert.equal(
+          requests.filter(({ path }) =>
+            path.startsWith("/api/file-storage/public/v2/file?"),
+          ).length,
+          scenario.expectedFileRequests,
+          scenario.name,
+        );
+      if (
+        scenario.tableState === "hidden-first" ||
+        scenario.tableState === "data-region"
+      ) {
+        assert.equal(
+          requests.some(({ path }) => /other-task/.test(path)),
+          false,
+        );
+        assert.deepEqual(
+          await portal
+            .locator("[data-avis-tasktype-badge]")
+            .evaluateAll((badges) =>
+              badges.map((badge) => (badge as HTMLElement).dataset.tasktype),
+            ),
+          ["ExamineDoc"],
+        );
+      }
       if (scenario.unrelatedRows) {
         assert.equal(
           requests.some(({ path }) => /outside-task|nested-task/.test(path)),

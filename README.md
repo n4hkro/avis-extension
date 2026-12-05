@@ -1,6 +1,8 @@
-# AVIS/KARG Attachment Assistant 2.2.7
+# AVIS/KARG Attachment Assistant 2.2.8
 
 AVIS tapşırıqlar səhifəsində görünən qoşmaları yoxlayan, brauzerdə endirilməsini təsdiqləyən və dəstəklənən növlər üçün serverdə oxunma statusunu idarə edən TypeScript extension.
+
+**2.2.8** portalın cədvəl həyat dövrünü nəzərə alır: yüklənən və ya birdən çox görünən əsas cədvəldə emal başlamır, gizli köhnə görünüşlər və header/footer sətirləri növbəyə düşmür. Təsdiqlənmiş boş cədvəl uğurlu sıfır nəticə verir. File Storage təkrar cəhdindən əvvəl aktual qoşmalar yenidən yoxlanır. Bütün GET/PUT/POST sorğuları portalın `accepts` başlığını və varsa düzgün `device-info` sahələrini ötürür; verilən `document.category` seçilmiş modulla tutuşdurulur. Mənbə, düzəliş və sınaq xəritəsi: [AVIS-CAPTURE-LIFECYCLE-REVIEW.md](AVIS-CAPTURE-LIFECYCLE-REVIEW.md).
 
 **2.2.7** capture-dəki əsas `task-table` cədvəlini emal və taskType nişanları üçün seçir; yan panel və iç-içə cədvəllərin sətirləri növbəyə düşmür. Qoşmanın metadata `contentType` sahəsi bütün fayl adları və HTTP MIME tipi ilə birlikdə yoxlanır; MIME məlumatının dəyişməsi saxlama və oxunmanı dayandırır. Sorğu ID-si portalın Storage/Logger müqaviləsinə uyğun JSON string kimi saxlanır. Dörd original HTML snapshot-ı ayrıca lokal sınaqdan keçir. Mənbə və düzəliş xəritəsi: [AVIS-CAPTURE-METADATA-SCOPE.md](AVIS-CAPTURE-METADATA-SCOPE.md).
 
@@ -56,6 +58,7 @@ Firefox üçün `npm run build:firefox` işlədin. Çıxış `.output/firefox-mv
 - Başlatma cavabı növbənin tamamlanmasını gözləmir. Popup və dashboard statusu yeniləyir; stop işləyən emalda aktivdir.
 - Eyni tabda paralel start rədd edilir; yalnız qəbul edilən sorğunun parametrləri saxlanır və tətbiq edilir. Ayarlar alınmayanda Start bağlı qalır.
 - Gizli/inaktiv sətirlər emala daxil edilmir; DOM və React açarları eyni sənəd sırası ilə yığılır. Portalın `data-testid="task-table"` işarəsi varsa yalnız onun əsas sətirləri götürülür; yan panel və iç-içə cədvəllər xaric edilir. Köhnə layouts üçün işarə olmayanda mövcud DOM/React aşkarlanması saxlanır. Filtrə uyğun sətir yoxdursa emal sıfır nəticə ilə tamamlanır.
+- Əsas cədvəl yüklənirsə əvvəlki görünən sətirlər emal edilmir. Gizli saxlanmış başqa görünüş nəzərə alınmır; birdən çox görünən əsas cədvəl olduqda başlatma rədd edilir. Portalın `vis-table-empty` və placeholder ilə təsdiqlədiyi boş siyahı uğurlu sıfır nəticə verir; tanınmayan boş markup yenə xəta sayılır.
 - Stop cari sorğunu və artıq başlanmış brauzer endirməsini bitirir, lakin yeni sorğu, endirmə və oxunma əməliyyatına keçmir. Fayl hələ diskə yazılmayıbsa və aktual qoşma siyahısını yoxlamaq mümkün deyilsə, həmin fayl saxlanmır. Gözləmələr vaxtla məhdudlaşdırılır.
 - Eyni document daxilində başqa AVIS route-una keçmək işləyən emalı paneldən gizlətmir; popup yenidən açılsa da Stop əlçatandır.
 - Browser download tamamlanmadan fayl uğurlu sayılmır. Ləğv edilmiş və ya bloklanmış endirmə oxunma əməliyyatına səbəb olmur.
@@ -65,6 +68,8 @@ Firefox üçün `npm run build:firefox` işlədin. Çıxış `.output/firefox-mv
 - ExamineDoc və OutDocExamine üçün aktual `examine=true`, IntDocExamine üçün `read=true` tələb olunur. Bütün qoşmaların brauzerdə endirilməsi və serverdə `downloaded=true` təsdiqindən sonra hər növ öz `markAsRead` endpoint-inə `{comment:""}` göndərir və həmin növün statusunda `isRead=true` gözləyir. OutDocExamine-in `isDownloaded` sahəsi normallaşdırılır.
 - Status cavabında verilən task növü/nömrəsi və sənəd nömrəsi seçilmiş sətirlə uyğun gəlməlidir. File Storage sorğusunda yalnız `fileId` istifadə edilir; qoşma qeydinin ayrıca `id` sahəsi onu əvəz etmir.
 - Hər fayl saxlanmazdan, növbəti fayl sorğusundan və oxunma əməliyyatından, ORDER üçün həm də `downloaded` PUT-undan əvvəl qoşma siyahısı yenidən alınır. Fayl əlavə/silinibsə və ya `fileId`, hash, `name`/`fileName`, `contentType`, əsas qoşma və məxfilik məlumatı dəyişibsə `ATTACHMENTS_CHANGED` ilə dayanır. Siyahının yoxlanması uğursuz olsa da növbə davam etmir. Sıra dəyişikliyi və eyni sətrin təkrarı qəbul edilir. `fileHash` yalnız versiyaları tutuşdurmaq üçündür; alqoritmi təxmin edilmir.
+- HTTP/şəbəkə xətasından sonra File Storage GET-i təkrarlanarsa qoşma siyahısı əvvəlcə yenidən yoxlanır. Məxfilik, versiya və ya siyahı dəyişibsə, yaxud aktual siyahı alınmırsa faylın ikinci sorğusu göndərilmir. PUT/POST əməliyyatları təkrarlanmır.
+- Sorğulardakı `accepts: application/json` adi `Accept` başlığından ayrıdır və fayl sorğularında da saxlanır. Portalın optional `device-info` məlumatındakı IP/MAC/userName sahələri varsa müvafiq `X-Enc-Client-*` başlıqları təzə dəyərlərlə ötürülür; başqa extension storage-na və hesabatlara köçürülmür. Yanlış JSON, sahə tipi və HTTP başlığı emalı dayandırır. Cavabda `document.category` verilirsə seçilmiş növlə uyğun olmalıdır: ORDER, INCOMING, INTERNAL və OUTGOING.
 - Sorğular `no-store` ilə göndərilir və redirect qəbul etmir. Eyni istifadəçi/sessiya üçün token yenilənməsi işləyir; istifadəçi dəyişməsi, yeni giriş və logout zamanı növbəti əməliyyat bloklanır. Mövcud `session-id` başlanğıc dəyərinə bağlanır; başqa tabın giriş/sessiya/clear storage hadisəsi token sonradan geri qaytarılsa da həmin run-u dayandırır. Sessiya xətası alan GET təkrarlanmır. Tokenlər və sessiya dəyərləri hesabata yazılmır.
 
 ## Fayl yoxlamalarının sərhədləri

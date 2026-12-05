@@ -63,6 +63,7 @@ export interface PortalResourceIdentity {
   task?: TaskMetadata | null;
   registerNumber?: PortalId | null;
   document?: {
+    category?: string | null;
     documentNumber?: PortalId | null;
     registerNumber?: PortalId | null;
   } | null;

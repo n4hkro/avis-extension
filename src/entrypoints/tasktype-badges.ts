@@ -110,7 +110,7 @@ export default defineUnlistedScript(() => {
       const className =
         typeof cell.className === "string" ? cell.className : "";
       const selectionClass =
-        /(?:^|\s)(?:ant-table-selection-column|selection-cell|select-cell)(?:\s|$)/i.test(
+        /(?:^|\s)(?:(?:vis|ant)-table-selection-column|selection-cell|select-cell)(?:\s|$)/i.test(
           className,
         );
       const control = cell.querySelector?.(
@@ -186,18 +186,63 @@ export default defineUnlistedScript(() => {
       return badge;
     }
 
+    function isVisible(element: HTMLElement): boolean {
+      for (
+        let node: HTMLElement | null = element;
+        node;
+        node = node.parentElement
+      ) {
+        if (
+          node.hidden ||
+          node.inert ||
+          node.hasAttribute("inert") ||
+          node.getAttribute("aria-hidden")?.toLowerCase() === "true"
+        )
+          return false;
+        const style = getComputedStyle(node);
+        if (
+          style.display === "none" ||
+          style.visibility === "hidden" ||
+          style.visibility === "collapse" ||
+          style.contentVisibility === "hidden" ||
+          style.opacity === "0"
+        )
+          return false;
+      }
+      return true;
+    }
+
     function scan() {
       ensureStyle();
       const selector = "[data-row-key],tr,[role='row'],[data-testid^='row-']";
       // Use the same captured primary-table boundary as the processing queue.
-      const taskTable = document.querySelector<HTMLElement>(
-        '[data-testid="task-table"]',
-      );
-      const elements = [
-        ...(taskTable ?? document).querySelectorAll<HTMLElement>(selector),
+      const taskTables = [
+        ...document.querySelectorAll<HTMLElement>('[data-testid="task-table"]'),
       ];
+      const visibleTables = taskTables.filter(isVisible);
+      const taskTable = visibleTables.length === 1 ? visibleTables[0] : null;
+      const taskBody = taskTable?.classList.contains("vis-table")
+        ? [
+            ...taskTable.querySelectorAll<HTMLElement>(
+              ".vis-table-body,.vis-table-content",
+            ),
+          ].find((region) => region.closest(".vis-table") === taskTable)
+        : null;
+      const dataTable = taskBody?.querySelector("table");
+      const elements =
+        taskTables.length && !taskTable
+          ? []
+          : [
+              ...(
+                taskBody ??
+                taskTable ??
+                document
+              ).querySelectorAll<HTMLElement>(selector),
+            ];
       const activeBadges = new Set<HTMLElement>();
       for (const element of elements) {
+        if (dataTable && element.closest("table") !== dataTable) continue;
+        if (taskTable && !isVisible(element)) continue;
         const enclosingRow = element
           .closest("tr,[role='row']")
           ?.parentElement?.closest("tr,[role='row']");

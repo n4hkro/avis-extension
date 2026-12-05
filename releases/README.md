@@ -1,12 +1,14 @@
-# Hazır extension paketləri — 2.2.7
+# Hazır extension paketləri — 2.2.8
 
-- [Chrome MV3](avis-assistant-2.2.7-chrome-mv3.zip)
-- [Firefox MV2](avis-assistant-2.2.7-firefox-mv2.zip)
+- [Chrome MV3](avis-assistant-2.2.8-chrome-mv3.zip)
+- [Firefox MV2](avis-assistant-2.2.8-firefox-mv2.zip)
 - [SHA-256 fayl cəmləri](SHA256SUMS.txt)
 
 Chrome ZIP-ini endirib ayrıca qovluğa çıxarın. `chrome://extensions` səhifəsində **Developer mode** aktiv edin, **Load unpacked** düyməsinə basın və çıxardığınız `manifest.json` faylının yerləşdiyi qovluğu seçin. AVIS-in tapşırıqlar səhifəsini açıb extension ikonuna basın.
 
-Mövcud quraşdırmanı yeniləmək üçün yeni ZIP-in məzmununu əvvəl yüklədiyiniz extension qovluğuna köçürün, `chrome://extensions` səhifəsində həmin extension üçün **Reload** edin və AVIS tabını yeniləyin. Mənbədən `.output/chrome-mv3` qovluğunu yükləmisinizsə, yenilənmiş build artıq həmin qovluqdadır; **Reload** və AVIS səhifəsinin yenilənməsi kifayətdir. Kartda versiyanın **2.2.7** olduğunu yoxlayın.
+Mövcud quraşdırmanı yeniləmək üçün yeni ZIP-in məzmununu əvvəl yüklədiyiniz extension qovluğuna köçürün, `chrome://extensions` səhifəsində həmin extension üçün **Reload** edin və AVIS tabını yeniləyin. Mənbədən `.output/chrome-mv3` qovluğunu yükləmisinizsə, yenilənmiş build artıq həmin qovluqdadır; **Reload** və AVIS səhifəsinin yenilənməsi kifayətdir. Kartda versiyanın **2.2.8** olduğunu yoxlayın.
+
+2.2.8 yüklənən və birdən çox görünən əsas cədvəldə emalı başlatmır; gizli köhnə görünüşlər və header/footer sətirləri növbəyə düşmür. Portalın təsdiqlədiyi boş cədvəl uğurlu sıfır nəticə verir. File Storage təkrarından əvvəl aktual qoşma siyahısı yoxlanır. Bütün sorğularda `accepts` və varsa düzgün optional cihaz başlıqları saxlanır; verilən `document.category` modulla tutuşdurulur. Mənbə və yoxlama xəritəsi [2.2.8 təhlilində](../AVIS-CAPTURE-LIFECYCLE-REVIEW.md) göstərilib.
 
 2.2.7 əsas `task-table` cədvəlini seçir; yan panel və iç-içə cədvəllər emala və taskType nişanlarına daxil edilmir. Metadata `contentType`, bütün fayl adları və HTTP MIME birlikdə yoxlanır; MIME dəyişikliyi saxlama və oxunmanı dayandırır. Sorğu ID-ləri portalın Storage/Logger müqaviləsinə uyğun JSON string kimi saxlanır. İlkin sübutlar və yoxlamalar [2.2.7 təhlilində](../AVIS-CAPTURE-METADATA-SCOPE.md) göstərilib.
 
@@ -26,8 +28,8 @@ Mövcud quraşdırmanı yeniləmək üçün yeni ZIP-in məzmununu əvvəl yükl
 
 Paketlər yoxlanmış production build-lərdən hazırlanıb; testlərə aid host icazəsi daxil deyil. Chrome MV3 və Firefox MV2 build-ləri keçib. Native brauzer sınaqları Chromium-da aparılıb; Firefox paketi mağaza imzası daşımır.
 
-Buraxılışın yoxlamaları: **715 test / 25 test faylı**, TypeScript və Biome, əsas Chromium sınağı və **85 əlavə ssenari** keçib. 43 lokal arxiv sınağı beş BDOC-u, 14 tam File Storage cavabını, 20 status snapshot-ını və dörd original MHTML tapşırıq cədvəlini yoxlayır. MHTML-dəki script-lər icra edilmir; cədvəl sınaqlarının oxunmuş statusları modeldir. Status və manifestlər faktiki body baytları və HTTP başlıqları ilə replay edilir. On doqquz statusda uyğun qoşma siyahısı və real fayllarla replay var; çatışmayan INTERNAL siyahısı başqa sənəddən əvəz edilmir. Sonrakı server təsdiqləri test modelidir. Native sınaqlarda endirilmiş faylların diskdəki məzmunu və iki tab arasında actual storage hadisəsi yoxlanılıb. Canlı AVIS hesabı istifadə edilməyib. Firefox üçün build və Promise API modeli yoxlanılıb; native Firefox brauzer sınağı aparılmayıb.
+Buraxılışın yoxlamaları: **772 test / 26 test faylı**, TypeScript və Biome, əsas Chromium sınağı və **97 əlavə ssenari** keçib. 57 yeni unit ssenarisi cədvəl həyat dövrünü, request başlıqlarını, təkrar endirmə zamanı qoşma dəyişməsini və sənəd kateqoriyasını yoxlayır. 43 lokal arxiv sınağı beş BDOC-u, 14 tam File Storage cavabını, 20 status snapshot-ını və dörd original MHTML tapşırıq cədvəlini yoxlayır. MHTML-dəki script-lər icra edilmir; cədvəl sınaqlarının oxunmuş statusları modeldir. Status və manifestlər faktiki body baytları və HTTP başlıqları ilə replay edilir. On doqquz statusda uyğun qoşma siyahısı və real fayllarla replay var; çatışmayan INTERNAL siyahısı başqa sənəddən əvəz edilmir. Sonrakı server təsdiqləri test modelidir. Native sınaqlarda endirilmiş faylların diskdəki məzmunu və iki tab arasında actual storage hadisəsi yoxlanılıb. Canlı AVIS hesabı istifadə edilməyib. Firefox üçün build və Promise API modeli yoxlanılıb; native Firefox brauzer sınağı aparılmayıb.
 
-Hər ZIP-dəki 12 fayl yoxlanmış build ilə bayt-bayt tutuşdurulub. Arxiv materialları və tokenlər paketlərə daxil deyil. SHA-256 cəmləri yuxarıdakı faylda, yoxlama qeydi `test-results/avis-2.2.7-release-validation.json` daxilindədir.
+Hər ZIP-dəki 12 fayl yoxlanmış build ilə bayt-bayt tutuşdurulub; CRC, SHA-256, versiya və production icazələri təsdiqlənib. Əvvəlki 20 ZIP-in SHA-256 cəmləri də dəyişməzdir. Arxiv materialları və tokenlər paketlərə daxil deyil. SHA-256 cəmləri yuxarıdakı faylda, yoxlama qeydi `test-results/avis-2.2.8-release-validation.json` daxilindədir.
 
-Ətraflı istifadə qaydaları və cari hədlər [README-də](../README.md), dəyişikliklərin sübut xəritəsi [capture hesabatında](../AVIS-CAPTURE-ANALYSIS.md), [təkrar təhlildə](../AVIS-CAPTURE-REVALIDATION.md) və [2.2.4 dərin təhlildə](../AVIS-CAPTURE-DEEP-REVIEW.md), əvvəlki auditin nəticələri [yekun audit hesabatında](../DEEP-AUDIT-2026-12-04.md) saxlanılır. Köhnə 2.1.1–2.2.6 paketləri tarixi arxiv kimi bu qovluqda qalır.
+Ətraflı istifadə qaydaları və cari hədlər [README-də](../README.md), dəyişikliklərin sübut xəritəsi [capture hesabatında](../AVIS-CAPTURE-ANALYSIS.md), [təkrar təhlildə](../AVIS-CAPTURE-REVALIDATION.md) və [2.2.4 dərin təhlildə](../AVIS-CAPTURE-DEEP-REVIEW.md), əvvəlki auditin nəticələri [yekun audit hesabatında](../DEEP-AUDIT-2026-12-04.md) saxlanılır. Köhnə 2.1.1–2.2.7 paketləri tarixi arxiv kimi bu qovluqda qalır.

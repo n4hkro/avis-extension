@@ -12,6 +12,9 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // Each isolated suite loads TypeScript and jsdom; uncapped workers can
+    // exhaust memory on the Windows host and cause unrelated test timeouts.
+    maxWorkers: 4,
     include: ["src/**/*.test.ts", "tests/**/*.test.ts", "tests/**/*.test.tsx"],
     testTimeout: 20_000,
   },

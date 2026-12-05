@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { basename, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type BrowserContext, chromium } from "playwright-core";
+import { type BrowserContext, chromium, type Page } from "playwright-core";
 
 type AuditGlobals = typeof globalThis & {
   browser?: typeof chrome;
@@ -242,58 +242,65 @@ async function main() {
         fullPage: true,
       });
     }
-    const contrast = await page.evaluate(() => {
-      const rgb = (value: string) => (value.match(/[\d.]+/g) ?? []).map(Number);
-      const luminance = (values: number[]) =>
-        values.slice(0, 3).reduce((sum, value, index) => {
-          const channel = value / 255;
-          return (
-            sum +
-            (channel <= 0.04045
-              ? channel / 12.92
-              : ((channel + 0.055) / 1.055) ** 2.4) *
-              [0.2126, 0.7152, 0.0722][index]!
-          );
-        }, 0);
-      return [
-        ".eyebrow",
-        ".step-number",
-        ".target-copy span",
-        ".task-list legend",
-        ".input-with-suffix",
-        ".help-text",
-        ".status-card p",
-        ".panel-safety > p:not(.eyebrow)",
-        ".footer",
-      ].flatMap((selector) =>
-        [...document.querySelectorAll<HTMLElement>(selector)].map((element) => {
-          const foreground = getComputedStyle(element).color;
-          let background = "rgb(255, 255, 255)";
-          for (
-            let current: HTMLElement | null = element;
-            current;
-            current = current.parentElement
-          ) {
-            const color = getComputedStyle(current).backgroundColor;
-            const components = rgb(color);
-            if (components.length === 3 || components[3] === 1) {
-              background = color;
-              break;
-            }
-            if (components[3] !== 0)
-              throw new Error("Contrast fixture requires opaque backgrounds");
-          }
-          const a = luminance(rgb(foreground));
-          const b = luminance(rgb(background));
-          return {
-            selector,
-            foreground,
-            background,
-            ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
-          };
-        }),
-      );
-    });
+    const measureContrast = (target: Page, selectors: string[]) =>
+      target.evaluate((selectors) => {
+        const rgb = (value: string) =>
+          (value.match(/[\d.]+/g) ?? []).map(Number);
+        const luminance = (values: number[]) =>
+          values.slice(0, 3).reduce((sum, value, index) => {
+            const channel = value / 255;
+            return (
+              sum +
+              (channel <= 0.04045
+                ? channel / 12.92
+                : ((channel + 0.055) / 1.055) ** 2.4) *
+                [0.2126, 0.7152, 0.0722][index]!
+            );
+          }, 0);
+        return selectors.flatMap((selector) =>
+          [...document.querySelectorAll<HTMLElement>(selector)].map(
+            (element) => {
+              const foreground = getComputedStyle(element).color;
+              let background = "rgb(255, 255, 255)";
+              for (
+                let current: HTMLElement | null = element;
+                current;
+                current = current.parentElement
+              ) {
+                const color = getComputedStyle(current).backgroundColor;
+                const components = rgb(color);
+                if (components.length === 3 || components[3] === 1) {
+                  background = color;
+                  break;
+                }
+                if (components[3] !== 0)
+                  throw new Error(
+                    "Contrast fixture requires opaque backgrounds",
+                  );
+              }
+              const a = luminance(rgb(foreground));
+              const b = luminance(rgb(background));
+              return {
+                selector,
+                foreground,
+                background,
+                ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+              };
+            },
+          ),
+        );
+      }, selectors);
+    const contrast = await measureContrast(page, [
+      ".eyebrow",
+      ".step-number",
+      ".target-copy span",
+      ".task-list legend",
+      ".input-with-suffix",
+      ".help-text",
+      ".status-card p",
+      ".panel-safety > p:not(.eyebrow)",
+      ".footer",
+    ]);
     const keyboard: string[] = [];
     await page.locator("input").first().focus();
     for (let index = 0; index < 9; index++) {
@@ -341,6 +348,79 @@ async function main() {
       scope:
         "Sequential native status messages against an empty local portal fixture; page heap only, not engine/worker peak memory or live server latency.",
     };
+    const popup = await context.newPage();
+    await popup.setViewportSize({ width: 360, height: 760 });
+    await portal.bringToFront();
+    await popup.goto(
+      "chrome-extension://" + new URL(worker.url()).host + "/popup.html",
+    );
+    await popup.locator("#start:enabled").waitFor();
+    const popupControls = () =>
+      popup.locator("input").evaluateAll((inputs) =>
+        inputs.map((input) => ({
+          id: input.id,
+          disabled: (input as HTMLInputElement).disabled,
+        })),
+      );
+    const popupStarts = [];
+    for (const allTasks of [false, true]) {
+      await popup.locator("#allTasks").setChecked(allTasks);
+      await instrument("hold-save");
+      let pending: Awaited<ReturnType<typeof popupControls>>;
+      try {
+        await popup.locator("#start").click();
+        assert.equal(
+          await worker.evaluate(async () => {
+            for (let attempt = 0; attempt < 100; attempt++) {
+              if ((globalThis as AuditGlobals).__dashboardAudit?.reached)
+                return true;
+              await new Promise((resolve) => setTimeout(resolve, 25));
+            }
+            return false;
+          }),
+          true,
+        );
+        pending = await popupControls();
+      } finally {
+        await restore();
+      }
+      await popup.locator("#start:enabled").waitFor();
+      popupStarts.push({
+        allTasks,
+        pending,
+        settled: await popupControls(),
+        engineMaxTasks: await portal.evaluate(
+          () => window.__AVIS_EXTENSION_CONFIG__?.maxTasks,
+        ),
+      });
+    }
+    await popup.locator("#allTasks").uncheck();
+    await instrument("fail-save");
+    try {
+      await popup.locator("#start").click();
+      await popup
+        .getByText("Fixture settings save failed", { exact: true })
+        .waitFor();
+      await popup.locator("#start:enabled").waitFor();
+    } finally {
+      await restore();
+    }
+    const popupAfterFailure = await popupControls();
+    const popupContrast = await measureContrast(popup, [
+      ".header p",
+      ".section-title",
+      ".check",
+      ".field-row label",
+      ".hint",
+      ".status",
+      ".footnote",
+      ".primary",
+      ".dashboard-link",
+    ]);
+    await popup.screenshot({
+      path: resolve(evidence, "popup-360.png"),
+      fullPage: true,
+    });
     writeFileSync(
       resolve(evidence, "report.json"),
       JSON.stringify(
@@ -350,6 +430,9 @@ async function main() {
           contrast,
           keyboard,
           performance: performanceReport,
+          popupStarts,
+          popupAfterFailure,
+          popupContrast,
           errors,
           unexpectedRequests,
         },
@@ -374,12 +457,49 @@ async function main() {
     );
     assert.deepEqual(errors, []);
     assert.deepEqual(unexpectedRequests, []);
+    const popupFailures: string[] = [];
+    if (
+      !popupStarts.every(
+        (start) =>
+          start.pending.length === 7 &&
+          start.pending.every((input) => input.disabled),
+      )
+    )
+      popupFailures.push(
+        "Popup settings must be locked until start acknowledgement",
+      );
+    if (
+      !popupStarts.every((start) =>
+        start.settled.every(
+          (input) =>
+            input.disabled === (start.allTasks && input.id === "maxTasks"),
+        ),
+      )
+    )
+      popupFailures.push(
+        "Popup settings must unlock after start acknowledgement",
+      );
+    if (
+      !popupStarts.every(
+        (start) => start.engineMaxTasks === (start.allTasks ? 0 : 3),
+      )
+    )
+      popupFailures.push("Popup start must use the selected task limit");
+    if (!popupAfterFailure.every((input) => !input.disabled))
+      popupFailures.push("Popup settings must unlock after a rejected start");
+    if (!popupContrast.every((item) => item.ratio >= 4.5))
+      popupFailures.push("Small popup text must have contrast >= 4.5:1");
+    assert.deepEqual(popupFailures, []);
     console.log(
       JSON.stringify(
         {
           checks,
           responsiveWidths: layout.map((item) => item.width),
           minimumContrast: Math.min(...contrast.map((item) => item.ratio)),
+          popupStartControlsChecked: true,
+          popupMinimumContrast: Math.min(
+            ...popupContrast.map((item) => item.ratio),
+          ),
           performance: performanceReport,
           browserErrors: errors,
         },

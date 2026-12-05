@@ -52,8 +52,8 @@ function renderControls() {
   for (const input of document.querySelectorAll<HTMLInputElement>(
     ".section input",
   ))
-    input.disabled = !settingsLoaded;
-  maxTasksInput.disabled = !settingsLoaded || allTasksToggle.checked;
+    input.disabled = busy || !settingsLoaded;
+  maxTasksInput.disabled = busy || !settingsLoaded || allTasksToggle.checked;
 }
 
 function applySettings(settings: ProcessingSettings) {

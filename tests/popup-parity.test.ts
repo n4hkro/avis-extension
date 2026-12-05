@@ -1,8 +1,55 @@
 import { describe, expect, it } from "vitest";
-import { ProcessingSettingsSchema } from "../src/features/task-processing/settings";
+import {
+  DEFAULT_SETTINGS,
+  ProcessingSettingsSchema,
+} from "../src/features/task-processing/settings";
 import { type PopupAction, runPopup } from "./helpers/popup-harness";
 
 describe("popup processing controls", () => {
+  it.each([
+    { allTasks: false, startError: undefined },
+    { allTasks: true, startError: undefined },
+    { allTasks: false, startError: "Fixture start rejected" },
+  ])("locks settings until a pending start settles: %j", async (fixture) => {
+    const settings = {
+      ...DEFAULT_SETTINGS,
+      allTasks: fixture.allTasks,
+      maxTasks: 3,
+    };
+    const result = await runPopup(
+      { ...fixture, storedSettings: settings, deferStart: true },
+      [
+        { type: "click", id: "start" },
+        { type: "tick" },
+        { type: "release-start" },
+      ],
+    );
+    for (const pending of result.steps.slice(0, 2)) {
+      expect(pending.controls).toHaveLength(7);
+      expect(
+        pending.controls.every(
+          (input: { disabled: boolean }) => input.disabled,
+        ),
+      ).toBe(true);
+    }
+    for (const input of result.final.controls) {
+      expect(input.disabled).toBe(input.id === "maxTasks" && fixture.allTasks);
+    }
+    expect(result.final.calls).toContainEqual({
+      type: "portal/start",
+      targetTabId: 41,
+      settings,
+    });
+    expect(result.final.page.running).toBe(!fixture.startError);
+    if (fixture.startError)
+      expect(result.final.status.text).toBe(fixture.startError);
+    else
+      expect(result.final.buttons).toContainEqual({
+        id: "stop",
+        disabled: false,
+      });
+  });
+
   it("uses the Promise browser namespace when native chrome uses MV2 callbacks (current 4)", async () => {
     const result = await runPopup({ callbackChrome: true }, [
       { type: "click", id: "start" },

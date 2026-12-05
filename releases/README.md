@@ -1,14 +1,16 @@
-# Hazır extension paketləri — 2.2.11
+# Hazır extension paketləri — 2.2.12
 
-- [Chrome MV3](avis-assistant-2.2.11-chrome-mv3.zip)
-- [Firefox MV2](avis-assistant-2.2.11-firefox-mv2.zip)
+- [Chrome MV3](avis-assistant-2.2.12-chrome-mv3.zip)
+- [Firefox MV2](avis-assistant-2.2.12-firefox-mv2.zip)
 - [SHA-256 fayl cəmləri](SHA256SUMS.txt)
+
+2.2.12 popup-da gecikmiş başlatma zamanı ayarların dəyişdirilməsini bloklayır və cavabdan sonra onları düzgün açır. Başlıq altı, köməkçi və qeyd mətnləri daha aydın kontrastla göstərilir. Üç yeni unit regression və native Chromium sınağı əlavə edilib. Sübutlar və məhdudiyyətlər: [təkrar audit](../REPOSITORY-AUDIT-RECHECK-2026-12-05.md).
 
 2.2.11 dashboard ayarlarının Save/Start zamanı dəyişib gecikmiş cavabla itməsi, status xətalarının bərpadan sonra qalması və kiçik mətnlərin aşağı kontrastını düzəldir. Native brauzer regression testi normal verify zəncirinə daxildir. Ətraflı nəticələr və məhdudiyyətlər: [tam audit](../REPOSITORY-AUDIT-FULL-2026-12-05.md).
 
 Chrome ZIP-ini endirib ayrıca qovluğa çıxarın. `chrome://extensions` səhifəsində **Developer mode** aktiv edin, **Load unpacked** düyməsinə basın və çıxardığınız `manifest.json` faylının yerləşdiyi qovluğu seçin. AVIS-in tapşırıqlar səhifəsini açıb extension ikonuna basın.
 
-Mövcud quraşdırmanı yeniləmək üçün yeni ZIP-in məzmununu əvvəl yüklədiyiniz extension qovluğuna köçürün, `chrome://extensions` səhifəsində həmin extension üçün **Reload** edin və AVIS tabını yeniləyin. Mənbədən `.output/chrome-mv3` qovluğunu yükləmisinizsə, yenilənmiş build artıq həmin qovluqdadır; **Reload** və AVIS səhifəsinin yenilənməsi kifayətdir. Kartda versiyanın **2.2.11** olduğunu yoxlayın.
+Mövcud quraşdırmanı yeniləmək üçün yeni ZIP-in məzmununu əvvəl yüklədiyiniz extension qovluğuna köçürün, `chrome://extensions` səhifəsində həmin extension üçün **Reload** edin və AVIS tabını yeniləyin. Mənbədən `.output/chrome-mv3` qovluğunu yükləmisinizsə, yenilənmiş build artıq həmin qovluqdadır; **Reload** və AVIS səhifəsinin yenilənməsi kifayətdir. Kartda versiyanın **2.2.12** olduğunu yoxlayın.
 
 2.2.10 hər fayl sorğusundan, retry-dən və diskə saxlamadan əvvəl aktual task statusu və kimliyini yoxlayır. Məşğul task, kimlik dəyişikliyi və status xətası növbəni dayandırır; paralel oxunmuş task əlavə fayl saxlamadan və mutation göndərmədən ötürülür. Qoşma/action-dakı məşğul status, ziddiyyətli DOM/React status açarları və birdən çox görünən tbody nəzərə alınır. Mənbələr və yekun yoxlamalar [2.2.10 təhlilində](../AVIS-CAPTURE-OPERATION-REVIEW.md) saxlanılır.
 
@@ -42,4 +44,4 @@ Paketlər yoxlanmış production build-lərdən hazırlanıb; testlərə aid hos
 
 2.2.8 üzrə əvvəlki arxiv yoxlama qeydi `test-results/avis-2.2.8-release-validation.json` daxilində saxlanılır. Cari və tarixi paketlərin SHA-256 cəmləri yuxarıdakı fayldadır; capture materialları və tokenlər paketlərə daxil deyil.
 
-Ətraflı istifadə qaydaları və cari hədlər [README-də](../README.md), dəyişikliklərin sübut xəritəsi [capture hesabatında](../AVIS-CAPTURE-ANALYSIS.md), [təkrar təhlildə](../AVIS-CAPTURE-REVALIDATION.md) və [2.2.4 dərin təhlildə](../AVIS-CAPTURE-DEEP-REVIEW.md), əvvəlki auditin nəticələri [yekun audit hesabatında](../DEEP-AUDIT-2026-12-04.md) saxlanılır. Köhnə 2.1.1–2.2.10 paketləri tarixi arxiv kimi bu qovluqda qalır.
+Ətraflı istifadə qaydaları və cari hədlər [README-də](../README.md), dəyişikliklərin sübut xəritəsi [capture hesabatında](../AVIS-CAPTURE-ANALYSIS.md), [təkrar təhlildə](../AVIS-CAPTURE-REVALIDATION.md) və [2.2.4 dərin təhlildə](../AVIS-CAPTURE-DEEP-REVIEW.md), əvvəlki auditin nəticələri [yekun audit hesabatında](../DEEP-AUDIT-2026-12-04.md) saxlanılır. Köhnə 2.1.1–2.2.11 paketləri tarixi arxiv kimi bu qovluqda qalır.

@@ -100,6 +100,7 @@ type AuditWorkerGlobal = typeof globalThis & {
     restore(): void;
     active: number;
     peak: number;
+    completed: number;
   };
 };
 function gate() {
@@ -1589,6 +1590,7 @@ async function main() {
           },
           active: 0,
           peak: 0,
+          completed: 0,
         };
         globals.__avisNativeAudit = state;
         api.scripting.executeScript = (async (injection: {
@@ -1614,7 +1616,10 @@ async function main() {
           try {
             return await execute.call(api.scripting, injection);
           } finally {
-            if (slow) --state.active;
+            if (slow) {
+              --state.active;
+              ++state.completed;
+            }
           }
         }) as unknown as typeof chrome.scripting.executeScript;
       }, mode);
@@ -1980,12 +1985,18 @@ async function main() {
     assert.equal((await start()).ok, true);
     await deadline(statusReached.promise);
     await instrument("slow-status");
-    await control.reload();
+    // Measure one mounted panel. Reloading after instrumentation can count an
+    // old page's pending request alongside the replacement page's first poll.
+    const observed = await worker.evaluate(async () => {
+      const state = (globalThis as AuditWorkerGlobal).__avisNativeAudit;
+      if (!state) throw new Error("Status instrumentation is missing");
+      for (let attempt = 0; attempt < 100 && state.completed < 2; attempt++)
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      return { peak: state.peak, completed: state.completed };
+    });
+    assert(observed.completed >= 2, "Slow status polling must remain live");
     await control.locator(".button-stop:enabled").waitFor({ timeout: 7000 });
-    const peak = await worker.evaluate(
-      () => (globalThis as AuditWorkerGlobal).__avisNativeAudit?.peak,
-    );
-    assert.equal(peak, 1);
+    assert.equal(observed.peak, 1);
     await worker.evaluate(() => {
       (globalThis as AuditWorkerGlobal).__avisNativeAudit?.restore();
     });
@@ -1996,7 +2007,8 @@ async function main() {
     assert.equal(slowRun.summary.outcome, "stopped");
     results.push({
       scenario: "slow-dashboard-status",
-      peakStatusRequests: peak,
+      peakStatusRequests: observed.peak,
+      completedStatusRequests: observed.completed,
       stopUsable: true,
       summary: slowRun.summary,
     });

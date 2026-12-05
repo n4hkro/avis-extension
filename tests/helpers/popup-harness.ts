@@ -29,6 +29,7 @@ export interface PopupFixture {
   storageReadError?: boolean;
   storageWriteError?: boolean;
   startError?: string;
+  deferStart?: boolean;
   stopError?: string;
   callbackChrome?: boolean;
 }
@@ -39,6 +40,7 @@ export type PopupAction =
   | { type: "toggle"; checked: boolean }
   | { type: "click"; id: "start" | "stop" | "dashboard" }
   | { type: "page"; values: Record<string, unknown> }
+  | { type: "release-start" }
   | { type: "tick" };
 
 /** Unit-level control-panel backend; native integration is in browser-smoke.ts. */
@@ -61,6 +63,10 @@ export async function runPopup(
     avisSettings: fixture.storedSettings ?? DEFAULT_SETTINGS,
   };
   const calls: Record<string, unknown>[] = [];
+  let releaseStart!: () => void;
+  const startGate = new Promise<void>((resolve) => {
+    releaseStart = resolve;
+  });
   let refresh: (() => void) | undefined;
   dom.window.setInterval = (handler: TimerHandler) => {
     refresh = handler as () => void;
@@ -113,6 +119,7 @@ export async function runPopup(
       case "portal/status":
         return portalStatus(value.targetTabId);
       case "portal/start": {
+        if (fixture.deferStart) await startGate;
         if (fixture.storageWriteError)
           throw new Error("Fixture storage write failed");
         storage.avisSettings = value.settings;
@@ -227,6 +234,7 @@ export async function runPopup(
     );
     await settle();
     const initial = snapshot();
+    const steps: ReturnType<typeof snapshot>[] = [];
     for (const action of actions) {
       if (action.type === "tasks") {
         for (const input of dom.window.document.querySelectorAll<HTMLInputElement>(
@@ -249,14 +257,18 @@ export async function runPopup(
         Object.assign(page, action.values);
         refresh?.();
       } else if (action.type === "tick") refresh?.();
+      else if (action.type === "release-start") releaseStart();
       else
         (
           dom.window.document.getElementById(action.id) as HTMLButtonElement
         ).click();
       await settle();
+      steps.push(snapshot());
     }
-    return { initial, final: snapshot() };
+    return { initial, final: snapshot(), steps };
   } finally {
+    releaseStart();
+    await settle();
     dom.window.close();
   }
 }

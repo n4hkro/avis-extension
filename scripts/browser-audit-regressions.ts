@@ -60,6 +60,7 @@ interface Scenario {
   changeStorageSessionDuringFile?: boolean;
   statusBody?: Uint8Array<ArrayBuffer>;
   navigateDuringFile?: boolean;
+  unrelatedRows?: boolean;
 }
 type AuditWorkerGlobal = typeof globalThis & {
   browser?: typeof chrome;
@@ -149,6 +150,79 @@ async function main() {
   ]);
   const traversalName = new TextEncoder().encode("../outside.txt");
   const scenarios: Scenario[] = [
+    ...["application/pdf", "application/zip", "application/vnd.bdoc-1.0"].map(
+      (contentType) => ({
+        name: "reject-metadata-mime-" + contentType.split("/")[1],
+        fileName: "document.bin",
+        body: new TextEncoder().encode("ordinary binary"),
+        attachments: [{ fileId: "file-1", name: "document.bin", contentType }],
+        blocked: true,
+      }),
+    ),
+    {
+      name: "reject-metadata-mime-from-duplicate-alias",
+      fileName: "document.bin",
+      body: pdf,
+      attachments: [
+        { fileId: "file-1", name: "document.bin", main: true },
+        { fileId: "file-1", contentType: "application/vnd.bdoc-1.0" },
+      ],
+      blocked: true,
+    },
+    {
+      name: "reject-metadata-mime-change-before-save",
+      fileName: "document.bin",
+      body: pdf,
+      attachments: [{ fileId: "file-1", name: "document.bin" }],
+      refreshedAttachments: [
+        {
+          fileId: "file-1",
+          name: "document.bin",
+          contentType: "application/pdf",
+        },
+      ],
+      blocked: true,
+    },
+    {
+      name: "reject-malformed-metadata-mime-before-file-request",
+      fileName: "document.bin",
+      body: pdf,
+      attachments: [{ fileId: "file-1", contentType: 42 }],
+      blocked: true,
+    },
+    {
+      name: "valid-metadata-pdf-with-generic-name-and-http-type",
+      fileName: "document.bin",
+      body: pdf,
+      attachments: [
+        {
+          fileId: "file-1",
+          name: "document.bin",
+          contentType: "application/pdf",
+        },
+      ],
+      expectedType: "PDF",
+    },
+    {
+      name: "valid-metadata-bdoc-with-generic-name-and-http-type",
+      fileName: "document.bin",
+      body: await signedBdocFixture(),
+      attachments: [
+        {
+          fileId: "file-1",
+          name: "document.bin",
+          contentType: "application/vnd.bdoc-1.0",
+        },
+      ],
+      expectedType: "BDOC",
+    },
+    {
+      name: "primary-task-table-excludes-side-panel-and-nested-rows",
+      fileName: "notice.pdf",
+      body: pdf,
+      expectedType: "PDF",
+      unrelatedRows: true,
+    },
     {
       name: "reject-attachment-document-mismatch",
       fileName: "notice.pdf",
@@ -797,10 +871,16 @@ async function main() {
       if (url.pathname === "/member/tasks")
         return route.fulfill({
           contentType: "text/html",
-          body: "<!doctype html><html><head><title>Fixed audit fixture</title></head><body><table><tbody></tbody></table></body></html>",
+          body: '<!doctype html><html><head><title>Fixed audit fixture</title></head><body><div data-testid="task-table"><table><tbody></tbody></table></div></body></html>',
         });
       if (url.pathname === "/favicon.ico")
         return route.fulfill({ status: 204 });
+      const headerRequestId = request.headers()["x-request-id"];
+      const storedRequestId: unknown = await portal.evaluate(() =>
+        JSON.parse(localStorage.getItem("X-Request-Id") ?? "null"),
+      );
+      assert.equal(typeof storedRequestId, "string");
+      assert.equal(storedRequestId, headerRequestId);
       requests.push({
         method: request.method(),
         path: url.pathname + url.search,
@@ -1011,46 +1091,69 @@ async function main() {
       attachmentCalls.clear();
       holdStatus = false;
       await preparePortal();
-      await portal.evaluate((tasks) => {
-        history.replaceState({}, "", "/member/tasks");
-        const tbody = document.querySelector("tbody")!;
-        tbody.replaceChildren();
-        for (const task of tasks) {
-          const row = document.createElement("tr");
-          row.hidden = task.hidden ?? false;
-          const key = `ExamineDoc#${task.documentId}#${task.taskId}#NEW`;
-          if (task.reactOnly)
-            Object.assign(row, { __reactProps$audit: { rowKey: key } });
-          else row.setAttribute("data-row-key", key);
-          const cell = document.createElement("td");
-          cell.setAttribute("data-testid", "name-" + task.taskId);
-          cell.textContent = task.title;
-          const stale = "ExamineDoc#old-document#old-task#NEW";
-          if (task.staleReact === "props")
-            Object.assign(row, { __reactProps$old: { rowKey: stale } });
-          if (task.staleReact === "fiber")
-            Object.assign(row, {
-              __reactFiber$old: { memoizedProps: { recordKey: stale } },
+      await portal.evaluate(
+        ({ tasks, unrelatedRows }) => {
+          history.replaceState({}, "", "/member/tasks");
+          document
+            .querySelectorAll("[data-audit-unrelated]")
+            .forEach((node) => {
+              node.remove();
             });
-          if (task.staleReact === "child") {
-            const child = document.createElement("span");
-            child.setAttribute("data-testid", "row-stale-child");
-            Object.assign(child, { __reactProps$old: { recordKey: stale } });
-            cell.appendChild(child);
+          const tbody = document.querySelector(
+            '[data-testid="task-table"] tbody',
+          )!;
+          tbody.replaceChildren();
+          for (const task of tasks) {
+            const row = document.createElement("tr");
+            row.hidden = task.hidden ?? false;
+            const key = `ExamineDoc#${task.documentId}#${task.taskId}#NEW`;
+            if (task.reactOnly)
+              Object.assign(row, { __reactProps$audit: { rowKey: key } });
+            else row.setAttribute("data-row-key", key);
+            const cell = document.createElement("td");
+            cell.setAttribute("data-testid", "name-" + task.taskId);
+            cell.textContent = task.title;
+            const stale = "ExamineDoc#old-document#old-task#NEW";
+            if (task.staleReact === "props")
+              Object.assign(row, { __reactProps$old: { rowKey: stale } });
+            if (task.staleReact === "fiber")
+              Object.assign(row, {
+                __reactFiber$old: { memoizedProps: { recordKey: stale } },
+              });
+            if (task.staleReact === "child") {
+              const child = document.createElement("span");
+              child.setAttribute("data-testid", "row-stale-child");
+              Object.assign(child, { __reactProps$old: { recordKey: stale } });
+              cell.appendChild(child);
+            }
+            if (task.staleDom) {
+              const child = document.createElement("span");
+              child.setAttribute(
+                "data-row-key",
+                `ExamineDoc#old-document#${task.taskId}#NEW`,
+              );
+              cell.appendChild(child);
+            }
+            row.appendChild(cell);
+            tbody.appendChild(row);
           }
-          if (task.staleDom) {
-            const child = document.createElement("span");
-            child.setAttribute(
-              "data-row-key",
-              `ExamineDoc#old-document#${task.taskId}#NEW`,
+          if (unrelatedRows) {
+            const root = document.querySelector('[data-testid="task-table"]')!;
+            root.insertAdjacentHTML(
+              "beforebegin",
+              '<table data-audit-unrelated><tbody><tr data-row-key="ExamineDoc#outside-doc#outside-task#NEW"><td>Side panel</td></tr></tbody></table>',
             );
-            cell.appendChild(child);
+            tbody
+              .querySelector("td")!
+              .insertAdjacentHTML(
+                "beforeend",
+                '<table><tbody><tr data-row-key="IntDocExamine#nested-doc#nested-task#NEW"><td>Nested history</td></tr></tbody></table>',
+              );
           }
-          row.appendChild(cell);
-          tbody.appendChild(row);
-        }
-        window.__AVIS_V11_RUN__ = undefined;
-      }, tasks);
+          window.__AVIS_V11_RUN__ = undefined;
+        },
+        { tasks, unrelatedRows: scenario.unrelatedRows },
+      );
     };
     const start = () =>
       control.evaluate(
@@ -1133,6 +1236,20 @@ async function main() {
       const beforeDownloads = (await browserDownloads()).length;
       assert.equal((await start()).ok, true);
       const run = await completed();
+      if (scenario.unrelatedRows) {
+        assert.equal(
+          requests.some(({ path }) => /outside-task|nested-task/.test(path)),
+          false,
+        );
+        assert.deepEqual(
+          await portal
+            .locator("[data-avis-tasktype-badge]")
+            .evaluateAll((badges) =>
+              badges.map((badge) => (badge as HTMLElement).dataset.tasktype),
+            ),
+          ["ExamineDoc"],
+        );
+      }
       const newDownloads = (await browserDownloads()).slice(beforeDownloads);
       if (scenario.blocked) {
         assert.equal(run.summary.outcome, "error", scenario.name);

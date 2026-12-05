@@ -282,7 +282,9 @@ export default defineUnlistedScript(() => {
 
       function makeRequestId() {
         const id = String(++requestCounter);
-        localStorage.setItem("X-Request-Id", id);
+        // S02268 uses Storage.setItem, and S00017 Logger reads JSON through
+        // Storage.getItem. Keep large decimal IDs as strings without rounding.
+        localStorage.setItem("X-Request-Id", JSON.stringify(id));
         return id;
       }
 
@@ -745,7 +747,7 @@ export default defineUnlistedScript(() => {
           | HTMLElement
           | undefined;
         for (const badge of titleCopy?.querySelectorAll(
-          "[data-avis-tasktype-badge],.avis-tasktype-badge",
+          "[data-avis-tasktype-badge],.avis-tasktype-badge,table,[role='table'],[role='grid']",
         ) ?? [])
           badge.remove();
         const title =
@@ -875,8 +877,15 @@ export default defineUnlistedScript(() => {
         return true;
       }
 
-      // One selector keeps mixed DOM/React keys in their actual document order.
-      const candidateElements = document.querySelectorAll<HTMLElement>(
+      // S02409 and all four captured MHTML snapshots identify the main table.
+      // Side panels and nested history/attachment tables are not queue rows.
+      // Retain discovery on older portal layouts without this marker.
+      const taskTable = document.querySelector<HTMLElement>(
+        '[data-testid="task-table"]',
+      );
+      const candidateElements = (
+        taskTable ?? document
+      ).querySelectorAll<HTMLElement>(
         "[data-row-key],tr,[role='row'],[data-testid^='row-']",
       );
 
@@ -884,6 +893,11 @@ export default defineUnlistedScript(() => {
       const seenKeys = new Set();
 
       for (const element of candidateElements) {
+        const enclosingRow = element
+          .closest("tr,[role='row']")
+          ?.parentElement?.closest("tr,[role='row']");
+        if (taskTable && enclosingRow && taskTable.contains(enclosingRow))
+          continue;
         if (!isVisibleTaskElement(element)) continue;
         const key = resolveTaskKey(element);
         if (key === null || seenKeys.has(key)) continue;
@@ -2279,6 +2293,7 @@ export default defineUnlistedScript(() => {
         blob: Blob,
         fileName: string,
         relatedNames: readonly string[] = [],
+        relatedContentTypes: readonly string[] = [],
       ): Promise<Engine.FileVerification> {
         if (!blob.size)
           return { valid: false, type: "EMPTY", error: "Fayl boşdur." };
@@ -2328,17 +2343,22 @@ export default defineUnlistedScript(() => {
         const expectedNames = [fileName, ...relatedNames].map((name) =>
           name.trim().replace(/[.\s]+$/, ""),
         );
-        const mimeType = blob.type.split(";", 1)[0]?.trim().toLowerCase();
+        // S01864 AttachmentFileFullDto supplies its own contentType. Combine
+        // every alias with the HTTP type instead of allowing a generic alias
+        // to hide the stronger declaration on another row for this fileId.
+        const mimeTypes = [blob.type, ...relatedContentTypes].map((value) =>
+          value.split(";", 1)[0]!.trim().toLowerCase(),
+        );
         const expectsBdoc =
           expectedNames.some((name) => /\.(adoc|bdoc)$/i.test(name)) ||
-          mimeType === "application/vnd.bdoc-1.0";
+          mimeTypes.includes("application/vnd.bdoc-1.0");
         const expectsPdf =
           expectedNames.some((name) => /\.pdf$/i.test(name)) ||
-          mimeType === "application/pdf";
+          mimeTypes.includes("application/pdf");
         const expectsZip =
           expectedNames.some((name) => /\.zip$/i.test(name)) ||
-          mimeType === "application/zip" ||
-          mimeType === "application/x-zip-compressed";
+          mimeTypes.includes("application/zip") ||
+          mimeTypes.includes("application/x-zip-compressed");
         const expectedName = expectsBdoc ? "document.bdoc" : expectedNames[0]!;
         const firstBytes = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
         const isZip = firstBytes[0] === 0x50 && firstBytes[1] === 0x4b;
@@ -3221,12 +3241,13 @@ export default defineUnlistedScript(() => {
           for (const text of [
             file.name,
             file.fileName,
+            file.contentType,
             file.attachmentType,
             file.fileHash,
             file.origin,
           ])
             if (text != null && typeof text !== "string")
-              fail("Qoşmanın adı/növü düzgün mətn deyil.");
+              fail("Qoşmanın adı/növü/contentType düzgün mətn deyil.");
           for (const flag of [
             file.confidential,
             file.isConfidential,
@@ -3300,6 +3321,7 @@ export default defineUnlistedScript(() => {
                   file.fileId == null ? null : String(file.fileId),
                   file.name?.trim() || null,
                   file.fileName?.trim() || null,
+                  file.contentType ?? null,
                   file.main,
                   file.attachmentType,
                   file.confidential,
@@ -3587,8 +3609,10 @@ export default defineUnlistedScript(() => {
               const originalName =
                 file.name || disposition.preferred || file.fileId;
 
-              const relatedNames = selected
-                .filter((alias) => String(alias.fileId) === file.fileId)
+              const aliases = selected.filter(
+                (alias) => String(alias.fileId) === file.fileId,
+              );
+              const relatedNames = aliases
                 .flatMap((alias) => [alias.name, alias.fileName])
                 .filter((name): name is string => typeof name === "string");
               relatedNames.push(...disposition.names);
@@ -3596,6 +3620,9 @@ export default defineUnlistedScript(() => {
                 blob,
                 originalName,
                 relatedNames,
+                aliases
+                  .map((alias) => alias.contentType)
+                  .filter((type): type is string => typeof type === "string"),
               );
 
               if (verification.valid === false) {

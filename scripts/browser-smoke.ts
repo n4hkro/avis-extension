@@ -143,7 +143,7 @@ async function main() {
         return route.fulfill({
           contentType: "text/html",
           body:
-            "<!doctype html><html><head><title>Isolated AVIS fixture</title></head><body><table><tbody>" +
+            '<!doctype html><html><head><title>Isolated AVIS fixture</title></head><body><table data-testid="task-table"><tbody>' +
             tasks.map(row).join("") +
             '<tr data-row-key="FutureTask#future-doc#future-task#NEW"><td>Unknown type</td></tr></tbody></table></body></html>',
         });

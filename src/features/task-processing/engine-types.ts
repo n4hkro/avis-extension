@@ -161,6 +161,7 @@ export interface Attachment {
   id?: PortalId | null;
   name?: string | null;
   fileName?: string | null;
+  contentType?: string | null;
   attachmentType?: string | null;
   confidential?: boolean | null;
   isConfidential?: boolean | null;

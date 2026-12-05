@@ -1,11 +1,16 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import type {
   Attachment,
   TaskInfo,
 } from "../src/features/task-processing/engine-types";
-import { type FixtureResponse, runEngine } from "./helpers/engine-harness";
+import {
+  type FixtureResponse,
+  runEngine,
+  type TaskFixture,
+} from "./helpers/engine-harness";
 
 // Optional integration against the user's local evidence. No captured token,
 // personal data or document bytes are copied into the test fixtures or output.
@@ -67,6 +72,78 @@ const captureContracts = [
     statusPattern: /\/tasks\/acquaintance\/[^/]+$/,
   },
 ];
+const mhtmlPartsPath = resolve(captureRoot, "07_ui/mhtml_parts");
+const capturedTables = existsSync(mhtmlPartsPath)
+  ? readdirSync(mhtmlPartsPath, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => ({
+        id: entry.name,
+        file: resolve(mhtmlPartsPath, entry.name, "0001.html"),
+      }))
+      .filter(({ file }) => existsSync(file))
+  : [];
+
+describe.skipIf(capturedTables.length === 0)(
+  "local captured task tables",
+  () => {
+    it.each(capturedTables)(
+      "discovers the primary rows in MHTML $id",
+      async ({ file }) => {
+        // Parse saved markup without running captured scripts or loading resources.
+        const dom = new JSDOM(readFileSync(file, "utf8"));
+        try {
+          const table = dom.window.document.querySelector<HTMLElement>(
+            '[data-testid="task-table"]',
+          );
+          expect(table).not.toBeNull();
+          const fixtures = new Map<string, TaskFixture>();
+          for (const row of table!.querySelectorAll("[data-row-key]")) {
+            const [taskType, documentId, taskId] = row
+              .getAttribute("data-row-key")!
+              .split("#");
+            if (
+              !taskType ||
+              !documentId ||
+              !taskId ||
+              !captureContracts.some((contract) => contract.type === taskType)
+            )
+              continue;
+            fixtures.set(taskType + "#" + taskId, {
+              taskType,
+              documentId,
+              taskId,
+              taskNumber: taskId,
+              alreadyRead: true,
+            });
+          }
+          expect(fixtures.size).toBeGreaterThan(0);
+          const result = await runEngine({
+            tasks: [...fixtures.values()],
+            preparePage(window) {
+              window.document.body.innerHTML = table!.outerHTML;
+            },
+          });
+          expect(result.launch?.started).toBe(true);
+          expect(result.report?.summary.outcome).toBe("success");
+          expect(
+            result.preflight?.results.map(
+              (task) => task.taskType + "#" + task.taskId,
+            ),
+          ).toEqual([...fixtures.keys()]);
+          expect(
+            result.preflight?.results.every((task) => !task.eligible),
+          ).toBe(true);
+          expect(result.downloads).toEqual([]);
+          expect(
+            result.requests.every((request) => request.method === "GET"),
+          ).toBe(true);
+        } finally {
+          dom.window.close();
+        }
+      },
+    );
+  },
+);
 function readExchange(module: string, id: string): CaptureExchange {
   return JSON.parse(
     readFileSync(

@@ -1,4 +1,4 @@
-# AVIS/KARG Browser Extension 2.2.6
+# AVIS/KARG Browser Extension 2.2.7
 
 Hazır paketlər və quraşdırma: [releases/](releases/README.md). Mənbədən build üçün:
 
@@ -19,7 +19,7 @@ Chrome-da `chrome://extensions` səhifəsində Developer mode aktiv edib `.outpu
 - Dörd task növündə oxunma serverdə təsdiqlənir. `IntDocExamine` və `OutDocExamine` öz `markAsRead` endpoint-lərindən istifadə edir; bütün sənəd növlərində aktual `read`/`examine` icazəsi və tamamlanmış endirmələr tələb olunur. AdminDocReview `familiarized` sahəsini də nəzərə alır.
 - Tapşırıq/sənəd identifikatorları status, qoşma siyahısı, action icazəsi və əməliyyat cavabındakı dəyərlərlə yoxlanır. Uyğunsuzluq emalı dayandırır. Qoşmanın `id` sahəsi çatışmayan `fileId`-ni əvəz etmir. Sorğu ID-ləri Webpack modul nömrəsindən asılı deyil.
 - Hər fayl saxlanmazdan, növbəti fayl sorğusundan və oxunmadan əvvəl qoşmalar yenidən yoxlanır. Siyahı, fayl versiyası, adlar və ya məxfilik dəyişibsə emal dayanır. Hesab/sessiya dəyişməsi və logout da emalı dayandırır; adi token yenilənməsi dəstəklənir.
-- Metadata-dakı bütün fayl adları, HTTP `Content-Disposition` və MIME tipi format yoxlamasına daxildir. Natamam JSON, uyğunsuz `Content-Length` və ORDER-in ziddiyyətli oxunma bayraqları rədd edilir.
+- Metadata-dakı bütün fayl adları və `contentType`, HTTP `Content-Disposition` və HTTP MIME tipi format yoxlamasına daxildir. Natamam JSON, uyğunsuz `Content-Length` və ORDER-in ziddiyyətli oxunma bayraqları rədd edilir.
 - Status sorğuları keşdən istifadə etmir. HTTP 200 ilə gələn biznes xətası, HTML və pozulmuş JSON uğurlu əməliyyat sayılmır. Boş əməliyyat cavabı qəbul edilir; dolu cavab düzgün JSON obyekti olmalıdır.
 - HTTP `filename` və `filename*` adları birlikdə yoxlanır; UTF-8/ISO-8859-1, dil etiketi və dırnaq daxilində ayırıcılar dəstəklənir. Təkrarlanan və yanlış kodlanmış HTTP adları, pozulmuş UTF-8 JSON və `.`/`..` task/sənəd identifikatorları rədd edilir.
 - Başqa tabda giriş dəyişib geri qaytarılsa da həmin emal dayanır. Mövcud `session-id` ayrıca izlənir; sessiya xətasından sonra GET təkrarı yoxdur.
@@ -43,6 +43,8 @@ Firefox build: `npm run build:firefox`. Tam yoxlama: `npm run verify`.
 2.2.5 üzrə əlavə düzəlişlər və yekun yoxlama [AVIS-CAPTURE-COMPLETION.md](AVIS-CAPTURE-COMPLETION.md) daxilindədir.
 
 2.2.6 üzrə cavab kimliyi və əməliyyat yoxlamaları [AVIS-CAPTURE-RESPONSE-REVIEW.md](AVIS-CAPTURE-RESPONSE-REVIEW.md) daxilindədir.
+
+2.2.7 emal və taskType nişanlarını portalın əsas `task-table` cədvəlinə bağlayır; yan panel və iç-içə cədvəllər növbəyə düşmür. Metadata `contentType`, bütün adlar və HTTP MIME birlikdə yoxlanır; MIME dəyişməsi də emalı dayandırır. Sorğu ID-si portalın Storage/Logger müqaviləsinə uyğun JSON string kimi saxlanır. İlkin sübutlar və sınaqlar [AVIS-CAPTURE-METADATA-SCOPE.md](AVIS-CAPTURE-METADATA-SCOPE.md) daxilindədir.
 
 Sonrakı 25 tapıntı üzrə 2.1.1 düzəlişləri [AUDIT-FIXES-CURRENT.md](AUDIT-FIXES-CURRENT.md) daxilindədir.
 

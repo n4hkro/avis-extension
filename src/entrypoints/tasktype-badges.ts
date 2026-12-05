@@ -189,9 +189,20 @@ export default defineUnlistedScript(() => {
     function scan() {
       ensureStyle();
       const selector = "[data-row-key],tr,[role='row'],[data-testid^='row-']";
-      const elements = [...document.querySelectorAll<HTMLElement>(selector)];
+      // Use the same captured primary-table boundary as the processing queue.
+      const taskTable = document.querySelector<HTMLElement>(
+        '[data-testid="task-table"]',
+      );
+      const elements = [
+        ...(taskTable ?? document).querySelectorAll<HTMLElement>(selector),
+      ];
       const activeBadges = new Set<HTMLElement>();
       for (const element of elements) {
+        const enclosingRow = element
+          .closest("tr,[role='row']")
+          ?.parentElement?.closest("tr,[role='row']");
+        if (taskTable && enclosingRow && taskTable.contains(enclosingRow))
+          continue;
         const key = extractKey(element);
         if (!key) continue;
         const badge = decorate(element, key);

@@ -1056,6 +1056,12 @@ async function main() {
   const requests: { method: string; path: string; referer?: string }[] = [];
   const errors: string[] = [];
   const results: unknown[] = [];
+  const timings: {
+    scenario: string;
+    elapsedMs: number;
+    fileBytes: number;
+    jsonFixtureBytes: number;
+  }[] = [];
   let holdStatus = false;
   let statusCalls = 0;
   const busyTasks = new Set<string>();
@@ -1615,6 +1621,7 @@ async function main() {
     for (const scenario of scenarios) {
       await reset(scenario);
       const beforeDownloads = (await browserDownloads()).length;
+      const started = performance.now();
       const launch = await start();
       if (scenario.expectedStartupError) {
         assert.equal(launch.ok, false, scenario.name);
@@ -1630,6 +1637,17 @@ async function main() {
       }
       assert.equal(launch.ok, true, scenario.name);
       const run = await completed();
+      timings.push({
+        scenario: scenario.name,
+        elapsedMs: performance.now() - started,
+        fileBytes: scenario.body.byteLength,
+        jsonFixtureBytes: Buffer.byteLength(
+          JSON.stringify({
+            status: scenario.statusReplies,
+            attachments: scenario.attachments,
+          }),
+        ),
+      });
       if (scenario.tableState === "empty") {
         assert.equal(run.summary.outcome, "success");
         assert.equal(run.summary.processedTasks, 0);
@@ -1988,6 +2006,9 @@ async function main() {
       nativeBoundary:
         "Production bundle and real Chromium APIs; only the isolated test copy has an AVIS host grant.",
       scenarios: results,
+      timings,
+      timingScope:
+        "Local fulfilled API fixtures and real native downloads; includes configured polling/retry waits, not production server latency or an SLO.",
       browserErrors: errors,
     };
     writeFileSync(

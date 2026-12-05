@@ -6,7 +6,7 @@
   text-rendering: optimizeLegibility;
   --green: #16764b;
   --green-dark: #0c5635;
-  --text-muted: #728078;
+  --text-muted: #5d6e63;
   --border: #e3eae5;
   --surface: #ffffff;
 }
@@ -52,7 +52,7 @@ button {
 }
 .eyebrow {
   margin: 0 0 5px;
-  color: #7b8981;
+  color: #5f7065;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.14em;
@@ -176,7 +176,7 @@ h2 {
   margin-bottom: 22px;
 }
 .step-number {
-  color: #afbbb3;
+  color: #68796e;
   font:
     600 12px "Segoe UI",
     sans-serif;
@@ -259,13 +259,13 @@ h2 {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: #8a958e;
+  color: #65756a;
   font-size: 10px;
   font-weight: 500;
 }
 .help-text {
   margin: 8px 0 0;
-  color: #8a958e;
+  color: #65756a;
   font-size: 10px;
   line-height: 1.5;
 }
@@ -371,7 +371,7 @@ h2 {
 }
 .status-card p {
   margin: 0;
-  color: #77837b;
+  color: #5e7064;
   font-size: 10px;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -406,7 +406,7 @@ h2 {
 }
 .panel-safety > p:not(.eyebrow) {
   margin: 0 0 13px;
-  color: #748078;
+  color: #5e7064;
   font-size: 10px;
   line-height: 1.6;
 }
@@ -435,7 +435,7 @@ h2 {
   display: flex;
   justify-content: space-between;
   padding: 18px 2px 0;
-  color: #98a39c;
+  color: #637369;
   font-size: 9px;
 }
 

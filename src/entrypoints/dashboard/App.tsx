@@ -38,6 +38,7 @@ export function App() {
     useState<ProcessingSettings>(DEFAULT_SETTINGS);
   const [status, setStatus] = useState<PortalStatus | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -63,11 +64,14 @@ export function App() {
         if (mounted.current && request === statusRequest.current) {
           setStatus(nextStatus);
           setStatusKnown(true);
+          setStatusError(null);
         }
       } catch (error) {
         if (mounted.current && request === statusRequest.current) {
           setStatusKnown(false);
-          setNotice(error instanceof Error ? error.message : String(error));
+          setStatusError(
+            error instanceof Error ? error.message : String(error),
+          );
         }
       } finally {
         if (activeStatusRequest.current === request)
@@ -186,6 +190,7 @@ export function App() {
   const isReady = Boolean(
     statusKnown && status?.isTasksPage && status.hasSession && !status.error,
   );
+  const controlsDisabled = !settingsLoaded || busy;
   const summaryText = getSummaryText(status);
   const hasRunError =
     Boolean(status?.runError) ||
@@ -248,7 +253,7 @@ export function App() {
             <span className="step-number">01</span>
           </div>
 
-          <fieldset className="task-list" disabled={!settingsLoaded}>
+          <fieldset className="task-list" disabled={controlsDisabled}>
             <legend>Task type seçimi</legend>
             {TASK_TYPES.map((taskType) => (
               <label className="task-option" key={taskType}>
@@ -267,7 +272,7 @@ export function App() {
               <input
                 type="checkbox"
                 checked={settings.allTasks}
-                disabled={!settingsLoaded}
+                disabled={controlsDisabled}
                 onChange={(event) => {
                   const checked = event.currentTarget.checked;
                   setSettings((current) => ({
@@ -287,7 +292,7 @@ export function App() {
                 max="100000"
                 step="1"
                 value={settings.maxTasks}
-                disabled={!settingsLoaded || settings.allTasks}
+                disabled={controlsDisabled || settings.allTasks}
                 onChange={(event) => {
                   const value = Number(event.currentTarget.value);
                   setSettings((current) => ({
@@ -313,7 +318,7 @@ export function App() {
                   max="60"
                   step="0.1"
                   value={settings.intervalSeconds}
-                  disabled={!settingsLoaded}
+                  disabled={controlsDisabled}
                   onChange={(event) => {
                     const value = Number(event.currentTarget.value);
                     setSettings((current) => ({
@@ -416,6 +421,11 @@ export function App() {
               Təhlükəsiz dayandır
             </button>
 
+            {statusError ? (
+              <div className="inline-notice" role="alert">
+                {statusError}
+              </div>
+            ) : null}
             {notice ? (
               <div className="inline-notice" role="status">
                 {notice}

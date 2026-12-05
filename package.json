@@ -1,6 +1,6 @@
 {
   "name": "avis-assistant",
-  "version": "2.2.10",
+  "version": "2.2.11",
   "private": true,
   "type": "module",
   "engines": {
@@ -17,7 +17,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:browser": "node --experimental-strip-types scripts/browser-smoke.ts && node --experimental-strip-types scripts/browser-audit-regressions.ts",
+    "test:browser": "node --experimental-strip-types scripts/browser-smoke.ts && node --experimental-strip-types scripts/browser-audit-regressions.ts && node --experimental-strip-types scripts/browser-dashboard.ts",
     "audit:upstream": "node --experimental-strip-types scripts/audit-upstream.ts",
     "verify": "npm run typecheck && npm run lint && npm test && npm run build && npm run test:browser"
   },

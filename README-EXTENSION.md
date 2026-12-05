@@ -1,4 +1,4 @@
-# AVIS/KARG Browser Extension 2.2.10
+# AVIS/KARG Browser Extension 2.2.11
 
 Hazır paketlər və quraşdırma: [releases/](releases/README.md). Mənbədən build üçün:
 
@@ -16,6 +16,7 @@ Chrome-da `chrome://extensions` səhifəsində Developer mode aktiv edib `.outpu
 - Limitsiz seçim yalnız görünən DOM sətirlərini əhatə edir; başqa səhifələr avtomatik açılmır.
 - Cədvəl yüklənərkən köhnə sətirlər emal edilmir. Yalnız bir görünən əsas cədvəl seçilir və portalın məlumat hissəsi işlənir. Təsdiqlənmiş boş cədvəl sıfır nəticə ilə uğurla tamamlanır.
 - Fasilə 0.1–60 saniyə aralığındadır. Ayarlar popup və dashboard üçün eyni sxemlə saxlanır.
+- Dashboard-da saxlama və başlatma cavabı gələnədək ayar sahələri bağlıdır; cavabdan sonra yenidən açılır. Status əlaqəsi bərpa ediləndə müvəqqəti xəta silinir, ayrıca əməliyyat xətası saxlanır. 2.2.11 kontrastı da yaxşılaşdırır. [Tam audit](REPOSITORY-AUDIT-FULL-2026-12-05.md).
 - **İdarə panelini aç** seçilmiş AVIS tabı üçün ayrıca dashboard açır.
 - **Təhlükəsiz dayandır** cari sorğu/endirmədən sonra yeni sorğunun, endirmənin və oxunma əməliyyatının qarşısını alır. Aktual qoşma siyahısı yoxlanmamış fayl diskə yazılmır. Panel statusu emal boyunca yenilənir.
 - Ayarlar yüklənməyincə Start bağlıdır; eyni taba paralel start parametrləri dəyişə bilmir. SPA ilə başqa AVIS səhifəsinə keçəndən sonra da Stop işləyir.

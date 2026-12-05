@@ -250,3 +250,78 @@ describe("current audit: dashboard status ordering (13)", () => {
     expect(host.textContent).toContain("Status unavailable");
   });
 });
+
+describe("full repository audit: pending settings and recovered status", () => {
+  it.each([
+    ["settings/save", ".button-quiet"],
+    ["portal/start", ".button-primary"],
+  ] as const)(
+    "locks settings while %s uses a submitted snapshot",
+    async (requestType, selector) => {
+      let complete!: () => void;
+      backend.send.mockImplementation(
+        async (request: { type: string; settings?: unknown }) => {
+          if (request.type === "settings/get")
+            return { ...DEFAULT_SETTINGS, allTasks: false, maxTasks: 3 };
+          if (request.type === requestType)
+            return new Promise((resolve) => {
+              complete = () =>
+                resolve(
+                  requestType === "settings/save"
+                    ? request.settings
+                    : { started: true },
+                );
+            });
+          return status();
+        },
+      );
+      const host = await mount(false);
+      await act(async () => {
+        (host.querySelector(selector) as HTMLButtonElement).click();
+      });
+      const controls = [...host.querySelectorAll("input")];
+      expect(controls).toHaveLength(7);
+      const disabledWhilePending = controls.every((input) =>
+        input.matches(":disabled"),
+      );
+      await act(async () => complete());
+      expect(disabledWhilePending).toBe(true);
+      expect(controls.every((input) => !input.matches(":disabled"))).toBe(true);
+      expect((host.querySelector("#max-tasks") as HTMLInputElement).value).toBe(
+        "3",
+      );
+    },
+  );
+
+  it("clears a transient status error after a successful poll", async () => {
+    vi.useFakeTimers();
+    const host = await mount(false);
+    backend.send.mockRejectedValueOnce(new Error("Temporary status failure"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1200);
+    });
+    expect(host.textContent).toContain("Temporary status failure");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1200);
+    });
+    expect(host.textContent).not.toContain("Temporary status failure");
+    expect(
+      (host.querySelector(".button-primary") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("retains an independent save error when status polling recovers", async () => {
+    vi.useFakeTimers();
+    const host = await mount(false);
+    backend.send.mockRejectedValueOnce(new Error("Settings save failed"));
+    await act(async () => {
+      (host.querySelector(".button-quiet") as HTMLButtonElement).click();
+    });
+    backend.send.mockRejectedValueOnce(new Error("Temporary status failure"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2400);
+    });
+    expect(host.textContent).toContain("Settings save failed");
+    expect(host.textContent).not.toContain("Temporary status failure");
+  });
+});

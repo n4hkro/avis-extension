@@ -76,10 +76,7 @@ export default defineUnlistedScript(() => {
       }
       const rowKeys = row ? reactKeys(row) : [];
       if (rowKeys.length) {
-        const identities = new Set(
-          rowKeys.map((key) => key.split("#").slice(0, 3).join("#")),
-        );
-        return identities.size === 1 ? rowKeys[0]! : null;
+        return rowKeys.length === 1 ? rowKeys[0]! : null;
       }
       let current: HTMLElement | null = element;
       for (
@@ -96,10 +93,7 @@ export default defineUnlistedScript(() => {
       }
       for (const ancestor of ancestors) {
         const keys = reactKeys(ancestor);
-        const identities = new Set(
-          keys.map((key) => key.split("#").slice(0, 3).join("#")),
-        );
-        if (identities.size > 1) return null;
+        if (keys.length > 1) return null;
         if (keys.length) return keys[0]!;
       }
       return null;
@@ -244,9 +238,10 @@ export default defineUnlistedScript(() => {
           isVisible(table),
       );
       const dataTable = dataTables.length === 1 ? dataTables[0]! : null;
+      const dataBodies = [...(dataTable?.tBodies ?? [])].filter(isVisible);
+      const dataBody = dataBodies.length === 1 ? dataBodies[0]! : null;
       const incompleteData =
-        capturedTable &&
-        (taskBodies.length !== 1 || !dataTable || !dataTable.tBodies.length);
+        capturedTable && (taskBodies.length !== 1 || !dataTable || !dataBody);
       const elements =
         (taskTables.length && !taskTable) || incompleteData
           ? []
@@ -262,11 +257,7 @@ export default defineUnlistedScript(() => {
         if (dataTable && element.closest("table") !== dataTable) continue;
         if (dataTable) {
           const section = element.closest("tr")?.parentElement;
-          if (
-            section?.tagName !== "TBODY" ||
-            section.parentElement !== dataTable
-          )
-            continue;
+          if (section !== dataBody) continue;
         }
         if (taskTable && !isVisible(element)) continue;
         const enclosingRow = element

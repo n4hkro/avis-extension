@@ -121,7 +121,7 @@ describe.each(contracts)("$type task availability", (contract) => {
     ).toBe(false);
   });
 
-  it("does not mutate a task that becomes IN_PROGRESS after its file downloads", async () => {
+  it("does not save or mutate a task that becomes IN_PROGRESS after its file response", async () => {
     const result = await runEngine({
       tasks: [{ taskType: contract.type, taskNumber: "task-1" }, later],
       preparePage(window) {
@@ -147,7 +147,7 @@ describe.each(contracts)("$type task availability", (contract) => {
     });
     expect(result.report?.summary.outcome).toBe("error");
     expect(result.report?.results[0]?.error).toContain("IN_PROGRESS");
-    expect(result.downloads).toHaveLength(1);
+    expect(result.downloads).toHaveLength(0);
     expect(result.requests.every((request) => request.method === "GET")).toBe(
       true,
     );
@@ -263,7 +263,7 @@ describe("task availability presentation and limits", () => {
       },
     });
     expect(result.report?.results[0]?.error).toContain("IN_PROGRESS");
-    expect(result.downloads).toHaveLength(1);
+    expect(result.downloads).toHaveLength(0);
     expect(result.requests.every((request) => request.method === "GET")).toBe(
       true,
     );

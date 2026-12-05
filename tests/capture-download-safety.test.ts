@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Attachment } from "../src/features/task-processing/engine-types";
 import { signedBdocFixture, zipFixture } from "./helpers/archive";
-import { type FixtureResponse, runEngine } from "./helpers/engine-harness";
+import {
+  type FixtureResponse,
+  respondAfterRequest,
+  runEngine,
+} from "./helpers/engine-harness";
 
 const contracts = [
   {
@@ -367,9 +371,6 @@ describe("complete file and JSON responses", () => {
   );
 
   it("retains the accepted ORDER mutation when read confirmation has conflicting aliases", async () => {
-    const unread = {
-      json: { downloaded: true, familiarized: false, isRead: false },
-    };
     const result = await runEngine({
       tasks: [
         {
@@ -379,16 +380,11 @@ describe("complete file and JSON responses", () => {
         },
         later,
       ],
-      responses: {
-        "GET /api/order/public/v1/tasks/exec/review/number-task-1": [
-          unread,
-          unread,
-          unread,
-          unread,
-          unread,
-          { json: { downloaded: true, familiarized: true, isRead: false } },
-        ],
-      },
+      preparePage: respondAfterRequest(
+        "PUT /api/order/public/v1/tasks/review/complete/number-task-1",
+        "GET /api/order/public/v1/tasks/exec/review/number-task-1",
+        { json: { downloaded: true, familiarized: true, isRead: false } },
+      ),
     });
     expect(result.report?.results[0]).toMatchObject({
       status: "SERVER_READ_UNCONFIRMED",

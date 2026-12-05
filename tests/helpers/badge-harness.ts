@@ -72,7 +72,10 @@ export async function runBadges(
   const rowProps = new Map<Element, Record<string, string>>();
   for (const attached of fixture.reactKeys ?? []) {
     const element = window.document.querySelector(attached.selector)!;
-    const props = { [attached.property ?? "data-row-key"]: attached.key };
+    const props = {
+      ...rowProps.get(element),
+      [attached.property ?? "data-row-key"]: attached.key,
+    };
     rowProps.set(element, props);
     if (attached.kind === "props") {
       Object.assign(element, { __reactProps$fixture: props });

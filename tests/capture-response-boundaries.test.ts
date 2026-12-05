@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { type EngineExecution, runEngine } from "./helpers/engine-harness";
+import {
+  type EngineExecution,
+  fixtureResponse,
+  respondAfterRequest,
+  runEngine,
+} from "./helpers/engine-harness";
 
 const later = { taskType: "IntDocExamine", taskId: "later-task" };
 const contracts = [
@@ -185,15 +190,12 @@ describe.each(contracts)("$type response boundaries", (contract) => {
         [contract.read]: [
           { json: { ...identity, error: false, errors: [], accepted: true } },
         ],
-        ["GET " + contract.status]: [
-          false,
-          false,
-          false,
-          false,
-          false,
-          true,
-        ].map((isRead) => ({ json: { downloaded: true, isRead } })),
       },
+      preparePage: respondAfterRequest(
+        contract.read,
+        "GET " + contract.status,
+        { json: { ...identity, downloaded: true, isRead: true } },
+      ),
     });
     expect(result.report?.results[0]?.status).toBe("READ_MARKED");
     expect(result.report?.summary.outcome).toBe("success");
@@ -234,16 +236,27 @@ it("validates ORDER acknowledgements against its resolved taskNumber", async () 
       "PUT /api/order/public/v1/tasks/review/complete/resolved-number": [
         { json: identity },
       ],
-      "GET /api/order/public/v1/tasks/exec/review/resolved-number": [
-        false,
-        false,
-        false,
-        true,
-        true,
-        true,
-      ].map((downloaded, index) => ({
-        json: { ...identity, downloaded, familiarized: index === 5 },
-      })),
+    },
+    preparePage(window) {
+      const original = window.fetch;
+      let downloaded = false;
+      let familiarized = false;
+      window.fetch = async (...args) => {
+        const path = new URL(String(args[0])).pathname;
+        const response = await original(...args);
+        if (
+          path ===
+          "/api/order/public/v1/tasks/review/downloaded/resolved-number"
+        )
+          downloaded = true;
+        if (
+          path === "/api/order/public/v1/tasks/review/complete/resolved-number"
+        )
+          familiarized = true;
+        return path === "/api/order/public/v1/tasks/exec/review/resolved-number"
+          ? fixtureResponse({ json: { ...identity, downloaded, familiarized } })
+          : response;
+      };
     },
   });
   expect(result.report?.summary.outcome).toBe("success");
@@ -264,13 +277,21 @@ describe.each(contracts.slice(1))(
       async (downloaded) => {
         const result = await runEngine({
           tasks: [{ taskType: contract.type }, later],
-          responses: {
-            ["GET " + contract.status]: [
-              ...Array.from({ length: 3 }, () => ({
-                json: { downloaded: false, isRead: false },
-              })),
-              { json: { downloaded, isRead: true } },
-            ],
+          preparePage(window) {
+            const originalFetch = window.fetch;
+            const originalPost = window.postMessage;
+            let saved = false;
+            window.postMessage = (message) => {
+              if (message.request?.type === "download/wait") saved = true;
+              originalPost(message, "*");
+            };
+            window.fetch = async (...args) => {
+              const path = new URL(String(args[0])).pathname;
+              const response = await originalFetch(...args);
+              return saved && path === contract.status
+                ? fixtureResponse({ json: { downloaded, isRead: true } })
+                : response;
+            };
           },
         });
         expect(result.report?.results[0]).toMatchObject({

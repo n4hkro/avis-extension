@@ -67,6 +67,9 @@ interface Scenario {
   expectedFileRequests?: number;
   expectedSkippedInProgress?: number;
   busyDuringConfirmation?: boolean;
+  busyAt?: "manifest" | "file" | "retry";
+  readDuringFile?: boolean;
+  revokeAfterActions?: boolean;
   tableState?:
     | "loading"
     | "busy"
@@ -80,6 +83,10 @@ interface Scenario {
     | "missing-tbody"
     | "multiple-regions"
     | "multiple-tables"
+    | "multiple-tbodies"
+    | "hidden-tbody"
+    | "conflicting-status"
+    | "conflicting-react-status"
     | "hidden-region"
     | "data-thead"
     | "data-tfoot";
@@ -180,6 +187,7 @@ async function main() {
         "missing-tbody",
         "multiple-regions",
         "multiple-tables",
+        "multiple-tbodies",
       ] as const
     ).map((tableState) => ({
       name: "primary-data-" + tableState,
@@ -188,15 +196,57 @@ async function main() {
       body: pdf,
       expectedStartupError: "məlumat hissəsi",
     })),
-    ...(["hidden-region", "data-thead", "data-tfoot"] as const).map(
+    ...(
+      ["hidden-region", "hidden-tbody", "data-thead", "data-tfoot"] as const
+    ).map((tableState) => ({
+      name: "primary-data-" + tableState,
+      tableState,
+      fileName: "notice.pdf",
+      body: pdf,
+      expectedType: "PDF",
+    })),
+    ...(["conflicting-status", "conflicting-react-status"] as const).map(
       (tableState) => ({
         name: "primary-data-" + tableState,
         tableState,
         fileName: "notice.pdf",
         body: pdf,
-        expectedType: "PDF",
+        expectedStartupError:
+          tableState === "conflicting-status" ? "fərqli status" : "ziddiyyətli",
       }),
     ),
+    ...(["manifest", "retry"] as const).map((busyAt) => ({
+      name: "task-busy-after-" + busyAt,
+      fileName: "notice.pdf",
+      body: pdf,
+      busyAt,
+      firstFileFailure: busyAt === "retry",
+      expectedFileRequests: busyAt === "retry" ? 1 : 0,
+      blocked: true,
+    })),
+    {
+      name: "task-busy-in-manifest",
+      fileName: "notice.pdf",
+      body: pdf,
+      attachmentIdentity: { task: { status: "IN_PROGRESS" } },
+      expectedFileRequests: 0,
+      blocked: true,
+    },
+    {
+      name: "task-busy-in-actions",
+      fileName: "notice.pdf",
+      body: pdf,
+      actionsResponse: { examine: true, task: { status: "IN_PROGRESS" } },
+      expectedDownloadsOnFailure: 1,
+      blocked: true,
+    },
+    {
+      name: "task-read-during-file",
+      fileName: "notice.pdf",
+      body: pdf,
+      readDuringFile: true,
+      expectedFileRequests: 1,
+    },
     {
       name: "skip-visibly-busy-task",
       fileName: "notice.pdf",
@@ -227,13 +277,9 @@ async function main() {
       name: "task-busy-after-file",
       fileName: "notice.pdf",
       body: pdf,
-      statusReplies: [
-        { downloaded: false, isRead: false },
-        { downloaded: false, isRead: false },
-        { downloaded: true, isRead: false, task: { status: "IN_PROGRESS" } },
-      ],
+      busyAt: "file",
       blocked: true,
-      expectedDownloadsOnFailure: 1,
+      expectedFileRequests: 1,
     },
     {
       name: "accepted-read-transient-busy",
@@ -706,13 +752,7 @@ async function main() {
       name: "reject-revoked-download-before-read",
       fileName: "notice.pdf",
       body: pdf,
-      statusReplies: [
-        null,
-        null,
-        null,
-        null,
-        { downloaded: false, isRead: false },
-      ],
+      revokeAfterActions: true,
       expectedDownloadsOnFailure: 1,
       blocked: true,
     },
@@ -1018,6 +1058,9 @@ async function main() {
   const results: unknown[] = [];
   let holdStatus = false;
   let statusCalls = 0;
+  const busyTasks = new Set<string>();
+  const requestedActions = new Set<string>();
+  let confirmationBusyDelivered = false;
   const attachmentCalls = new Map<string, number>();
   let statusReached = gate();
   let statusGate = gate();
@@ -1078,10 +1121,12 @@ async function main() {
         if (
           url.pathname ===
           `/api/karg/public/v1/examineDoc/${task.taskId}/actions`
-        )
+        ) {
+          requestedActions.add(task.taskId);
           return route.fulfill({
             json: selected.actionsResponse ?? { examine: true },
           });
+        }
         if (
           url.pathname ===
           `/api/karg/public/v1/incoming/tasks/exec/${task.taskId}/readTaskInfo`
@@ -1099,14 +1144,28 @@ async function main() {
           if (
             selected.busyDuringConfirmation &&
             read.has(task.taskId) &&
-            statusCalls === 6
-          )
+            !confirmationBusyDelivered
+          ) {
+            confirmationBusyDelivered = true;
             return route.fulfill({
               json: {
                 downloaded: true,
                 isRead: false,
                 task: { status: "IN_PROGRESS" },
               },
+            });
+          }
+          if (busyTasks.has(task.taskId))
+            return route.fulfill({
+              json: {
+                downloaded: downloaded.has(task.taskId),
+                isRead: false,
+                task: { status: "IN_PROGRESS" },
+              },
+            });
+          if (selected.revokeAfterActions && requestedActions.has(task.taskId))
+            return route.fulfill({
+              json: { downloaded: false, isRead: false },
             });
           return route.fulfill({
             json: selected.statusReplies?.[statusCalls - 1] ?? {
@@ -1121,6 +1180,7 @@ async function main() {
         ) {
           const calls = (attachmentCalls.get(task.taskId) ?? 0) + 1;
           attachmentCalls.set(task.taskId, calls);
+          if (selected.busyAt === "manifest") busyTasks.add(task.taskId);
           return route.fulfill({
             json: {
               ...selected.attachmentIdentity,
@@ -1141,6 +1201,9 @@ async function main() {
           url.pathname === "/api/file-storage/public/v2/file" &&
           url.searchParams.get("fileId") === task.fileId
         ) {
+          if (selected.busyAt === "file" || selected.busyAt === "retry")
+            busyTasks.add(task.taskId);
+          if (selected.readDuringFile) read.add(task.taskId);
           if (
             selected.firstFileFailure &&
             requests.filter((entry) => entry.path === url.pathname + url.search)
@@ -1298,6 +1361,9 @@ async function main() {
       read.clear();
       requests.length = 0;
       statusCalls = 0;
+      busyTasks.clear();
+      requestedActions.clear();
+      confirmationBusyDelivered = false;
       attachmentCalls.clear();
       holdStatus = false;
       await preparePortal();
@@ -1407,6 +1473,34 @@ async function main() {
                 "beforeend",
                 '<table><tr data-row-key="ExamineDoc#other-doc#other-task#NEW"><td>Other table</td></tr></table>',
               );
+          } else if (
+            tableState === "multiple-tbodies" ||
+            tableState === "hidden-tbody"
+          ) {
+            primary
+              .querySelector(".vis-table-body table")!
+              .insertAdjacentHTML(
+                "beforeend",
+                `<tbody ${tableState === "hidden-tbody" ? "hidden" : ""}><tr data-row-key="ExamineDoc#other-doc#other-task#NEW"><td>Stale body</td></tr></tbody>`,
+              );
+          } else if (tableState === "conflicting-status") {
+            const duplicate = tbody.firstElementChild!.cloneNode(
+              true,
+            ) as HTMLElement;
+            duplicate.setAttribute(
+              "data-row-key",
+              "ExamineDoc#doc-1#task-1#IN_PROGRESS",
+            );
+            tbody.append(duplicate);
+          } else if (tableState === "conflicting-react-status") {
+            const row = tbody.firstElementChild!;
+            row.removeAttribute("data-row-key");
+            Object.assign(row, {
+              __reactProps$audit: {
+                rowKey: "ExamineDoc#doc-1#task-1#NEW",
+                recordKey: "ExamineDoc#doc-1#task-1#IN_PROGRESS",
+              },
+            });
           } else if (
             tableState === "data-thead" ||
             tableState === "data-tfoot"
@@ -1573,10 +1667,24 @@ async function main() {
           scenario.expectedFileRequests,
           scenario.name,
         );
+      if (scenario.readDuringFile) {
+        assert.equal(run.summary.outcome, "success", scenario.name);
+        assert.equal(run.results[0]?.status, "ALREADY_READ", scenario.name);
+        assert.equal(run.summary.skippedAlreadyRead, 1, scenario.name);
+        assert.equal(run.summary.readMarkedTotal, 0, scenario.name);
+        assert.equal((await browserDownloads()).length, beforeDownloads);
+        assert.equal(
+          requests.some((request) => request.method !== "GET"),
+          false,
+        );
+        results.push({ scenario: scenario.name, summary: run.summary });
+        continue;
+      }
       if (
         scenario.tableState === "hidden-first" ||
         scenario.tableState === "data-region" ||
         scenario.tableState === "hidden-region" ||
+        scenario.tableState === "hidden-tbody" ||
         scenario.tableState === "data-thead" ||
         scenario.tableState === "data-tfoot"
       ) {

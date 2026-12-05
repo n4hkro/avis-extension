@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Attachment } from "../src/features/task-processing/engine-types";
 import {
   type FixtureResponse,
+  respondAfterRequest,
   runEngine,
   tokenFixture,
 } from "./helpers/engine-harness";
@@ -299,19 +300,13 @@ describe("capture consistency: mutation confirmation", () => {
   it.each(contracts.slice(1))(
     "preserves an accepted $type mutation when its confirmation fails",
     async (contract) => {
-      const unread = { json: { [contract.downloaded]: true, isRead: false } };
       const result = await runEngine({
         tasks: [{ taskType: contract.type }, later],
-        responses: {
-          ["GET " + contract.status]: [
-            unread,
-            unread,
-            unread,
-            unread,
-            unread,
-            { status: 403 },
-          ],
-        },
+        preparePage: respondAfterRequest(
+          contract.read,
+          "GET " + contract.status,
+          { status: 403 },
+        ),
       });
       expect(result.report?.results[0]).toMatchObject({
         status: "SERVER_READ_UNCONFIRMED",

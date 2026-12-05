@@ -183,6 +183,25 @@ export function fixtureResponse(value: FixtureResponse): Response {
   return response;
 }
 
+/** Model a persistent server transition at an operation, independent of polls. */
+export function respondAfterRequest(
+  trigger: string,
+  target: string,
+  reply: FixtureResponse,
+): (window: Window) => void {
+  return (window) => {
+    const original = window.fetch;
+    let triggered = false;
+    window.fetch = async (...args) => {
+      const url = new URL(String(args[0]), window.location.origin);
+      const key = `${args[1]?.method ?? "GET"} ${url.pathname}${url.search}`;
+      const response = await original(...args);
+      if (key === trigger) triggered = true;
+      return triggered && key === target ? fixtureResponse(reply) : response;
+    };
+  };
+}
+
 function prepareTasks(fixtures: TaskFixture[]): RuntimeTask[] {
   return fixtures.map((fixture, index) => {
     const taskId = fixture.taskId ?? "task-" + (index + 1);

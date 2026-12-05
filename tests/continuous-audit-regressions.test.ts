@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runEngine } from "./helpers/engine-harness";
+import { respondAfterRequest, runEngine } from "./helpers/engine-harness";
 
 const examineStatus =
   "GET /api/karg/public/v1/incoming/tasks/exec/task-1/readTaskInfo";
@@ -69,11 +69,11 @@ describe("continuous audit: privacy and mutation prerequisites", () => {
   it("rechecks the downloaded prerequisite in the final pre-mutation status", async () => {
     const result = await runEngine({
       tasks: [{ taskType: "ExamineDoc" }, later],
-      responses: {
-        [examineStatus]: [false, false, true, true, false].map(
-          (downloaded) => ({ json: { downloaded, isRead: false } }),
-        ),
-      },
+      preparePage: respondAfterRequest(
+        "GET /api/karg/public/v1/examineDoc/task-1/actions",
+        examineStatus,
+        { json: { downloaded: false, isRead: false } },
+      ),
     });
     expect(result.downloads).toHaveLength(1);
     expect(result.requests.some((request) => request.method === "POST")).toBe(
@@ -167,11 +167,11 @@ describe("continuous audit: privacy and mutation prerequisites", () => {
     const path = "GET /api/order/public/v1/tasks/exec/review/number-task-1";
     const result = await runEngine({
       tasks: [{ taskType: "AdminDocReview" }, later],
-      responses: {
-        [path]: [false, false, true, true, false].map((downloaded) => ({
-          json: { downloaded, isRead: false },
-        })),
-      },
+      preparePage: respondAfterRequest(
+        "GET /api/order/public/v1/tasks/adminDocReview/number-task-1/actions",
+        path,
+        { json: { downloaded: false, isRead: false } },
+      ),
     });
     expect(
       result.requests.some((request) =>

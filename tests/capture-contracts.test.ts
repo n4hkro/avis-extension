@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { signedBdocFixture, zipFixture } from "./helpers/archive";
-import { runEngine } from "./helpers/engine-harness";
+import { respondAfterRequest, runEngine } from "./helpers/engine-harness";
 
 // Sanitized contracts from AVIS capture f2aada23. No captured credentials,
 // employee identifiers or document contents are embedded here.
@@ -111,13 +111,11 @@ describe.each(modules)("captured $taskType contract", (module) => {
   it("rechecks downloaded after loading the action instead of using an older true value", async () => {
     const result = await runEngine({
       tasks: [{ taskType: module.taskType }, later],
-      responses: {
-        ["GET " + module.status]: [false, false, true, true, false].map(
-          (downloaded) => ({
-            json: { [module.downloadedKey]: downloaded, isRead: false },
-          }),
-        ),
-      },
+      preparePage: respondAfterRequest(
+        "GET " + module.actions,
+        "GET " + module.status,
+        { json: { [module.downloadedKey]: false, isRead: false } },
+      ),
     });
     expect(result.report?.results[0]?.status).toBe(
       "SERVER_DOWNLOAD_UNCONFIRMED",
@@ -332,17 +330,17 @@ describe("captured order review DTO", () => {
   it("confirms familiarized=true when task-management metadata still lags", async () => {
     const result = await runEngine({
       tasks: [{ taskType: "AdminDocReview", neverConfirmRead: true }],
-      responses: {
-        [status]: [false, false, true, true, true, true].map(
-          (downloaded, index) => ({
-            json: {
-              registerNumber: "document-1",
-              downloaded,
-              familiarized: index === 5,
-            },
-          }),
-        ),
-      },
+      preparePage: respondAfterRequest(
+        "PUT /api/order/public/v1/tasks/review/complete/number-task-1",
+        status,
+        {
+          json: {
+            registerNumber: "document-1",
+            downloaded: true,
+            familiarized: true,
+          },
+        },
+      ),
     });
     expect(result.report?.results[0]).toMatchObject({
       status: "READ_MARKED",

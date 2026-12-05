@@ -508,16 +508,15 @@ export default defineUnlistedScript(() => {
         path: string,
         accept = "application/json",
         extraHeaders: Record<string, string> = {},
-        beforeRetry?: () => Promise<void>,
+        beforeAttempt?: (retry: boolean) => Promise<void>,
       ): Promise<Response> {
         let lastError: unknown;
 
         for (let attempt = 0; attempt <= CONFIG.REQUEST_RETRIES; attempt++) {
           throwIfStopped();
-          // A retry is another file request: its original manifest may have
-          // become private, changed version or disappeared during backoff.
-          // Keep this outside the retry catch so a failed check cannot retry.
-          if (attempt > 0) await beforeRetry?.();
+          // Validate file prerequisites for the first request and each retry.
+          // Keep this outside the transport catch so a failed check cannot retry.
+          await beforeAttempt?.(attempt > 0);
           const headers = requestHeaders(accept, extraHeaders);
 
           try {
@@ -849,10 +848,8 @@ export default defineUnlistedScript(() => {
 
       function resolveReactTaskKey(element: HTMLElement): string | null {
         const keys = readReactTaskKeys(element);
-        const identities = new Set(
-          keys.map((key) => key.split("#").slice(0, 3).join("#")),
-        );
-        if (identities.size > 1)
+        // Status is part of S02409's row key and controls selectability too.
+        if (keys.length > 1)
           fail(
             "Cədvəl sətirində ziddiyyətli tapşırıq açarları var; AVİS səhifəsini yeniləyib emalı yenidən başladın.",
           );
@@ -976,12 +973,13 @@ export default defineUnlistedScript(() => {
           isVisibleTaskElement(table),
       );
       const dataTable = dataTables.length === 1 ? dataTables[0]! : null;
+      const dataBodies = [...(dataTable?.tBodies ?? [])].filter(
+        isVisibleTaskElement,
+      );
+      const dataBody = dataBodies.length === 1 ? dataBodies[0]! : null;
       // A recognized RcTable must have one complete data region. Falling
       // back to its root during a mount could turn header widgets into tasks.
-      if (
-        capturedTable &&
-        (taskBodies.length !== 1 || !dataTable || !dataTable.tBodies.length)
-      )
+      if (capturedTable && (taskBodies.length !== 1 || !dataTable || !dataBody))
         fail(
           "Tapşırıq cədvəlinin məlumat hissəsi hazır deyil və ya birmənalı deyil; səhifəni yeniləyib yenidən başladın.",
         );
@@ -1000,11 +998,7 @@ export default defineUnlistedScript(() => {
         if (dataTable && element.closest("table") !== dataTable) continue;
         if (dataTable) {
           const section = element.closest("tr")?.parentElement;
-          if (
-            section?.tagName !== "TBODY" ||
-            section.parentElement !== dataTable
-          )
-            continue;
+          if (section !== dataBody) continue;
         }
         const enclosingRow = element
           .closest("tr,[role='row']")
@@ -1030,6 +1024,10 @@ export default defineUnlistedScript(() => {
         if (existing && existing.documentId !== task.documentId)
           fail(
             "Cədvəl sətirləri eyni tapşırıq üçün fərqli sənədlər göstərir; AVİS səhifəsini yeniləyin.",
+          );
+        if (existing && existing.taskStatus !== task.taskStatus)
+          fail(
+            "Cədvəl sətirləri eyni tapşırıq üçün fərqli status göstərir; AVİS səhifəsini yeniləyin.",
           );
         if (!existing) tasksByIdentity.set(identity, task);
       }
@@ -2785,13 +2783,15 @@ export default defineUnlistedScript(() => {
                 "AdminDocReview Actions",
               )
             : null;
-        if (actions)
+        if (actions) {
           validateTaskIdentity(
             task,
             actions,
             String(taskNumber),
             "AdminDocReview Actions",
           );
+          assertTaskNotInProgress(task, actions);
+        }
 
         task.taskNumber = String(taskNumber);
         task.adminDocReviewContext = {
@@ -3121,7 +3121,15 @@ export default defineUnlistedScript(() => {
         // authentication and response-format errors.
         throwIfStopped();
         const info = await getTaskInfoAny(task);
-        if (!confirmingRead && taskInProgress(info.data)) {
+        if (!confirmingRead) assertTaskNotInProgress(task, info.data);
+        return info;
+      }
+
+      function assertTaskNotInProgress(
+        task: Engine.DiscoveredTask,
+        info: Engine.TaskInfo,
+      ): void {
+        if (taskInProgress(info)) {
           const error = new Error(
             task.taskType +
               ": tapşırıq serverdə emal olunur (IN_PROGRESS); yeni endirmə və oxunma əməliyyatı dayandırıldı.",
@@ -3129,7 +3137,6 @@ export default defineUnlistedScript(() => {
           error.name = "AvisTaskInProgressError";
           throw error;
         }
-        return info;
       }
 
       function taskInProgress(info: Engine.TaskInfo): boolean {
@@ -3137,6 +3144,30 @@ export default defineUnlistedScript(() => {
           info.task?.status === "IN_PROGRESS" ||
           info.adminDocReviewContext?.taskStatus === "IN_PROGRESS"
         );
+      }
+
+      async function assertTaskAvailable(
+        task: Engine.DiscoveredTask,
+      ): Promise<void> {
+        try {
+          const latest = await getTaskInfoOptional(task);
+          if (latest.data?.isRead === true)
+            throw Object.assign(new Error("Serverdə artıq oxunub."), {
+              name: "AvisTaskAlreadyReadError",
+              info: latest.data,
+            });
+        } catch (error) {
+          if (
+            ![
+              "AvisStopError",
+              "AvisSessionChangedError",
+              "AvisTaskInProgressError",
+              "AvisTaskAlreadyReadError",
+            ].includes((error as Error).name)
+          )
+            (error as Error).name = "AvisTaskCheckError";
+          throw error;
+        }
       }
 
       async function waitForServerDownloaded(
@@ -3238,6 +3269,7 @@ export default defineUnlistedScript(() => {
       ): Promise<Engine.ReadMutation | null> {
         throwIfStopped();
         const context = await ensureAdminDocReviewContext(task, true);
+        assertTaskNotInProgress(task, { adminDocReviewContext: context });
         if (adminReviewIsRead(context)) return null;
 
         if (context.actions?.reviewComplete !== true) {
@@ -3405,13 +3437,15 @@ export default defineUnlistedScript(() => {
         const attachments = Array.isArray(result.data)
           ? result.data
           : result.data.attachmentFiles;
-        if (!Array.isArray(result.data))
+        if (!Array.isArray(result.data)) {
           validateTaskIdentity(
             task,
             result.data,
             undefined,
             "Attachment Files",
           );
+          assertTaskNotInProgress(task, result.data);
+        }
 
         const normalizedAttachments = attachments.map((file) => {
           if (!file || typeof file !== "object" || Array.isArray(file))
@@ -3765,7 +3799,10 @@ export default defineUnlistedScript(() => {
                 fileUrl.pathname + fileUrl.search,
                 "*/*",
                 { "X-Task-Id": task.taskId },
-                () => assertAttachmentSnapshot(task, attachments),
+                async (retry) => {
+                  if (retry) await assertAttachmentSnapshot(task, attachments);
+                  await assertTaskAvailable(task);
+                },
               );
 
               if (!fileResponse.ok) {
@@ -3862,6 +3899,7 @@ export default defineUnlistedScript(() => {
               // A large body or signature check may outlive a metadata edit.
               // Recheck before saving the already fetched bytes to disk.
               await assertAttachmentSnapshot(task, attachments);
+              await assertTaskAvailable(task);
               const downloadId = await triggerDownload(blob, fileName);
 
               taskResult.files.push({
@@ -3897,6 +3935,9 @@ export default defineUnlistedScript(() => {
                   "AvisSessionChangedError",
                   "AvisAttachmentsChangedError",
                   "AvisAttachmentCheckError",
+                  "AvisTaskInProgressError",
+                  "AvisTaskCheckError",
+                  "AvisTaskAlreadyReadError",
                 ].includes((fileError as Error).name)
               )
                 throw fileError;
@@ -4136,6 +4177,7 @@ export default defineUnlistedScript(() => {
                 undefined,
                 task.taskType + " Read Actions",
               );
+              assertTaskNotInProgress(task, actions);
               const readStatusBeforeMutation = await getTaskInfoOptional(task);
 
               if (readStatusBeforeMutation.data?.isRead === true) {
@@ -4211,6 +4253,19 @@ export default defineUnlistedScript(() => {
             }
           }
         } catch (error) {
+          if ((error as Error).name === "AvisTaskAlreadyReadError") {
+            const info = (error as Error & { info: Engine.TaskInfo }).info;
+            taskResult.status = "ALREADY_READ";
+            taskResult.after = {
+              isRead: true,
+              downloaded: info.downloaded ?? null,
+              taskStatus:
+                info.task?.status ??
+                info.adminDocReviewContext?.taskStatus ??
+                null,
+            };
+            return taskResult;
+          }
           taskResult.status =
             (error as Error).name === "AvisStopError"
               ? "STOPPED_BY_USER"

@@ -1,12 +1,16 @@
-# Hazır extension paketləri — 2.2.9
+# Hazır extension paketləri — 2.2.10
 
-- [Chrome MV3](avis-assistant-2.2.9-chrome-mv3.zip)
-- [Firefox MV2](avis-assistant-2.2.9-firefox-mv2.zip)
+- [Chrome MV3](avis-assistant-2.2.10-chrome-mv3.zip)
+- [Firefox MV2](avis-assistant-2.2.10-firefox-mv2.zip)
 - [SHA-256 fayl cəmləri](SHA256SUMS.txt)
 
 Chrome ZIP-ini endirib ayrıca qovluğa çıxarın. `chrome://extensions` səhifəsində **Developer mode** aktiv edin, **Load unpacked** düyməsinə basın və çıxardığınız `manifest.json` faylının yerləşdiyi qovluğu seçin. AVIS-in tapşırıqlar səhifəsini açıb extension ikonuna basın.
 
-Mövcud quraşdırmanı yeniləmək üçün yeni ZIP-in məzmununu əvvəl yüklədiyiniz extension qovluğuna köçürün, `chrome://extensions` səhifəsində həmin extension üçün **Reload** edin və AVIS tabını yeniləyin. Mənbədən `.output/chrome-mv3` qovluğunu yükləmisinizsə, yenilənmiş build artıq həmin qovluqdadır; **Reload** və AVIS səhifəsinin yenilənməsi kifayətdir. Kartda versiyanın **2.2.9** olduğunu yoxlayın.
+Mövcud quraşdırmanı yeniləmək üçün yeni ZIP-in məzmununu əvvəl yüklədiyiniz extension qovluğuna köçürün, `chrome://extensions` səhifəsində həmin extension üçün **Reload** edin və AVIS tabını yeniləyin. Mənbədən `.output/chrome-mv3` qovluğunu yükləmisinizsə, yenilənmiş build artıq həmin qovluqdadır; **Reload** və AVIS səhifəsinin yenilənməsi kifayətdir. Kartda versiyanın **2.2.10** olduğunu yoxlayın.
+
+2.2.10 hər fayl sorğusundan, retry-dən və diskə saxlamadan əvvəl aktual task statusu və kimliyini yoxlayır. Məşğul task, kimlik dəyişikliyi və status xətası növbəni dayandırır; paralel oxunmuş task əlavə fayl saxlamadan və mutation göndərmədən ötürülür. Qoşma/action-dakı məşğul status, ziddiyyətli DOM/React status açarları və birdən çox görünən tbody nəzərə alınır. Mənbələr və yekun yoxlamalar [2.2.10 təhlilində](../AVIS-CAPTURE-OPERATION-REVIEW.md) saxlanılır.
+
+2.2.10 yoxlamaları: **867 test / 28 fayl**, TypeScript/Biome, Chrome və Firefox build-ləri, əsas Chromium sınağı və **119 əlavə brauzer ssenarisi** keçib. Lokal capture paketinin 25 bütövlük yoxlaması uğurludur. Hər yeni ZIP-dəki 12 fayl production build ilə bayt-bayt eynidir; əvvəlki 24 paket dəyişməyib. Cəmlər `SHA256SUMS.txt`, yoxlama qeydləri `test-results/avis-2.2.10-verify.log`, `avis-2.2.10-firefox.log`, `avis-deep-evidence.log` və `avis-2.2.10-release-validation.json` daxilindədir. Canlı AVİS hesabına sorğu göndərilməyib; native Firefox sınağı aparılmayıb.
 
 2.2.9 `IN_PROGRESS` tapşırıqlarını ötürür və paneldə sayını göstərir; sonrakı aktual status məşğul vəziyyətə keçərsə növbə dayanır. Qəbul edilmiş read mutation təkrarlanmadan server təsdiqi gözlənilir. ORDER üçün Task Management də hər status qərarında yenilənir. Natamam və ya birdən çox görünən RcTable məlumat hissəsi/table rədd edilir; yalnız tbody task sətrləri emala və nişanlara daxil edilir. Optional task metadatasının tipləri yoxlanır. Mənbələr və yoxlama xəritəsi [2.2.9 təhlilində](../AVIS-CAPTURE-AVAILABILITY-REVIEW.md) saxlanılır.
 

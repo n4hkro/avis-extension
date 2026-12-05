@@ -1,6 +1,8 @@
-# AVIS/KARG Attachment Assistant 2.2.9
+# AVIS/KARG Attachment Assistant 2.2.10
 
 AVIS tapşırıqlar səhifəsində görünən qoşmaları yoxlayan, brauzerdə endirilməsini təsdiqləyən və dəstəklənən növlər üçün serverdə oxunma statusunu idarə edən TypeScript extension.
+
+**2.2.10** hər fayl sorğusundan, təkrar cəhddən və diskə saxlamadan əvvəl tapşırığın aktual statusunu və kimliyini yenidən yoxlayır. Bu mərhələlərdə `IN_PROGRESS`, status xətası və ya dəyişmiş kimlik növbəni dayandırır; başqa yerdə oxunmuş tapşırıq əlavə endirmə və mutation olmadan ötürülür. Qoşma/action cavabındakı məşğul status da nəzərə alınır. Ziddiyyətli status açarları və birdən çox görünən RcTable tbody-si rədd edilir. Mənbələr, düzəlişlər və yoxlama nəticələri: [AVIS-CAPTURE-OPERATION-REVIEW.md](AVIS-CAPTURE-OPERATION-REVIEW.md).
 
 **2.2.9** portalın `IN_PROGRESS` tapşırıqlarını ötürür və sayını paneldə göstərir. Emal zamanı oxunan aktual status məşğul vəziyyətə keçərsə yeni əməliyyat göndərilmir; qəbul edilmiş oxunmanın server təsdiqi təkrarsız gözlənilir. ORDER statusu ilə birlikdə Task Management də yenilənir. Əsas RcTable üçün bir görünən məlumat hissəsi/table/tbody tələb olunur; natamam və ya birmənalı olmayan quruluş rədd edilir, thead/tfoot widget-ləri növbəyə və taskType nişanlarına düşmür. Optional task metadatasının tipləri yoxlanır. Mənbə və sınaq xəritəsi: [AVIS-CAPTURE-AVAILABILITY-REVIEW.md](AVIS-CAPTURE-AVAILABILITY-REVIEW.md).
 

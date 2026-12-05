@@ -152,7 +152,19 @@ Changeset yalnız sənədləşmədir: `REPO-AUDIT.md` keçidləri, README-də ye
 
 Push hazırlığında origin və branch API ilə təsdiqləndi: `n4hkro/avis-extension`, `main`, upstream `origin/main`, remote SHA ilkin `ae290023...` ilə eyni, repository aktiv, push icazəsi var, `protected=false`, tətbiq edilən branch qaydaları `[]`. Bu yoxlamalar branch siyasətini dəyişmir.
 
-Bu mətnin ilkin commit-i hazırlanarkən push hələ edilməmişdi. Yekun diff/secret yoxlaması, normal push, remote SHA və GitHub API təsdiqi tamamlandıqdan sonra həmin dəqiq nəticə bu bölməyə nəşr qeydi kimi əlavə ediləcək. Lokal yekun receipt `test-results/audit-2026-12-06/publication.json` olacaq; uğurlu push nəticəsi alınmadan hesabatda uğur elan edilmir.
+Auditin əsas commit-i **`997366f1f4c226e8ee15c72c748600039462f1d0`** — `docs: verify repository audit and repair historical source links` — GitHub-a normal push ilə göndərildi. Force push, branch qaydası dəyişikliyi və tarixçənin yenidən yazılması aparılmadı.
+
+| Nəşr yoxlaması | Faktiki nəticə və sübut |
+|---|---|
+| Son content/inventar yoxlaması | İlkin 133 fayldan 131-i bayt-bayt eynidir; yalnız README və ilkin audit dəyişib. İki yeni hesabatla 135 tracked fayl; inventarın 133 ilkin sətri və 24 lokal link yoxlandı. `final-content-validation.json` |
+| Son secret scan | 135 fayllıq son snapshot, 19.02 MB, Gitleaks exit 0, 0 finding; `gitleaks-final.log` və `gitleaks-final.json` |
+| Staged diff | Yalnız dörd Markdown faylı; `git diff --cached --check` keçdi; `precommit-staged-stat.txt` |
+| Dry-run | `git push --dry-run origin main`, exit 0; `audit-push-dry-run.log` |
+| Normal push | `git push origin main`, exit 0; 6 dekabr 2026, 00:50:37 +04:00; `audit-push.log` |
+| Remote SHA | `git ls-remote --heads origin main`: `997366f1f4c226e8ee15c72c748600039462f1d0`; `audit-remote-confirm.log` |
+| GitHub branch API | `gh api repos/n4hkro/avis-extension/branches/main --jq .commit.sha`: eyni tam SHA; 6 dekabr 2026, 00:50:39 +04:00; `audit-github-confirm.log` |
+
+Bu nəşr qeydi təsdiqlənmiş əsas audit commit-indən sonra ayrıca sənədləşmə commit-i ilə əlavə olunur. Burada göstərilən SHA əsas audit commit-inə aiddir; qeydin öz son commit-i, onun push/API nəticələri və yekun təmiz iş ağacı lokal `test-results/audit-2026-12-06/publication.json` receipt-ində ayrıca qeydə alınır.
 
 ## Protokolun tamamlanma qeydi
 
@@ -162,4 +174,4 @@ Bu mətnin ilkin commit-i hazırlanarkən push hələ edilməmişdi. Yekun diff/
 - [x] Yeni sənədləşmə problemi əvvəl/sonra texniki sübutla təsdiqləndi və düzəldildi.
 - [x] Lint/format/typecheck, unit/integration/native Chrome, Firefox build, dependency/SAST/secret və release yoxlamaları icra edildi.
 - [x] Bloklanmış, N/A və təsdiqlənməmiş hissələr uğurlu test kimi göstərilmədi.
-- [ ] Son diff/commit/push və GitHub receipt — aşağıdakı nəşr qeydi ilə tamamlanacaq.
+- [x] Son diff, commit, normal push və GitHub SHA təsdiqi alındı; nəşr qeydi yuxarıdadır.

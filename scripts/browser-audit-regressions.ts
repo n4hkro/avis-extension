@@ -51,6 +51,9 @@ interface Scenario {
     headers?: Record<string, string>;
   };
   changeSessionDuringFile?: boolean;
+  transientSessionDuringFile?: boolean;
+  changeStorageSessionDuringFile?: boolean;
+  statusBody?: Uint8Array<ArrayBuffer>;
   navigateDuringFile?: boolean;
 }
 type AuditWorkerGlobal = typeof globalThis & {
@@ -141,6 +144,72 @@ async function main() {
   ]);
   const traversalName = new TextEncoder().encode("../outside.txt");
   const scenarios: Scenario[] = [
+    {
+      name: "reject-language-tagged-unsigned-container",
+      fileName: "download.bin",
+      body: pdf,
+      headers: {
+        "content-disposition": "attachment; filename*=UTF-8'az'unsigned.adoc",
+      },
+      blocked: true,
+    },
+    {
+      name: "reject-stronger-fallback-container-name",
+      fileName: "download.bin",
+      body: pdf,
+      headers: {
+        "content-disposition":
+          "attachment; filename=\"unsigned.adoc\"; filename*=UTF-8''download.bin",
+      },
+      blocked: true,
+    },
+    {
+      name: "reject-duplicate-http-file-name",
+      fileName: "download.bin",
+      body: pdf,
+      headers: {
+        "content-disposition":
+          "attachment; filename=download.bin; filename=unsigned.adoc",
+      },
+      blocked: true,
+    },
+    {
+      name: "reject-undecodable-http-file-name",
+      fileName: "download.bin",
+      body: pdf,
+      headers: {
+        "content-disposition":
+          "attachment; filename*=UTF-8''bad%FF.adoc; filename=download.bin",
+      },
+      blocked: true,
+    },
+    {
+      name: "reject-malformed-utf8-json",
+      fileName: "notice.pdf",
+      body: pdf,
+      statusBody: Uint8Array.from([
+        ...new TextEncoder().encode(
+          '{"downloaded":false,"isRead":false,"note":"',
+        ),
+        0xff,
+        ...new TextEncoder().encode('"}'),
+      ]),
+      blocked: true,
+    },
+    {
+      name: "reject-transient-login-in-another-tab",
+      fileName: "notice.pdf",
+      body: pdf,
+      transientSessionDuringFile: true,
+      blocked: true,
+    },
+    {
+      name: "reject-storage-session-switch",
+      fileName: "notice.pdf",
+      body: pdf,
+      changeStorageSessionDuringFile: true,
+      blocked: true,
+    },
     {
       name: "reject-traversal-zip",
       fileName: "paths.zip",
@@ -603,6 +672,11 @@ async function main() {
             statusReached.resolve();
             await statusGate.promise;
           }
+          if (selected.statusBody)
+            return route.fulfill({
+              contentType: "application/json",
+              body: Buffer.from(selected.statusBody),
+            });
           return route.fulfill({
             json: selected.statusReplies?.[statusCalls - 1] ?? {
               downloaded: downloaded.has(task.taskId),
@@ -643,6 +717,39 @@ async function main() {
                 "eyJvdGhlcg.eyJvdGhlcg.c2lnbmF0dXJl",
               ),
             );
+          if (selected.changeStorageSessionDuringFile)
+            await portal.evaluate(() =>
+              localStorage.setItem("session-id", "other-login"),
+            );
+          if (selected.transientSessionDuringFile) {
+            await portal.evaluate(() => {
+              document.body.dataset.sessionObserved = "false";
+              window.addEventListener(
+                "storage",
+                () => {
+                  document.body.dataset.sessionObserved = "true";
+                },
+                { once: true },
+              );
+            });
+            const otherTab = await portal.context().newPage();
+            try {
+              await otherTab.goto(origin + "/member/tasks");
+              await otherTab.evaluate(() => {
+                const original = localStorage.getItem("aztax-jwt")!;
+                localStorage.setItem(
+                  "aztax-jwt",
+                  "eyJvdGhlcg.eyJvdGhlcg.c2lnbmF0dXJl",
+                );
+                localStorage.setItem("aztax-jwt", original);
+              });
+              await portal.waitForFunction(
+                () => document.body.dataset.sessionObserved === "true",
+              );
+            } finally {
+              await otherTab.close();
+            }
+          }
           downloaded.add(task.taskId);
           return route.fulfill({
             status: selected.status ?? 200,
@@ -684,6 +791,7 @@ async function main() {
     const preparePortal = () =>
       portal.evaluate(() => {
         localStorage.setItem("aztax-jwt", "eyJ0ZXN0.eyJ0ZXN0.c2lnbmF0dXJl");
+        localStorage.setItem("session-id", "native-fixture-login");
       });
     await preparePortal();
     const targetTabId = await worker.evaluate(

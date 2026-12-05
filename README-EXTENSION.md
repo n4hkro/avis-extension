@@ -1,4 +1,4 @@
-# AVIS/KARG Browser Extension 2.2.3
+# AVIS/KARG Browser Extension 2.2.4
 
 Hazır paketlər və quraşdırma: [releases/](releases/README.md). Mənbədən build üçün:
 
@@ -21,6 +21,8 @@ Chrome-da `chrome://extensions` səhifəsində Developer mode aktiv edib `.outpu
 - Hər fayl saxlanmazdan, növbəti fayl sorğusundan və oxunmadan əvvəl qoşmalar yenidən yoxlanır. Siyahı, fayl versiyası, adlar və ya məxfilik dəyişibsə emal dayanır. Hesab/sessiya dəyişməsi və logout da emalı dayandırır; adi token yenilənməsi dəstəklənir.
 - Metadata-dakı bütün fayl adları, HTTP `Content-Disposition` və MIME tipi format yoxlamasına daxildir. Natamam JSON, uyğunsuz `Content-Length` və ORDER-in ziddiyyətli oxunma bayraqları rədd edilir.
 - Status sorğuları keşdən istifadə etmir. HTTP 200 ilə gələn biznes xətası, HTML və pozulmuş JSON uğurlu əməliyyat sayılmır.
+- HTTP `filename` və `filename*` adları birlikdə yoxlanır; UTF-8/ISO-8859-1, dil etiketi və dırnaq daxilində ayırıcılar dəstəklənir. Təkrarlanan və yanlış kodlanmış HTTP adları, pozulmuş UTF-8 JSON və `.`/`..` task/sənəd identifikatorları rədd edilir.
+- Başqa tabda giriş dəyişib geri qaytarılsa da həmin emal dayanır. Mövcud `session-id` ayrıca izlənir; sessiya xətasından sonra GET təkrarı yoxdur.
 - Endirməni extension-un native `downloads` API-si başladır; səhifənin süni link kliklərinə ehtiyac yoxdur. Brauzerdə tamamlanma təsdiqlənməlidir. Ləğv edilmiş, bloklanmış və ya təsdiqlənməmiş endirmə oxunma əməliyyatına səbəb olmur.
 - Portal JSON cavabları 32 MiB-ə qədər qəbul edilir. Natamam endirmə xətasında faylın adı və konkret səbəb, ölçü xətasında endpoint və hədd göstərilir.
 - Boş qoşma siyahısı, zəruri status xətası və server təsdiqinin olmaması ayrıca xəta kimi göstərilir.
@@ -33,6 +35,8 @@ Firefox build: `npm run build:firefox`. Tam yoxlama: `npm run verify`.
 Ətraflı quraşdırma, testlər və məhdudiyyətlər [README.md](README.md), bütün 29 audit düzəlişi [AUDIT-FIXES.md](AUDIT-FIXES.md) daxilindədir. Orijinal README dəyişməz olaraq `tests/fixtures/upstream/README-EXTENSION.md` daxilində saxlanılır.
 
 2.2.0–2.2.2 üçün arxiv sübutları və kod xəritəsi [AVIS-CAPTURE-ANALYSIS.md](AVIS-CAPTURE-ANALYSIS.md), 2.2.3 üçün təkrar təhlil və düzəlişlər [AVIS-CAPTURE-REVALIDATION.md](AVIS-CAPTURE-REVALIDATION.md) daxilindədir.
+
+2.2.4 üzrə dərin təhlil və əlavə düzəlişlər [AVIS-CAPTURE-DEEP-REVIEW.md](AVIS-CAPTURE-DEEP-REVIEW.md) daxilindədir.
 
 Sonrakı 25 tapıntı üzrə 2.1.1 düzəlişləri [AUDIT-FIXES-CURRENT.md](AUDIT-FIXES-CURRENT.md) daxilindədir.
 

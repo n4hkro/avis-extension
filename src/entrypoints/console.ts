@@ -15,6 +15,7 @@ export default defineUnlistedScript(() => {
     const launched = new Promise<Engine.EngineLaunchResult>((resolve) => {
       acknowledge = resolve;
     });
+    let detachSessionObserver = () => {};
     window.__AVIS_EXTENSION_COMPLETION__ = (async () => {
       "use strict";
 
@@ -165,6 +166,20 @@ export default defineUnlistedScript(() => {
 
       let boundSession: string | undefined;
       let checkedToken: string | undefined;
+      let sessionError: Error | undefined;
+      const initialStorageSession = localStorage.getItem("session-id");
+
+      function sessionChanged(message: string): Error {
+        sessionError ??= new Error(message);
+        sessionError.name = "AvisSessionChangedError";
+        return sessionError;
+      }
+
+      function extractSessionToken(value: string | null): string | undefined {
+        return value?.match(
+          /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/,
+        )?.[0];
+      }
 
       function sessionIdentity(token: string): string {
         try {
@@ -200,25 +215,29 @@ export default defineUnlistedScript(() => {
       }
 
       function sessionToken(): string {
-        const token = localStorage
-          .getItem("aztax-jwt")
-          ?.match(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/)?.[0];
-        if (!token) {
-          const error = new Error(
-            "JWT tapılmadı. AVİS portalına yenidən daxil olun.",
+        if (sessionError) throw sessionError;
+        // S02272 Storage binds refreshes to session-id as well as the JWT.
+        // Older portal states without that key still use JWT continuity.
+        if (
+          initialStorageSession !== null &&
+          localStorage.getItem("session-id") !== initialStorageSession
+        )
+          throw sessionChanged(
+            "AVİS istifadəçisi və ya sessiyası dəyişdi; emalı yenidən başladın.",
           );
-          if (boundSession !== undefined)
-            error.name = "AvisSessionChangedError";
-          throw error;
+        const token = extractSessionToken(localStorage.getItem("aztax-jwt"));
+        if (!token) {
+          const message = "JWT tapılmadı. AVİS portalına yenidən daxil olun.";
+          throw boundSession === undefined
+            ? new Error(message)
+            : sessionChanged(message);
         }
         if (token !== checkedToken) {
           const identity = sessionIdentity(token);
           if (boundSession !== undefined && identity !== boundSession) {
-            const error = new Error(
+            throw sessionChanged(
               "AVİS istifadəçisi və ya sessiyası dəyişdi; emalı yenidən başladın.",
             );
-            error.name = "AvisSessionChangedError";
-            throw error;
           }
           boundSession = identity;
           checkedToken = token;
@@ -226,6 +245,27 @@ export default defineUnlistedScript(() => {
         return token;
       }
       sessionToken();
+
+      const observeSession = (event: StorageEvent) => {
+        if (event.storageArea !== localStorage) return;
+        // Another tab can change the login and restore it before our next
+        // request. Use the event's value and permanently invalidate this run.
+        const incoming = extractSessionToken(event.newValue);
+        if (
+          event.key === null ||
+          (event.key === "aztax-jwt" &&
+            (!incoming || sessionIdentity(incoming) !== boundSession)) ||
+          (event.key === "session-id" &&
+            initialStorageSession !== null &&
+            event.newValue !== initialStorageSession)
+        )
+          sessionChanged(
+            "AVİS istifadəçisi və ya sessiyası dəyişdi; emalı yenidən başladın.",
+          );
+      };
+      window.addEventListener("storage", observeSession);
+      detachSessionObserver = () =>
+        window.removeEventListener("storage", observeSession);
 
       // ------------------------------------------------------------
       // 2. REQUEST IDS
@@ -403,9 +443,16 @@ export default defineUnlistedScript(() => {
         response: Response,
         label: string,
       ): Promise<string> {
-        return new TextDecoder().decode(
-          await readResponse(response, CONFIG.MAX_JSON_SIZE_BYTES, label),
+        const bytes = await readResponse(
+          response,
+          CONFIG.MAX_JSON_SIZE_BYTES,
+          label,
         );
+        try {
+          return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        } catch {
+          return fail(label + ": JSON cavabının UTF-8 baytları düzgün deyil.");
+        }
       }
 
       async function apiGet(
@@ -447,6 +494,8 @@ export default defineUnlistedScript(() => {
             return response;
           } catch (error) {
             lastError = error;
+            if ((error as Error).name === "AvisSessionChangedError")
+              throw error;
             throwIfStopped();
             if (attempt >= CONFIG.REQUEST_RETRIES) throw error;
             await delay(900 * (attempt + 1));
@@ -613,11 +662,12 @@ export default defineUnlistedScript(() => {
         return (
           parts.length === 4 &&
           /^[A-Za-z][A-Za-z0-9_-]*$/.test(parts[0]!) &&
+          parts.slice(1, 3).every(isPortalId) &&
           parts.every(
             (part) =>
               part.trim() === part &&
               part.length > 0 &&
-              !/[\u0000-\u001F]/.test(part),
+              !/[\u0000-\u001F\u007F]/.test(part),
           )
         );
       }
@@ -2256,20 +2306,66 @@ export default defineUnlistedScript(() => {
       // 10. FILE NAMES AND DOWNLOAD
       // ------------------------------------------------------------
 
-      function getDispositionFileName(header: string | null) {
-        if (!header) return null;
-        const extended = header.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
-        if (extended) {
-          try {
-            return decodeURIComponent(
-              extended[1]!.trim().replace(/^"|"$/g, ""),
-            );
-          } catch {
-            /* fall through */
+      function getDispositionFileNames(header: string | null): {
+        preferred: string | null;
+        names: string[];
+      } {
+        const names = new Map<string, string>();
+        let remaining = header?.slice(header.indexOf(";") + 1) ?? "";
+        if (!header?.includes(";")) remaining = "";
+        while (remaining.trim()) {
+          const parameter = /^\s*([!#$%&'*+.^_`|~0-9A-Za-z-]+)\s*=\s*/.exec(
+            remaining,
+          );
+          if (!parameter) fail("Content-Disposition parametri düzgün deyil.");
+          const key = parameter[1]!.toLowerCase();
+          remaining = remaining.slice(parameter[0].length);
+          let value: string;
+          if (remaining.startsWith('"')) {
+            const quoted = /^"((?:[^"\\]|\\.)*)"\s*(?:;|$)/.exec(remaining);
+            if (!quoted)
+              fail("Content-Disposition dırnaq işarələri düzgün deyil.");
+            value = quoted[1]!.replace(/\\(.)/g, "$1");
+            remaining = remaining.slice(quoted[0].length);
+          } else {
+            const end = remaining.indexOf(";");
+            value = (end < 0 ? remaining : remaining.slice(0, end)).trim();
+            remaining = end < 0 ? "" : remaining.slice(end + 1);
           }
+          if (key !== "filename" && key !== "filename*") continue;
+          if (names.has(key)) fail("Content-Disposition fayl adı təkrarlanır.");
+          if (key === "filename*") {
+            const extended = /^([^']+)'[A-Za-z0-9-]*'(.*)$/.exec(value);
+            if (!extended)
+              fail("Content-Disposition kodlanmış fayl adı düzgün deyil.");
+            const charset = extended[1]!.toLowerCase();
+            const encoded = extended[2]!;
+            // Decode bytes strictly. An undecodable stronger name must never
+            // disappear behind a generic fallback filename.
+            if (!/^(?:[!#$&+.^_`|~0-9A-Za-z-]|%[0-9A-Fa-f]{2})*$/.test(encoded))
+              fail("Content-Disposition fayl adının kodlanması düzgün deyil.");
+            try {
+              if (charset === "utf-8") value = decodeURIComponent(encoded);
+              else if (charset === "iso-8859-1")
+                value = encoded.replace(
+                  /%([0-9a-f]{2})/gi,
+                  (_match, byte: string) =>
+                    String.fromCharCode(Number.parseInt(byte, 16)),
+                );
+              else
+                fail("Content-Disposition fayl adının charset-i dəstəklənmir.");
+            } catch {
+              fail("Content-Disposition fayl adının baytları düzgün deyil.");
+            }
+          }
+          if (!value.trim() || /[\u0000-\u001F\u007F]/.test(value))
+            fail("Content-Disposition fayl adı düzgün deyil.");
+          names.set(key, value);
         }
-        const normal = header.match(/filename\s*=\s*(?:"([^"]+)"|([^;]+))/i);
-        return normal ? (normal[1] || normal[2])!.trim() : null;
+        return {
+          preferred: names.get("filename*") ?? names.get("filename") ?? null,
+          names: [...names.values()],
+        };
       }
 
       function sanitizeFileName(value: unknown) {
@@ -2704,7 +2800,12 @@ export default defineUnlistedScript(() => {
 
       function isPortalId(value: unknown): value is Engine.PortalId {
         return (
-          (typeof value === "string" && value.trim().length > 0) ||
+          (typeof value === "string" &&
+            value.trim().length > 0 &&
+            value === value.trim() &&
+            value !== "." &&
+            value !== ".." &&
+            !/[\u0000-\u001F\u007F]/.test(value)) ||
           (typeof value === "number" &&
             Number.isSafeInteger(value) &&
             value >= 0)
@@ -3346,16 +3447,17 @@ export default defineUnlistedScript(() => {
                 fail("Fayl ölçüsü maksimum limitdən böyükdür.");
               }
 
-              const dispositionName = getDispositionFileName(
+              const disposition = getDispositionFileNames(
                 fileResponse.headers.get("content-disposition"),
               );
-              const originalName = file.name || dispositionName || file.fileId;
+              const originalName =
+                file.name || disposition.preferred || file.fileId;
 
               const relatedNames = selected
                 .filter((alias) => String(alias.fileId) === file.fileId)
                 .flatMap((alias) => [alias.name, alias.fileName])
                 .filter((name): name is string => typeof name === "string");
-              if (dispositionName) relatedNames.push(dispositionName);
+              relatedNames.push(...disposition.names);
               const verification = await inspectFile(
                 blob,
                 originalName,
@@ -4152,18 +4254,20 @@ export default defineUnlistedScript(() => {
       };
       window.__AVIS_EXTENSION_RUNNING__ = false;
       window.__AVIS_EXTENSION_STOP__ = false;
-    })().catch((error) => {
-      const message = String((error as Error)?.message || error);
-      acknowledge({ started: false, error: message });
-      window.__AVIS_EXTENSION_RUNNING__ = false;
-      window.__AVIS_EXTENSION_STOP__ = false;
-      window.__AVIS_EXTENSION_STATE__ = {
-        running: false,
-        failedAt: new Date().toISOString(),
-        error: message,
-      };
-      console.error("[AVIS EXTENSION] Emal xətası:", error);
-    });
+    })()
+      .catch((error) => {
+        const message = String((error as Error)?.message || error);
+        acknowledge({ started: false, error: message });
+        window.__AVIS_EXTENSION_RUNNING__ = false;
+        window.__AVIS_EXTENSION_STOP__ = false;
+        window.__AVIS_EXTENSION_STATE__ = {
+          running: false,
+          failedAt: new Date().toISOString(),
+          error: message,
+        };
+        console.error("[AVIS EXTENSION] Emal xətası:", error);
+      })
+      .finally(() => detachSessionObserver());
     return launched;
   };
 });

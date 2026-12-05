@@ -1,6 +1,8 @@
-# AVIS/KARG Attachment Assistant 2.2.3
+# AVIS/KARG Attachment Assistant 2.2.4
 
 AVIS tapşırıqlar səhifəsində görünən qoşmaları yoxlayan, brauzerdə endirilməsini təsdiqləyən və dəstəklənən növlər üçün serverdə oxunma statusunu idarə edən TypeScript extension.
+
+**2.2.4** HTTP `filename` və `filename*` adlarını birlikdə yoxlayır; dil etiketi, dırnaq daxilində nöqtəli vergül və qaçırılmış dırnaqları düzgün oxuyur. Yanlış kodlanmış/təkrarlanan HTTP adları və pozulmuş UTF-8 JSON rədd edilir. Başqa tabda qısa müddətə dəyişib geri qaytarılan giriş də emalı dayandırır; mövcud `session-id` ayrıca izlənir və sessiya xətasından sonra GET təkrarlanmır. URL yolunu dəyişdirən `.`/`..` task/sənəd identifikatorları qəbul edilmir. Mənbə və sınaq xəritəsi: [AVIS-CAPTURE-DEEP-REVIEW.md](AVIS-CAPTURE-DEEP-REVIEW.md).
 
 **2.2.3** cədvəlin cari DOM/React açarını seçir, köhnə fiber və uşaq element açarlarının əlavə tapşırıq yaratmasının qarşısını alır. Ayrı modullardakı eyni tapşırıq nömrələri ayrıca işlənir; ziddiyyətli sətir kimlikləri emalı başlamadan dayandırır. Bütün HTTP cavablarında `Content-Length` yoxlanır, natamam əməliyyat cavabları və portal mənbələrindəki əlavə biznes xəta sahələri rədd edilir. Sessiya cavab gövdəsi oxunduqdan sonra da yoxlanır. Sübut və yoxlama xəritəsi: [AVIS-CAPTURE-REVALIDATION.md](AVIS-CAPTURE-REVALIDATION.md).
 
@@ -57,15 +59,19 @@ Firefox üçün `npm run build:firefox` işlədin. Çıxış `.output/firefox-mv
 - ExamineDoc və OutDocExamine üçün aktual `examine=true`, IntDocExamine üçün `read=true` tələb olunur. Bütün qoşmaların brauzerdə endirilməsi və serverdə `downloaded=true` təsdiqindən sonra hər növ öz `markAsRead` endpoint-inə `{comment:""}` göndərir və həmin növün statusunda `isRead=true` gözləyir. OutDocExamine-in `isDownloaded` sahəsi normallaşdırılır.
 - Status cavabında verilən task növü/nömrəsi və sənəd nömrəsi seçilmiş sətirlə uyğun gəlməlidir. File Storage sorğusunda yalnız `fileId` istifadə edilir; qoşma qeydinin ayrıca `id` sahəsi onu əvəz etmir.
 - Hər fayl saxlanmazdan, növbəti fayl sorğusundan və oxunma əməliyyatından, ORDER üçün həm də `downloaded` PUT-undan əvvəl qoşma siyahısı yenidən alınır. Fayl əlavə/silinibsə və ya `fileId`, hash, `name`/`fileName`, əsas qoşma və məxfilik məlumatı dəyişibsə `ATTACHMENTS_CHANGED` ilə dayanır. Siyahının yoxlanması uğursuz olsa da növbə davam etmir. Sıra dəyişikliyi və eyni sətrin təkrarı qəbul edilir. `fileHash` yalnız versiyaları tutuşdurmaq üçündür; alqoritmi təxmin edilmir.
-- Sorğular `no-store` ilə göndərilir və redirect qəbul etmir. Eyni istifadəçi/sessiya üçün token yenilənməsi işləyir; istifadəçi dəyişməsi, yeni giriş və logout zamanı növbəti əməliyyat bloklanır. Tokenlər və sessiya dəyərləri hesabata yazılmır.
+- Sorğular `no-store` ilə göndərilir və redirect qəbul etmir. Eyni istifadəçi/sessiya üçün token yenilənməsi işləyir; istifadəçi dəyişməsi, yeni giriş və logout zamanı növbəti əməliyyat bloklanır. Mövcud `session-id` başlanğıc dəyərinə bağlanır; başqa tabın giriş/sessiya/clear storage hadisəsi token sonradan geri qaytarılsa da həmin run-u dayandırır. Sessiya xətası alan GET təkrarlanmır. Tokenlər və sessiya dəyərləri hesabata yazılmır.
 
 ## Fayl yoxlamalarının sərhədləri
 
 Portal JSON cavabları ayrıca 32 MiB həddi ilə oxunur; bu hədd həm `Content-Length`, həm də faktiki stream üzrə yoxlanılır. İmza XML-i üçün 2 MiB həddi ayrıca qüvvədədir.
 
+JSON gövdələri UTF-8 üzrə sərt decode olunur: pozulmuş baytlar əvəzedici simvolla dəyişdirilmir, cavab rədd edilir. Bu qayda status, actions, qoşma siyahısı və mutation cavablarının hamısına aiddir.
+
 Status, action və qoşma JSON-ları üçün bütöv HTTP 200 tələb olunur; `Content-Range` rədd edilir. HTTP sıxılmamış faylda verilmiş `Content-Length` faktiki bayt sayı ilə uyğun gəlməlidir. Gzip/Brotli ilə gələn cavabda sıxılmış uzunluq açılmış baytlarla müqayisə edilmir; faktiki açılmış stream həddi qüvvədədir. ORDER `familiarized` və `isRead` birlikdə verilirsə, onların ziddiyyətli olması təsdiq sayılmır.
 
 Format yoxlaması eyni `fileId` üçün bütün metadata `name`/`fileName` dəyərlərini, HTTP `Content-Disposition` adını və MIME tipini nəzərə alır. `.bin` adı digər mənbədəki PDF və ya imzalı konteyner tələbini aradan qaldırmır. Format hint-i yoxdursa, PDF baytları da tanınır.
+
+`Content-Disposition` daxilində həm adi `filename`, həm də genişləndirilmiş `filename*` format yoxlamasına daxildir. Metadata adı olmadıqda saxlanacaq ad üçün `filename*` əsasdır. UTF-8 və ISO-8859-1 kodlanması, dil etiketi və dırnaq daxilində ayırıcılar dəstəklənir; təkrarlanan filename parametri, yanlış bayt/kodlanma və başqa charset faylı endirmədən dayandırır.
 
 250 MiB fayl limiti `Content-Length` və faktiki oxunan stream üzrə tətbiq edilir. File Storage-dan bütöv HTTP 200 cavabı tələb olunur; 206 və Content-Range cavabları rədd edilir. ZIP üçün sıxılmış və cəmi açılmış məlumat həddi 100 MiB-dir; həddi keçən ZIP unverified kimi buraxılmır. Entry sayı 10000-dən artıq olmamalıdır. CRC32, local/central header, data descriptor, entry disk və overlap sahələri yoxlanılır. UTF-8 flag-i, CP437 və CRC ilə uyğun Unicode Path extra field-i nəzərə alınır.
 

@@ -1,12 +1,14 @@
-# Hazır extension paketləri — 2.2.3
+# Hazır extension paketləri — 2.2.4
 
-- [Chrome MV3](avis-assistant-2.2.3-chrome-mv3.zip)
-- [Firefox MV2](avis-assistant-2.2.3-firefox-mv2.zip)
+- [Chrome MV3](avis-assistant-2.2.4-chrome-mv3.zip)
+- [Firefox MV2](avis-assistant-2.2.4-firefox-mv2.zip)
 - [SHA-256 fayl cəmləri](SHA256SUMS.txt)
 
 Chrome ZIP-ini endirib ayrıca qovluğa çıxarın. `chrome://extensions` səhifəsində **Developer mode** aktiv edin, **Load unpacked** düyməsinə basın və çıxardığınız `manifest.json` faylının yerləşdiyi qovluğu seçin. AVIS-in tapşırıqlar səhifəsini açıb extension ikonuna basın.
 
-Mövcud quraşdırmanı yeniləmək üçün yeni ZIP-in məzmununu əvvəl yüklədiyiniz extension qovluğuna köçürün, `chrome://extensions` səhifəsində həmin extension üçün **Reload** edin və AVIS tabını yeniləyin. Mənbədən `.output/chrome-mv3` qovluğunu yükləmisinizsə, yenilənmiş build artıq həmin qovluqdadır; **Reload** və AVIS səhifəsinin yenilənməsi kifayətdir. Kartda versiyanın **2.2.3** olduğunu yoxlayın.
+Mövcud quraşdırmanı yeniləmək üçün yeni ZIP-in məzmununu əvvəl yüklədiyiniz extension qovluğuna köçürün, `chrome://extensions` səhifəsində həmin extension üçün **Reload** edin və AVIS tabını yeniləyin. Mənbədən `.output/chrome-mv3` qovluğunu yükləmisinizsə, yenilənmiş build artıq həmin qovluqdadır; **Reload** və AVIS səhifəsinin yenilənməsi kifayətdir. Kartda versiyanın **2.2.4** olduğunu yoxlayın.
+
+2.2.4 HTTP `filename` və `filename*` adlarını birlikdə yoxlayır; dil etiketi və dırnaq daxilində simvollar düzgün oxunur. Təkrarlanan/yanlış kodlanmış HTTP adları, pozulmuş UTF-8 JSON və `.`/`..` identifikatorları rədd edilir. Başqa tabda giriş dəyişib geri qaytarılsa da həmin run dayanır; mövcud `session-id` ayrıca izlənir və sessiya xətasından sonra GET təkrarlanmır. Mənbə və yoxlama xəritəsi [dərin təhlildə](../AVIS-CAPTURE-DEEP-REVIEW.md) saxlanılır.
 
 2.2.3 cədvəlin cari DOM/React açarını seçir; köhnə fiber/uşaq açarları əlavə tapşırıq yaratmır. Ayrı modullarda eyni task ID ayrıca işlənir, ziddiyyətli kimliklər başlanğıcda rədd edilir. Bütün HTTP body-lərində Content-Length yoxlanır, natamam mutation cavabları və əlavə biznes xəta sahələri uğurlu sayılmır. Sessiya cavab gövdəsindən sonra da yoxlanır. Təhlil və ilkin mənbələr [AVIS-CAPTURE-REVALIDATION.md](../AVIS-CAPTURE-REVALIDATION.md) daxilindədir.
 
@@ -18,8 +20,8 @@ Mövcud quraşdırmanı yeniləmək üçün yeni ZIP-in məzmununu əvvəl yükl
 
 Paketlər yoxlanmış production build-lərdən hazırlanıb; testlərə aid host icazəsi daxil deyil. Chrome MV3 və Firefox MV2 build-ləri keçib. Native brauzer sınaqları Chromium-da aparılıb; Firefox paketi mağaza imzası daşımır.
 
-Buraxılışın yoxlamaları: **580 test / 21 test faylı**, TypeScript və Biome, əsas Chromium sınağı və **50 əlavə ssenari** keçib. 39 lokal arxiv sınağı beş BDOC-u, 14 tam File Storage cavabını və 20 status snapshot-ını yoxlayır. Status və manifestlər faktiki body baytları və HTTP başlıqları ilə replay edilir. On doqquz statusda uyğun qoşma siyahısı və real fayllarla replay var; çatışmayan INTERNAL siyahısı başqa sənəddən əvəz edilmir. Sonrakı server təsdiqləri test modelidir. Native sınaqlarda endirilmiş faylların diskdəki məzmunu da yoxlanılıb. Canlı AVIS hesabı istifadə edilməyib. Firefox üçün build və Promise API modeli yoxlanılıb; native Firefox brauzer sınağı aparılmayıb.
+Buraxılışın yoxlamaları: **608 test / 22 test faylı**, TypeScript və Biome, əsas Chromium sınağı və **57 əlavə ssenari** keçib. 39 lokal arxiv sınağı beş BDOC-u, 14 tam File Storage cavabını və 20 status snapshot-ını yoxlayır. Status və manifestlər faktiki body baytları və HTTP başlıqları ilə replay edilir. On doqquz statusda uyğun qoşma siyahısı və real fayllarla replay var; çatışmayan INTERNAL siyahısı başqa sənəddən əvəz edilmir. Sonrakı server təsdiqləri test modelidir. Native sınaqlarda endirilmiş faylların diskdəki məzmunu və iki tab arasında actual storage hadisəsi yoxlanılıb. Canlı AVIS hesabı istifadə edilməyib. Firefox üçün build və Promise API modeli yoxlanılıb; native Firefox brauzer sınağı aparılmayıb.
 
-Hər ZIP-dəki 12 fayl yoxlanmış build ilə bayt-bayt tutuşdurulub. Arxiv materialları və tokenlər paketlərə daxil deyil. SHA-256 cəmləri yuxarıdakı faylda, yoxlama qeydi `test-results/capture-2.2.3-release-validation.json` daxilindədir.
+Hər ZIP-dəki 12 fayl yoxlanmış build ilə bayt-bayt tutuşdurulub. Arxiv materialları və tokenlər paketlərə daxil deyil. SHA-256 cəmləri yuxarıdakı faylda, yoxlama qeydi `test-results/avis-2.2.4-release-validation.json` daxilindədir.
 
-Ətraflı istifadə qaydaları və cari hədlər [README-də](../README.md), dəyişikliklərin sübut xəritəsi [capture hesabatında](../AVIS-CAPTURE-ANALYSIS.md) və [təkrar təhlildə](../AVIS-CAPTURE-REVALIDATION.md), əvvəlki auditin nəticələri [yekun audit hesabatında](../DEEP-AUDIT-2026-12-04.md) saxlanılır. Köhnə 2.1.1–2.2.2 paketləri tarixi arxiv kimi bu qovluqda qalır.
+Ətraflı istifadə qaydaları və cari hədlər [README-də](../README.md), dəyişikliklərin sübut xəritəsi [capture hesabatında](../AVIS-CAPTURE-ANALYSIS.md), [təkrar təhlildə](../AVIS-CAPTURE-REVALIDATION.md) və [2.2.4 dərin təhlildə](../AVIS-CAPTURE-DEEP-REVIEW.md), əvvəlki auditin nəticələri [yekun audit hesabatında](../DEEP-AUDIT-2026-12-04.md) saxlanılır. Köhnə 2.1.1–2.2.3 paketləri tarixi arxiv kimi bu qovluqda qalır.

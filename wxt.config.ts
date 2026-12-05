@@ -6,7 +6,7 @@ export default defineConfig({
   modules: ["@wxt-dev/module-react"],
   manifest: ({ browser }) => ({
     name: "AVIS/KARG Attachment Assistant",
-    version: "2.2.3",
+    version: "2.2.4",
     description:
       "AVIS/KARG tapşırıqlarında qoşmaları yoxlamaq və oxunma statusunu təsdiqlənən qaydada idarə etmək üçün panel.",
     permissions: ["activeTab", "scripting", "storage", "downloads"],

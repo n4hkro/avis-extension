@@ -20,11 +20,12 @@ export default defineUnlistedScript(() => {
       return (
         parts.length === 4 &&
         /^[A-Za-z][A-Za-z0-9_-]*$/.test(parts[0]!) &&
+        parts.slice(1, 3).every((part) => part !== "." && part !== "..") &&
         parts.every(
           (part) =>
             part.trim() === part &&
             part.length > 0 &&
-            !/[\u0000-\u001F]/.test(part),
+            !/[\u0000-\u001F\u007F]/.test(part),
         )
       );
     }

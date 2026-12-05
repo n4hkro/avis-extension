@@ -25,6 +25,7 @@ interface Task {
   title: string;
   hidden?: boolean;
   reactOnly?: boolean;
+  staleReact?: "props" | "fiber" | "child";
 }
 interface Scenario {
   name: string;
@@ -43,7 +44,12 @@ interface Scenario {
   expectedMutationsOnFailure?: number;
   refreshedAttachments?: unknown[];
   refreshAfterAttachmentCall?: number;
-  mutationResponse?: { body: string; contentType: string };
+  mutationResponse?: {
+    body: string;
+    contentType: string;
+    status?: number;
+    headers?: Record<string, string>;
+  };
   changeSessionDuringFile?: boolean;
   navigateDuringFile?: boolean;
 }
@@ -261,6 +267,22 @@ async function main() {
       expectedTask: "task-1",
       expectedType: "PDF",
     },
+    ...(["props", "fiber", "child"] as const).map((staleReact) => ({
+      name: "current-dom-row-with-stale-react-" + staleReact,
+      fileName: "notice.pdf",
+      body: pdf,
+      tasks: [{ ...first, staleReact }],
+      expectedTask: "task-1",
+      expectedType: "PDF",
+    })),
+    {
+      name: "current-react-row-with-stale-child",
+      fileName: "notice.pdf",
+      body: pdf,
+      tasks: [{ ...first, reactOnly: true, staleReact: "child" }],
+      expectedTask: "task-1",
+      expectedType: "PDF",
+    },
     {
       name: "reject-long-unsigned-bdoc",
       fileName: "n".repeat(246) + ".bdoc",
@@ -463,6 +485,44 @@ async function main() {
       fileName: "notice.pdf",
       body: pdf,
       mutationResponse: { body: "{broken", contentType: "application/json" },
+      blocked: true,
+      expectedDownloadsOnFailure: 1,
+      expectedMutationsOnFailure: 1,
+    },
+    {
+      name: "mutation-with-partial-http-206",
+      fileName: "notice.pdf",
+      body: pdf,
+      mutationResponse: {
+        status: 206,
+        body: "{}",
+        contentType: "application/json",
+      },
+      blocked: true,
+      expectedDownloadsOnFailure: 1,
+      expectedMutationsOnFailure: 1,
+    },
+    {
+      name: "mutation-with-content-range",
+      fileName: "notice.pdf",
+      body: pdf,
+      mutationResponse: {
+        body: "{}",
+        contentType: "application/json",
+        headers: { "content-range": "bytes 0-1/100" },
+      },
+      blocked: true,
+      expectedDownloadsOnFailure: 1,
+      expectedMutationsOnFailure: 1,
+    },
+    {
+      name: "mutation-with-source-defined-application-error",
+      fileName: "notice.pdf",
+      body: pdf,
+      mutationResponse: {
+        body: '{"applicationErrorCode":"DOCUMENT_LOOK_PERMISSION"}',
+        contentType: "application/json",
+      },
       blocked: true,
       expectedDownloadsOnFailure: 1,
       expectedMutationsOnFailure: 1,
@@ -700,6 +760,19 @@ async function main() {
           const cell = document.createElement("td");
           cell.setAttribute("data-testid", "name-" + task.taskId);
           cell.textContent = task.title;
+          const stale = "ExamineDoc#old-document#old-task#NEW";
+          if (task.staleReact === "props")
+            Object.assign(row, { __reactProps$old: { rowKey: stale } });
+          if (task.staleReact === "fiber")
+            Object.assign(row, {
+              __reactFiber$old: { memoizedProps: { recordKey: stale } },
+            });
+          if (task.staleReact === "child") {
+            const child = document.createElement("span");
+            child.setAttribute("data-testid", "row-stale-child");
+            Object.assign(child, { __reactProps$old: { recordKey: stale } });
+            cell.appendChild(child);
+          }
           row.appendChild(cell);
           tbody.appendChild(row);
         }

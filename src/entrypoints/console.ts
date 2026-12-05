@@ -361,8 +361,24 @@ export default defineUnlistedScript(() => {
         limit: number,
         label = "HTTP cavabı",
       ): Promise<Engine.ByteArray> {
-        const length = Number(response.headers.get("content-length"));
-        if (Number.isFinite(length) && length > limit) {
+        const declaredLength = response.headers.get("content-length");
+        const length = declaredLength === null ? null : Number(declaredLength);
+        if (
+          declaredLength !== null &&
+          (!/^\d+$/.test(declaredLength.trim()) ||
+            !Number.isSafeInteger(length))
+        ) {
+          void response.body?.cancel().catch(() => {});
+          fail(label + ": Content-Length düzgün deyil.");
+        }
+        const encoding = response.headers
+          .get("content-encoding")
+          ?.trim()
+          .toLowerCase();
+        // Fetch returns decoded bytes; a compressed length describes the wire
+        // representation. Apply the body budget to the decoded stream itself.
+        const comparableLength = !encoding || encoding === "identity";
+        if (comparableLength && length !== null && length > limit) {
           void response.body?.cancel().catch(() => {});
           fail(
             label +
@@ -371,9 +387,16 @@ export default defineUnlistedScript(() => {
               " MiB).",
           );
         }
-        return response.body
-          ? readLimitedStream(response.body, limit, label)
+        const bytes = response.body
+          ? await readLimitedStream(response.body, limit, label)
           : new Uint8Array();
+        if (comparableLength && length !== null && length !== bytes.byteLength)
+          fail(
+            label +
+              ": Content-Length faktiki cavab ölçüsü ilə uyğun gəlmir; natamam cavab qəbul edilmədi.",
+          );
+        sessionToken();
+        return bytes;
       }
 
       async function responseText(
@@ -443,10 +466,7 @@ export default defineUnlistedScript(() => {
         }
 
         const contentType = response.headers.get("content-type") || "";
-        if (
-          !contentType.includes("application/json") &&
-          !contentType.includes("+json")
-        ) {
+        if (!isJsonContentType(contentType)) {
           void response.body?.cancel().catch(() => {});
           fail(
             `${label} [${path}]: JSON əvəzinə ${contentType || "naməlum content-type"} alındı.`,
@@ -461,11 +481,23 @@ export default defineUnlistedScript(() => {
         return data as T;
       }
 
+      function isJsonContentType(value: string): boolean {
+        return /^application\/(?:json|[a-z0-9!#$&^_.+-]+\+json)$/i.test(
+          value.split(";", 1)[0]!.trim(),
+        );
+      }
+
       function hasApiError(data: unknown): boolean {
         if (!data || typeof data !== "object" || Array.isArray(data))
           return false;
         const result = data as Record<string, unknown>;
-        return ["error", "errors", "validationException"].some((key) => {
+        return [
+          "error",
+          "errors",
+          "applicationErrorCode",
+          "validationException",
+          "validationExceptions",
+        ].some((key) => {
           const value = result[key];
           if (Array.isArray(value)) return value.length > 0;
           if (value && typeof value === "object")
@@ -513,6 +545,10 @@ export default defineUnlistedScript(() => {
           void response.body?.cancel().catch(() => {});
           fail(`${label} [${path}]: HTTP ${response.status}`);
         }
+        if (response.status === 206 || response.headers.has("content-range")) {
+          void response.body?.cancel().catch(() => {});
+          fail(`${label} [${path}]: əməliyyatın cavabı natamamdır.`);
+        }
 
         const contentType = response.headers.get("content-type") || "";
         let data: unknown = null;
@@ -521,7 +557,7 @@ export default defineUnlistedScript(() => {
           await responseText(response, `${label} [${path}]`)
         ).trim();
         if (text) {
-          if (!/application\/json|\+json/i.test(contentType))
+          if (!isJsonContentType(contentType))
             fail(
               `${label} [${path}]: əməliyyat JSON əvəzinə naməlum cavab qaytardı.`,
             );
@@ -571,14 +607,28 @@ export default defineUnlistedScript(() => {
       // 4. TASK DISCOVERY: DOM + REACT ROW PROPS
       // ------------------------------------------------------------
 
+      function isTaskKey(key: unknown): key is string {
+        if (typeof key !== "string") return false;
+        const parts = key.split("#");
+        return (
+          parts.length === 4 &&
+          /^[A-Za-z][A-Za-z0-9_-]*$/.test(parts[0]!) &&
+          parts.every(
+            (part) =>
+              part.trim() === part &&
+              part.length > 0 &&
+              !/[\u0000-\u001F]/.test(part),
+          )
+        );
+      }
+
       function parseTaskKey(
         key: unknown,
         row: HTMLElement | null,
         source: string,
       ): Engine.DiscoveredTask | null {
-        if (typeof key !== "string") return null;
+        if (!isTaskKey(key)) return null;
         const parts = key.split("#");
-        if (parts.length < 4) return null;
 
         const [taskType, documentId, taskId, taskStatus] = parts;
         if (!taskType || !documentId || !taskId || !taskStatus) return null;
@@ -613,25 +663,22 @@ export default defineUnlistedScript(() => {
       }
 
       function readReactTaskKeys(element: HTMLElement): string[] {
-        const found: string[] = [];
         const ownKeys = Object.keys(element || {});
+        const fromProps = (props: Engine.ReactRowProps | null | undefined) =>
+          [props?.["data-row-key"], props?.rowKey, props?.recordKey].filter(
+            isTaskKey,
+          );
+        const hostKeys = ownKeys
+          .filter((key) => key.startsWith("__reactProps$"))
+          .flatMap((key) =>
+            fromProps(
+              (element as unknown as Record<string, Engine.ReactRowProps>)[key],
+            ),
+          );
+        if (hostKeys.length) return [...new Set(hostKeys)];
+        const found: string[] = [];
 
         for (const key of ownKeys) {
-          if (key.startsWith("__reactProps$")) {
-            const props = (
-              element as unknown as Record<
-                string,
-                Engine.ReactRowProps | undefined
-              >
-            )[key];
-            if (props?.["data-row-key"]) {
-              found.push(props["data-row-key"] as string);
-            }
-            if (typeof props?.rowKey === "string") found.push(props.rowKey);
-            if (typeof props?.recordKey === "string")
-              found.push(props.recordKey);
-          }
-
           if (key.startsWith("__reactFiber$")) {
             let fiber = (
               element as unknown as Record<
@@ -644,18 +691,50 @@ export default defineUnlistedScript(() => {
               fiber && depth < 6;
               depth++, fiber = fiber.return
             ) {
-              const props = fiber.memoizedProps || fiber.pendingProps;
-              if (!props) continue;
-              if (typeof props["data-row-key"] === "string")
-                found.push(props["data-row-key"] as string);
-              if (typeof props.rowKey === "string") found.push(props.rowKey);
-              if (typeof props.recordKey === "string")
-                found.push(props.recordKey);
+              const keys = fromProps(fiber.memoizedProps || fiber.pendingProps);
+              if (!keys.length) continue;
+              found.push(...keys);
+              // A farther fiber may describe a different row or enclosing table.
+              break;
             }
           }
         }
 
         return [...new Set(found)];
+      }
+
+      function resolveTaskKey(element: HTMLElement): string | null {
+        const ancestors: HTMLElement[] = [];
+        let node: HTMLElement | null = element;
+        for (
+          let depth = 0;
+          node && depth < 5;
+          depth++, node = node.parentElement
+        )
+          ancestors.push(node);
+        // The committed DOM key owns its descendants. React metadata may still
+        // carry the previous row during a table render (S02409/S02871).
+        for (const ancestor of ancestors)
+          if (ancestor.hasAttribute("data-row-key"))
+            return ancestor.getAttribute("data-row-key");
+        const row = ancestors.find((ancestor) =>
+          ancestor.matches("tr,[role='row']"),
+        );
+        const reactAncestors = row
+          ? [row, ...ancestors.filter((ancestor) => ancestor !== row)]
+          : ancestors;
+        for (const ancestor of reactAncestors) {
+          const keys = readReactTaskKeys(ancestor);
+          const identities = new Set(
+            keys.map((key) => key.split("#").slice(0, 3).join("#")),
+          );
+          if (identities.size > 1)
+            fail(
+              "Cədvəl sətirində ziddiyyətli tapşırıq açarları var; AVİS səhifəsini yeniləyib emalı yenidən başladın.",
+            );
+          if (keys.length) return keys[0]!;
+        }
+        return null;
       }
 
       function isVisibleTaskElement(element: HTMLElement): boolean {
@@ -694,38 +773,28 @@ export default defineUnlistedScript(() => {
 
       for (const element of candidateElements) {
         if (!isVisibleTaskElement(element)) continue;
-        const keys = [];
-        const domKey = element.getAttribute?.("data-row-key");
-        if (domKey) keys.push(domKey);
-        keys.push(...readReactTaskKeys(element));
-
-        // React props can be attached to a child or a parent row container.
-        let parent = element.parentElement;
-        for (
-          let depth = 0;
-          parent && depth < 3;
-          depth++, parent = parent.parentElement
-        ) {
-          const parentKey = parent.getAttribute?.("data-row-key");
-          if (parentKey) keys.push(parentKey);
-          keys.push(...readReactTaskKeys(parent));
-        }
-
-        for (const key of keys) {
-          if (seenKeys.has(key)) continue;
-          seenKeys.add(key);
-          const task = parseTaskKey(key, element, "DOM/React row key");
-          if (task) discovered.push(task);
-        }
+        const key = resolveTaskKey(element);
+        if (key === null || seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        const task = parseTaskKey(key, element, "DOM/React row key");
+        if (task) discovered.push(task);
       }
 
       const eligibleTasks = discovered.filter(
         (task) => task.taskType && task.documentId && task.taskId,
       );
 
-      const uniqueTasks = [
-        ...new Map(eligibleTasks.map((task) => [task.taskId, task])).values(),
-      ];
+      const tasksByIdentity = new Map<string, Engine.DiscoveredTask>();
+      for (const task of eligibleTasks) {
+        const identity = task.taskType + "#" + task.taskId;
+        const existing = tasksByIdentity.get(identity);
+        if (existing && existing.documentId !== task.documentId)
+          fail(
+            "Cədvəl sətirləri eyni tapşırıq üçün fərqli sənədlər göstərir; AVİS səhifəsini yeniləyin.",
+          );
+        if (!existing) tasksByIdentity.set(identity, task);
+      }
+      const uniqueTasks = [...tasksByIdentity.values()];
 
       const supportedTasks = uniqueTasks.filter((task) =>
         SUPPORTED_TASK_TYPES.has(task.taskType),
@@ -2456,10 +2525,7 @@ export default defineUnlistedScript(() => {
             !response.headers.has("content-range")
           ) {
             const contentType = response.headers.get("content-type") || "";
-            if (
-              !contentType.includes("application/json") &&
-              !contentType.includes("+json")
-            ) {
+            if (!isJsonContentType(contentType)) {
               void response.body?.cancel().catch(() => {});
               failures.push(path + " — JSON deyil: " + contentType);
               continue;
@@ -3274,23 +3340,6 @@ export default defineUnlistedScript(() => {
                 CONFIG.MAX_FILE_SIZE_BYTES,
                 `Fayl "${file.name || file.fileId}"`,
               );
-              const contentLength = fileResponse.headers.get("content-length");
-              const contentEncoding = fileResponse.headers
-                .get("content-encoding")
-                ?.trim()
-                .toLowerCase();
-              // Fetch exposes decoded bytes. Content-Length describes those
-              // bytes only when no HTTP content encoding was applied.
-              if (
-                contentLength !== null &&
-                (!contentEncoding || contentEncoding === "identity") &&
-                (!/^\d+$/.test(contentLength.trim()) ||
-                  !Number.isSafeInteger(Number(contentLength)) ||
-                  Number(contentLength) !== bytes.byteLength)
-              )
-                fail(
-                  "File Storage Content-Length faktiki fayl ölçüsü ilə uyğun gəlmir; natamam fayl saxlanmadı.",
-                );
               const blob = new Blob([bytes], { type: contentType });
               if (!blob.size) fail("Fayl boşdur.");
               if (blob.size > CONFIG.MAX_FILE_SIZE_BYTES) {
@@ -3757,8 +3806,9 @@ export default defineUnlistedScript(() => {
           };
           break;
         }
-        if (processedTasks.has(task.taskId)) continue;
-        processedTasks.add(task.taskId);
+        const identity = task.taskType + "#" + task.taskId;
+        if (processedTasks.has(identity)) continue;
+        processedTasks.add(identity);
 
         let check: Engine.PreflightResult;
         try {

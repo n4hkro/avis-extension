@@ -1,4 +1,4 @@
-# AVIS/KARG Browser Extension 2.2.2
+# AVIS/KARG Browser Extension 2.2.3
 
 Hazır paketlər və quraşdırma: [releases/](releases/README.md). Mənbədən build üçün:
 
@@ -32,7 +32,7 @@ Firefox build: `npm run build:firefox`. Tam yoxlama: `npm run verify`.
 
 Ətraflı quraşdırma, testlər və məhdudiyyətlər [README.md](README.md), bütün 29 audit düzəlişi [AUDIT-FIXES.md](AUDIT-FIXES.md) daxilindədir. Orijinal README dəyişməz olaraq `tests/fixtures/upstream/README-EXTENSION.md` daxilində saxlanılır.
 
-2.2.0–2.2.2 üçün arxiv sübutları və kod xəritəsi [AVIS-CAPTURE-ANALYSIS.md](AVIS-CAPTURE-ANALYSIS.md) daxilindədir.
+2.2.0–2.2.2 üçün arxiv sübutları və kod xəritəsi [AVIS-CAPTURE-ANALYSIS.md](AVIS-CAPTURE-ANALYSIS.md), 2.2.3 üçün təkrar təhlil və düzəlişlər [AVIS-CAPTURE-REVALIDATION.md](AVIS-CAPTURE-REVALIDATION.md) daxilindədir.
 
 Sonrakı 25 tapıntı üzrə 2.1.1 düzəlişləri [AUDIT-FIXES-CURRENT.md](AUDIT-FIXES-CURRENT.md) daxilindədir.
 

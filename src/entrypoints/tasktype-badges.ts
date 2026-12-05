@@ -14,21 +14,37 @@ export default defineUnlistedScript(() => {
     let observer: MutationObserver | null = null;
     let refreshTimer: ReturnType<typeof setInterval> | null = null;
 
+    function isTaskKey(key: unknown): key is string {
+      if (typeof key !== "string") return false;
+      const parts = key.split("#");
+      return (
+        parts.length === 4 &&
+        /^[A-Za-z][A-Za-z0-9_-]*$/.test(parts[0]!) &&
+        parts.every(
+          (part) =>
+            part.trim() === part &&
+            part.length > 0 &&
+            !/[\u0000-\u001F]/.test(part),
+        )
+      );
+    }
+
     function reactKeys(element: HTMLElement) {
       const found: string[] = [];
+      const fromProps = (props: Engine.ReactRowProps | null | undefined) =>
+        [props?.["data-row-key"], props?.rowKey, props?.recordKey].filter(
+          isTaskKey,
+        );
+      const hostKeys = Object.keys(element || {})
+        .filter((key) => key.startsWith("__reactProps$"))
+        .flatMap((key) =>
+          fromProps(
+            (element as unknown as Record<string, Engine.ReactRowProps>)[key],
+          ),
+        );
+      if (hostKeys.length) return [...new Set(hostKeys)];
       for (const key of Object.keys(element || {})) {
-        if (key.startsWith("__reactProps$")) {
-          const props = (
-            element as unknown as Record<
-              string,
-              Engine.ReactRowProps | undefined
-            >
-          )[key];
-          if (typeof props?.["data-row-key"] === "string")
-            found.push(props["data-row-key"]);
-          if (typeof props?.rowKey === "string") found.push(props.rowKey);
-          if (typeof props?.recordKey === "string") found.push(props.recordKey);
-        } else if (key.startsWith("__reactFiber$")) {
+        if (key.startsWith("__reactFiber$")) {
           let fiber = (
             element as unknown as Record<
               string,
@@ -40,10 +56,10 @@ export default defineUnlistedScript(() => {
             fiber && depth < 6;
             depth++, fiber = fiber.return
           ) {
-            const props = fiber.memoizedProps || fiber.pendingProps;
-            if (!props) continue;
-            for (const name of ["data-row-key", "rowKey", "recordKey"])
-              if (typeof props[name] === "string") found.push(props[name]);
+            const keys = fromProps(fiber.memoizedProps || fiber.pendingProps);
+            if (!keys.length) continue;
+            found.push(...keys);
+            break;
           }
         }
       }
@@ -51,17 +67,32 @@ export default defineUnlistedScript(() => {
     }
 
     function extractKey(element: HTMLElement) {
+      const ancestors: HTMLElement[] = [];
       let current: HTMLElement | null = element;
       for (
         let depth = 0;
         current && depth < 5;
         depth++, current = current.parentElement
-      ) {
-        const direct = current.getAttribute?.("data-row-key");
-        if (typeof direct === "string" && direct.split("#").length >= 4)
-          return direct;
-        for (const candidate of reactKeys(current))
-          if (candidate.split("#").length >= 4) return candidate;
+      )
+        ancestors.push(current);
+      for (const ancestor of ancestors) {
+        if (!ancestor.hasAttribute("data-row-key")) continue;
+        const key = ancestor.getAttribute("data-row-key");
+        return isTaskKey(key) ? key : null;
+      }
+      const row = ancestors.find((ancestor) =>
+        ancestor.matches("tr,[role='row']"),
+      );
+      const reactAncestors = row
+        ? [row, ...ancestors.filter((ancestor) => ancestor !== row)]
+        : ancestors;
+      for (const ancestor of reactAncestors) {
+        const keys = reactKeys(ancestor);
+        const identities = new Set(
+          keys.map((key) => key.split("#").slice(0, 3).join("#")),
+        );
+        if (identities.size > 1) return null;
+        if (keys.length) return keys[0]!;
       }
       return null;
     }

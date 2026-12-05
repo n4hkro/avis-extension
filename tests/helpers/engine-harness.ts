@@ -74,6 +74,7 @@ export interface EngineScenario {
   timeoutAtRequest?: string;
   refreshTokenAtRequest?: { path: string; token: string | null };
   taskTypeBadges?: boolean;
+  preparePage?: (window: Window) => void;
 }
 
 export interface RecordedRequest {
@@ -587,26 +588,23 @@ export async function runEngine(
         task.downloaded = true;
         return { status: 204 };
       }
-      if (
-        (method === "PUT" &&
-          path ===
-            "/api/order/public/v1/tasks/review/complete/" + taskNumber) ||
-        (method === "POST" &&
-          path ===
-            "/api/karg/public/v1/incoming/tasks/exec/" +
-              taskId +
-              "/markAsRead") ||
-        (method === "POST" &&
-          path ===
-            "/api/internal/public/v1/tasks/acquaintce/" +
-              taskId +
-              "/markAsRead") ||
-        (method === "POST" &&
-          path ===
-            "/api/outgoing/public/v1/tasks/acquaintance/" +
-              taskId +
-              "/markAsRead")
-      ) {
+      const readMutations: Record<string, string> = {
+        AdminDocReview:
+          "PUT /api/order/public/v1/tasks/review/complete/" + taskNumber,
+        ExamineDoc:
+          "POST /api/karg/public/v1/incoming/tasks/exec/" +
+          taskId +
+          "/markAsRead",
+        IntDocExamine:
+          "POST /api/internal/public/v1/tasks/acquaintce/" +
+          taskId +
+          "/markAsRead",
+        OutDocExamine:
+          "POST /api/outgoing/public/v1/tasks/acquaintance/" +
+          taskId +
+          "/markAsRead",
+      };
+      if (method + " " + path === readMutations[task.fixture.taskType]) {
         if (!task.fixture.neverConfirmRead) task.read = true;
         return { status: 204 };
       }
@@ -684,6 +682,7 @@ export async function runEngine(
   };
 
   try {
+    scenario.preparePage?.(window as unknown as Window);
     compiledEngine ??= entrypointCode("engine");
     const code =
       variant === "upstream" ? upstreamCode("engine") : compiledEngine;

@@ -5,7 +5,7 @@ import type {
   Attachment,
   TaskInfo,
 } from "../src/features/task-processing/engine-types";
-import { runEngine } from "./helpers/engine-harness";
+import { type FixtureResponse, runEngine } from "./helpers/engine-harness";
 
 // Optional integration against the user's local evidence. No captured token,
 // personal data or document bytes are copied into the test fixtures or output.
@@ -77,6 +77,23 @@ function readExchange(module: string, id: string): CaptureExchange {
 }
 function capturedJson<T>(exchange: CaptureExchange): T {
   return JSON.parse(exchange.response.content.text ?? "null") as T;
+}
+
+function capturedJsonReply(exchange: CaptureExchange): FixtureResponse {
+  return {
+    body: Uint8Array.from(
+      Buffer.from(
+        exchange.response.content.text ?? "",
+        exchange.response.content.encoding === "base64" ? "base64" : "utf8",
+      ),
+    ),
+    headers: Object.fromEntries(
+      exchange.response.headers.map(({ name, value }) => [
+        name.toLowerCase(),
+        value,
+      ]),
+    ),
+  };
 }
 
 // Keep every task's status snapshot separate, including repeated statuses for
@@ -193,9 +210,11 @@ describe.skipIf(fileExchanges.length === 0)(
             },
           ],
           responses: {
-            ["GET " + new URL(status.request.url).pathname]: [{ json: info }],
+            ["GET " + new URL(status.request.url).pathname]: [
+              capturedJsonReply(status),
+            ],
             ["GET " + new URL(attachmentsReply.request.url).pathname]: [
-              { json: attachmentData },
+              capturedJsonReply(attachmentsReply),
             ],
           },
         });
@@ -227,8 +246,8 @@ describe.skipIf(fileExchanges.length === 0)(
           ],
           responses: {
             ["GET " + path]: [
-              { json: capturedJson<TaskInfo>(exchange) },
-              { json: capturedJson<TaskInfo>(exchange) },
+              capturedJsonReply(exchange),
+              capturedJsonReply(exchange),
             ],
           },
         });

@@ -51,3 +51,34 @@ describe("current audit: recycled React row labels (24)", () => {
     expect(result.final.badges[0]?.taskType).toBe("ExamineDoc");
   });
 });
+
+describe("captured table key precedence", () => {
+  it("keeps a child React key from relabeling its current DOM row", async () => {
+    const result = await runBadges({
+      html: '<table><tbody><tr data-row-key="ExamineDoc#doc#task#NEW"><td data-testid="row-child">Notice</td></tr></tbody></table>',
+      reactKeys: [
+        {
+          selector: "td",
+          kind: "props",
+          key: "OutDocExamine#old-doc#old-task#NEW",
+        },
+      ],
+    });
+    expect(result.final.badges.map((badge) => badge.taskType)).toEqual([
+      "ExamineDoc",
+    ]);
+  });
+
+  it("uses host props before an older fiber even when the fiber was attached first", async () => {
+    const result = await runBadges({
+      html: fixture.html,
+      reactKeys: [
+        { selector: "tr", kind: "fiber", key: "OutDocExamine#old#old#NEW" },
+        { selector: "tr", kind: "props", key: "ExamineDoc#doc#task#NEW" },
+      ],
+    });
+    expect(result.final.badges.map((badge) => badge.taskType)).toEqual([
+      "ExamineDoc",
+    ]);
+  });
+});

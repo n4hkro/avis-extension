@@ -1,6 +1,8 @@
-# AVIS/KARG Attachment Assistant 2.2.2
+# AVIS/KARG Attachment Assistant 2.2.3
 
 AVIS tapşırıqlar səhifəsində görünən qoşmaları yoxlayan, brauzerdə endirilməsini təsdiqləyən və dəstəklənən növlər üçün serverdə oxunma statusunu idarə edən TypeScript extension.
+
+**2.2.3** cədvəlin cari DOM/React açarını seçir, köhnə fiber və uşaq element açarlarının əlavə tapşırıq yaratmasının qarşısını alır. Ayrı modullardakı eyni tapşırıq nömrələri ayrıca işlənir; ziddiyyətli sətir kimlikləri emalı başlamadan dayandırır. Bütün HTTP cavablarında `Content-Length` yoxlanır, natamam əməliyyat cavabları və portal mənbələrindəki əlavə biznes xəta sahələri rədd edilir. Sessiya cavab gövdəsi oxunduqdan sonra da yoxlanır. Sübut və yoxlama xəritəsi: [AVIS-CAPTURE-REVALIDATION.md](AVIS-CAPTURE-REVALIDATION.md).
 
 **2.2.2** qoşmaları hər fayl saxlanmazdan və növbəti fayl sorğusundan əvvəl yenidən yoxlayır. Format yoxlaması bütün metadata adlarını, Content-Disposition və MIME tipini birlikdə nəzərə alır. Natamam JSON, uyğunsuz Content-Length və ziddiyyətli ORDER oxunma bayraqları rədd edilir. Lokal replay bütün 20 tutulmuş status snapshot-ını ayrıca yoxlayır; uyğun qoşma siyahısı olan 19 axında real fayl baytları istifadə olunur.
 

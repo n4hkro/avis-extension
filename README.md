@@ -1,6 +1,10 @@
-# AVIS/KARG Attachment Assistant 2.2.4
+# AVIS/KARG Attachment Assistant 2.2.6
 
 AVIS tapşırıqlar səhifəsində görünən qoşmaları yoxlayan, brauzerdə endirilməsini təsdiqləyən və dəstəklənən növlər üçün serverdə oxunma statusunu idarə edən TypeScript extension.
+
+**2.2.6** qoşma siyahısı, action icazəsi və PUT/POST cavabında verilən tapşırıq/sənəd kimliyini də seçilmiş sətirlə tutuşdurur. Uyğunsuz qoşma saxlanmır, başqa tapşırığa aid icazə istifadə edilmir. Boş uğurlu əməliyyat cavabları dəstəklənir; dolu cavab biznes xətası olmayan JSON obyekti olmalıdır. ORDER üçün həll edilmiş `taskNumber` istifadə edilir. Mənbə və sınaq xəritəsi: [AVIS-CAPTURE-RESPONSE-REVIEW.md](AVIS-CAPTURE-RESPONSE-REVIEW.md).
+
+**2.2.5** əsas tapşırıq sətrinin DOM/React kimliyini daxili widget açarlarından üstün tutur. Status, actions, qoşma və mutation JSON-larında təkrarlanan sahələr rədd edilir; parser böyük mətnləri iterativ yoxlayır. Binary MIME ilə gələn HTML və kiçik JSON biznes xətaları fayl kimi saxlanmır. Windows-un rezerv adları və uzun Unicode fayl adları saxlama üçün uyğunlaşdırılır; ilkin ad hesabatda qalır. Araşdırma və yoxlamalar: [AVIS-CAPTURE-COMPLETION.md](AVIS-CAPTURE-COMPLETION.md).
 
 **2.2.4** HTTP `filename` və `filename*` adlarını birlikdə yoxlayır; dil etiketi, dırnaq daxilində nöqtəli vergül və qaçırılmış dırnaqları düzgün oxuyur. Yanlış kodlanmış/təkrarlanan HTTP adları və pozulmuş UTF-8 JSON rədd edilir. Başqa tabda qısa müddətə dəyişib geri qaytarılan giriş də emalı dayandırır; mövcud `session-id` ayrıca izlənir və sessiya xətasından sonra GET təkrarlanmır. URL yolunu dəyişdirən `.`/`..` task/sənəd identifikatorları qəbul edilmir. Mənbə və sınaq xəritəsi: [AVIS-CAPTURE-DEEP-REVIEW.md](AVIS-CAPTURE-DEEP-REVIEW.md).
 
@@ -66,6 +70,8 @@ Firefox üçün `npm run build:firefox` işlədin. Çıxış `.output/firefox-mv
 Portal JSON cavabları ayrıca 32 MiB həddi ilə oxunur; bu hədd həm `Content-Length`, həm də faktiki stream üzrə yoxlanılır. İmza XML-i üçün 2 MiB həddi ayrıca qüvvədədir.
 
 JSON gövdələri UTF-8 üzrə sərt decode olunur: pozulmuş baytlar əvəzedici simvolla dəyişdirilmir, cavab rədd edilir. Bu qayda status, actions, qoşma siyahısı və mutation cavablarının hamısına aiddir.
+
+Eyni JSON obyektində təkrarlanan sahə, o cümlədən Unicode escape ilə eyni ada çevrilən açar qəbul edilmir. Generic binary MIME daxilində başlayan HTML sənədi və 32 MiB daxilindəki JSON biznes xətası da endirmədən əvvəl rədd edilir. Naməlum formatlarda bu yoxlama tam məzmun validatorunu əvəz etmir. Saxlama adları UTF-8 üzrə 240 bayta qədər qısaldılır; Windows-un rezerv adlarına `_` prefiksi əlavə olunur və tam ilkin ad hesabatda saxlanır.
 
 Status, action və qoşma JSON-ları üçün bütöv HTTP 200 tələb olunur; `Content-Range` rədd edilir. HTTP sıxılmamış faylda verilmiş `Content-Length` faktiki bayt sayı ilə uyğun gəlməlidir. Gzip/Brotli ilə gələn cavabda sıxılmış uzunluq açılmış baytlarla müqayisə edilmir; faktiki açılmış stream həddi qüvvədədir. ORDER `familiarized` və `isRead` birlikdə verilirsə, onların ziddiyyətli olması təsdiq sayılmır.
 

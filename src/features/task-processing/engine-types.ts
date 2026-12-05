@@ -57,7 +57,18 @@ export interface ReactFiber {
   return?: ReactFiber | null;
 }
 
-export interface ReviewActions {
+/** Optional identity fields must agree wherever the portal supplies them. */
+export interface PortalResourceIdentity {
+  taskNumber?: PortalId | null;
+  task?: TaskMetadata | null;
+  registerNumber?: PortalId | null;
+  document?: {
+    documentNumber?: PortalId | null;
+    registerNumber?: PortalId | null;
+  } | null;
+}
+
+export interface ReviewActions extends PortalResourceIdentity {
   sendForReaders?: boolean | null;
   reviewComplete?: boolean | null;
 }
@@ -74,10 +85,7 @@ export interface TaskMetadata {
   } | null;
 }
 
-export interface TaskManagementResponse {
-  task?: TaskMetadata | null;
-  document?: { documentNumber?: PortalId | null } | null;
-}
+export type TaskManagementResponse = PortalResourceIdentity;
 
 export interface AdminDocReviewContext {
   taskNumber: string;
@@ -102,18 +110,11 @@ export interface DiscoveredTask {
   adminDocReviewContext?: AdminDocReviewContext;
 }
 
-export interface TaskInfo {
+export interface TaskInfo extends PortalResourceIdentity {
   downloaded?: boolean | null;
   isDownloaded?: boolean | null;
   isRead?: boolean | null;
   familiarized?: boolean | null;
-  registerNumber?: PortalId | null;
-  document?: {
-    documentNumber?: PortalId | null;
-    registerNumber?: PortalId | null;
-  } | null;
-  taskNumber?: PortalId | null;
-  task?: TaskMetadata | null;
   adminDocReviewContext?: AdminDocReviewContext | null;
 }
 
@@ -171,7 +172,7 @@ export interface Attachment {
   pagesCount?: number | null;
 }
 
-export interface AttachmentResponse {
+export interface AttachmentResponse extends PortalResourceIdentity {
   attachmentFiles: Attachment[];
 }
 

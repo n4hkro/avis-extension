@@ -26,6 +26,7 @@ interface Task {
   hidden?: boolean;
   reactOnly?: boolean;
   staleReact?: "props" | "fiber" | "child";
+  staleDom?: boolean;
 }
 interface Scenario {
   name: string;
@@ -38,7 +39,11 @@ interface Scenario {
   blocked?: boolean;
   expectedTask?: string;
   expectedType?: string;
+  expectedFileName?: string;
   attachments?: unknown[];
+  attachmentIdentity?: Record<string, unknown>;
+  refreshedAttachmentIdentity?: Record<string, unknown>;
+  actionsResponse?: Record<string, unknown>;
   statusReplies?: (Record<string, unknown> | null)[];
   expectedDownloadsOnFailure?: number;
   expectedMutationsOnFailure?: number;
@@ -144,6 +149,150 @@ async function main() {
   ]);
   const traversalName = new TextEncoder().encode("../outside.txt");
   const scenarios: Scenario[] = [
+    {
+      name: "reject-attachment-document-mismatch",
+      fileName: "notice.pdf",
+      body: pdf,
+      attachmentIdentity: { document: { documentNumber: "other-document" } },
+      blocked: true,
+    },
+    {
+      name: "reject-refreshed-attachment-task-mismatch-before-save",
+      fileName: "notice.pdf",
+      body: pdf,
+      refreshedAttachmentIdentity: { taskNumber: "other-task" },
+      blocked: true,
+    },
+    {
+      name: "reject-read-action-task-mismatch",
+      fileName: "notice.pdf",
+      body: pdf,
+      actionsResponse: { examine: true, task: { taskNumber: "other-task" } },
+      blocked: true,
+      expectedDownloadsOnFailure: 1,
+    },
+    ...[
+      { name: "false", body: "false" },
+      { name: "null", body: "null" },
+      { name: "string", body: '"accepted"' },
+      { name: "error-array", body: '[{"error":"denied"}]' },
+      {
+        name: "document-mismatch",
+        body: '{"document":{"registerNumber":"other-document"}}',
+      },
+    ].map(
+      ({ name, body }): Scenario => ({
+        name: "reject-mutation-" + name,
+        fileName: "notice.pdf",
+        body: pdf,
+        mutationResponse: { body, contentType: "application/json" },
+        blocked: true,
+        expectedDownloadsOnFailure: 1,
+        expectedMutationsOnFailure: 1,
+      }),
+    ),
+    {
+      name: "accept-matching-resource-identities",
+      fileName: "notice.pdf",
+      body: pdf,
+      attachmentIdentity: {
+        taskNumber: "task-1",
+        document: { documentNumber: "doc-1" },
+      },
+      actionsResponse: {
+        examine: true,
+        task: { taskNumber: "task-1", type: "ExamineDoc" },
+      },
+      mutationResponse: {
+        body: '{"taskNumber":"task-1","document":{"registerNumber":"doc-1"},"error":false,"errors":[]}',
+        contentType: "application/json",
+      },
+      expectedType: "PDF",
+    },
+    ...[false, true].map(
+      (reactOnly): Scenario => ({
+        name: reactOnly
+          ? "react-row-owns-child-dom-key"
+          : "dom-row-owns-child-dom-key",
+        fileName: "notice.pdf",
+        body: pdf,
+        tasks: [{ ...first, reactOnly, staleDom: true }],
+        expectedType: "PDF",
+      }),
+    ),
+    {
+      name: "reject-duplicate-status-key",
+      fileName: "notice.pdf",
+      body: pdf,
+      statusBody: new TextEncoder().encode(
+        '{"downloaded":false,"isRead":true,"isRead":false}',
+      ),
+      blocked: true,
+    },
+    {
+      name: "reject-duplicate-mutation-error-key",
+      fileName: "notice.pdf",
+      body: pdf,
+      mutationResponse: {
+        body: '{"error":"denied","error":false}',
+        contentType: "application/json",
+      },
+      blocked: true,
+      expectedDownloadsOnFailure: 1,
+      expectedMutationsOnFailure: 1,
+    },
+    {
+      name: "reject-html-with-binary-mime",
+      fileName: "download.bin",
+      body: new TextEncoder().encode(
+        "<!doctype html><html><body>Login</body></html>",
+      ),
+      blocked: true,
+    },
+    {
+      name: "reject-xhtml-instead-of-file",
+      fileName: "download.bin",
+      body: new TextEncoder().encode(
+        '<html xmlns="http://www.w3.org/1999/xhtml"/>',
+      ),
+      contentType: "application/xhtml+xml",
+      blocked: true,
+    },
+    {
+      name: "reject-json-error-with-binary-mime",
+      fileName: "download.bin",
+      body: new TextEncoder().encode(
+        '{"applicationErrorCode":"DOCUMENT_LOOK_PERMISSION"}',
+      ),
+      blocked: true,
+    },
+    {
+      name: "windows-reserved-download-name",
+      fileName: "CON.pdf",
+      body: pdf,
+      expectedType: "PDF",
+      expectedFileName: "_CON.pdf",
+    },
+    {
+      name: "unicode-download-byte-limit",
+      fileName: "ə".repeat(180) + ".pdf",
+      body: pdf,
+      expectedType: "PDF",
+      expectedFileName: "ə".repeat(118) + ".pdf",
+    },
+    {
+      name: "large-status-json-without-regex-stack-overflow",
+      fileName: "notice.pdf",
+      body: pdf,
+      statusReplies: [
+        {
+          downloaded: false,
+          isRead: false,
+          details: "x".repeat(8 * 1024 * 1024),
+        },
+      ],
+      expectedType: "PDF",
+    },
     {
       name: "reject-language-tagged-unsigned-container",
       fileName: "download.bin",
@@ -662,7 +811,9 @@ async function main() {
           url.pathname ===
           `/api/karg/public/v1/examineDoc/${task.taskId}/actions`
         )
-          return route.fulfill({ json: { examine: true } });
+          return route.fulfill({
+            json: selected.actionsResponse ?? { examine: true },
+          });
         if (
           url.pathname ===
           `/api/karg/public/v1/incoming/tasks/exec/${task.taskId}/readTaskInfo`
@@ -692,6 +843,10 @@ async function main() {
           attachmentCalls.set(task.taskId, calls);
           return route.fulfill({
             json: {
+              ...selected.attachmentIdentity,
+              ...(calls > (selected.refreshAfterAttachmentCall ?? 1)
+                ? selected.refreshedAttachmentIdentity
+                : undefined),
               attachmentFiles: (calls >
               (selected.refreshAfterAttachmentCall ?? 1)
                 ? selected.refreshedAttachments
@@ -763,8 +918,10 @@ async function main() {
           url.pathname ===
             `/api/karg/public/v1/incoming/tasks/exec/${task.taskId}/markAsRead`
         ) {
-          if (selected.mutationResponse)
+          if (selected.mutationResponse) {
+            if (!selected.blocked) read.add(task.taskId);
             return route.fulfill(selected.mutationResponse);
+          }
           read.add(task.taskId);
           return route.fulfill({ status: 204 });
         }
@@ -881,6 +1038,14 @@ async function main() {
             Object.assign(child, { __reactProps$old: { recordKey: stale } });
             cell.appendChild(child);
           }
+          if (task.staleDom) {
+            const child = document.createElement("span");
+            child.setAttribute(
+              "data-row-key",
+              `ExamineDoc#old-document#${task.taskId}#NEW`,
+            );
+            cell.appendChild(child);
+          }
           row.appendChild(cell);
           tbody.appendChild(row);
         }
@@ -982,6 +1147,10 @@ async function main() {
           scenario.expectedMutationsOnFailure ?? 0,
           scenario.name,
         );
+        if (scenario.mutationResponse) {
+          assert.equal(run.results[0]?.readConfirmation, null, scenario.name);
+          assert.equal(requests.at(-1)?.method, "POST", scenario.name);
+        }
       } else {
         const task = run.results[0];
         const file = task?.files[0];
@@ -1012,6 +1181,16 @@ async function main() {
           Buffer.from(scenario.body),
           scenario.name,
         );
+        if (scenario.expectedFileName) {
+          assert.equal(file.fileName, scenario.expectedFileName, scenario.name);
+          assert.equal(
+            basename(saved.filename),
+            scenario.expectedFileName,
+            scenario.name,
+          );
+          assert(Buffer.byteLength(file.fileName) <= 240, scenario.name);
+          assert.equal(file.originalFileName, scenario.fileName, scenario.name);
+        }
         if (scenario.name === "valid-signed-long-name") {
           assert(file.fileName.endsWith(".bdoc"));
           assert(file.fileName.length <= 250);

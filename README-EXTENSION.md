@@ -1,4 +1,4 @@
-# AVIS/KARG Browser Extension 2.2.4
+# AVIS/KARG Browser Extension 2.2.6
 
 Hazır paketlər və quraşdırma: [releases/](releases/README.md). Mənbədən build üçün:
 
@@ -17,12 +17,14 @@ Chrome-da `chrome://extensions` səhifəsində Developer mode aktiv edib `.outpu
 - Ayarlar yüklənməyincə Start bağlıdır; eyni taba paralel start parametrləri dəyişə bilmir. SPA ilə başqa AVIS səhifəsinə keçəndən sonra da Stop işləyir.
 - Gizli sətirlər limitə daxil edilmir. Faylın formatı tam orijinal ada və baytlara görə yoxlanır; imzasız konteyner, PDF adı altında adi ZIP və yarımçıq HTTP cavabı rədd edilir. `.pdf` adlı BDOC yalnız tam imza/digest təsdiqindən sonra `.adoc` adı ilə saxlanır.
 - Dörd task növündə oxunma serverdə təsdiqlənir. `IntDocExamine` və `OutDocExamine` öz `markAsRead` endpoint-lərindən istifadə edir; bütün sənəd növlərində aktual `read`/`examine` icazəsi və tamamlanmış endirmələr tələb olunur. AdminDocReview `familiarized` sahəsini də nəzərə alır.
-- Tapşırıq/sənəd identifikatorları cavabdakı dəyərlərlə yoxlanır. Qoşmanın `id` sahəsi çatışmayan `fileId`-ni əvəz etmir. Sorğu ID-ləri Webpack modul nömrəsindən asılı deyil.
+- Tapşırıq/sənəd identifikatorları status, qoşma siyahısı, action icazəsi və əməliyyat cavabındakı dəyərlərlə yoxlanır. Uyğunsuzluq emalı dayandırır. Qoşmanın `id` sahəsi çatışmayan `fileId`-ni əvəz etmir. Sorğu ID-ləri Webpack modul nömrəsindən asılı deyil.
 - Hər fayl saxlanmazdan, növbəti fayl sorğusundan və oxunmadan əvvəl qoşmalar yenidən yoxlanır. Siyahı, fayl versiyası, adlar və ya məxfilik dəyişibsə emal dayanır. Hesab/sessiya dəyişməsi və logout da emalı dayandırır; adi token yenilənməsi dəstəklənir.
 - Metadata-dakı bütün fayl adları, HTTP `Content-Disposition` və MIME tipi format yoxlamasına daxildir. Natamam JSON, uyğunsuz `Content-Length` və ORDER-in ziddiyyətli oxunma bayraqları rədd edilir.
-- Status sorğuları keşdən istifadə etmir. HTTP 200 ilə gələn biznes xətası, HTML və pozulmuş JSON uğurlu əməliyyat sayılmır.
+- Status sorğuları keşdən istifadə etmir. HTTP 200 ilə gələn biznes xətası, HTML və pozulmuş JSON uğurlu əməliyyat sayılmır. Boş əməliyyat cavabı qəbul edilir; dolu cavab düzgün JSON obyekti olmalıdır.
 - HTTP `filename` və `filename*` adları birlikdə yoxlanır; UTF-8/ISO-8859-1, dil etiketi və dırnaq daxilində ayırıcılar dəstəklənir. Təkrarlanan və yanlış kodlanmış HTTP adları, pozulmuş UTF-8 JSON və `.`/`..` task/sənəd identifikatorları rədd edilir.
 - Başqa tabda giriş dəyişib geri qaytarılsa da həmin emal dayanır. Mövcud `session-id` ayrıca izlənir; sessiya xətasından sonra GET təkrarı yoxdur.
+- Əsas sətrin DOM/React kimliyi daxili widget açarlarından üstündür. JSON-da eyni obyektin təkrarlanan sahələri rədd edilir. Generic MIME ilə gələn HTML və 32 MiB daxilindəki JSON biznes xətası fayl kimi saxlanmır.
+- Windows-un rezerv adları və uzun Unicode fayl adları saxlanmaq üçün uyğunlaşdırılır; ilkin ad hesabatda qalır.
 - Endirməni extension-un native `downloads` API-si başladır; səhifənin süni link kliklərinə ehtiyac yoxdur. Brauzerdə tamamlanma təsdiqlənməlidir. Ləğv edilmiş, bloklanmış və ya təsdiqlənməmiş endirmə oxunma əməliyyatına səbəb olmur.
 - Portal JSON cavabları 32 MiB-ə qədər qəbul edilir. Natamam endirmə xətasında faylın adı və konkret səbəb, ölçü xətasında endpoint və hədd göstərilir.
 - Boş qoşma siyahısı, zəruri status xətası və server təsdiqinin olmaması ayrıca xəta kimi göstərilir.
@@ -37,6 +39,10 @@ Firefox build: `npm run build:firefox`. Tam yoxlama: `npm run verify`.
 2.2.0–2.2.2 üçün arxiv sübutları və kod xəritəsi [AVIS-CAPTURE-ANALYSIS.md](AVIS-CAPTURE-ANALYSIS.md), 2.2.3 üçün təkrar təhlil və düzəlişlər [AVIS-CAPTURE-REVALIDATION.md](AVIS-CAPTURE-REVALIDATION.md) daxilindədir.
 
 2.2.4 üzrə dərin təhlil və əlavə düzəlişlər [AVIS-CAPTURE-DEEP-REVIEW.md](AVIS-CAPTURE-DEEP-REVIEW.md) daxilindədir.
+
+2.2.5 üzrə əlavə düzəlişlər və yekun yoxlama [AVIS-CAPTURE-COMPLETION.md](AVIS-CAPTURE-COMPLETION.md) daxilindədir.
+
+2.2.6 üzrə cavab kimliyi və əməliyyat yoxlamaları [AVIS-CAPTURE-RESPONSE-REVIEW.md](AVIS-CAPTURE-RESPONSE-REVIEW.md) daxilindədir.
 
 Sonrakı 25 tapıntı üzrə 2.1.1 düzəlişləri [AUDIT-FIXES-CURRENT.md](AUDIT-FIXES-CURRENT.md) daxilindədir.
 

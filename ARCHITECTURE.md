@@ -1,5 +1,9 @@
 # Architecture
 
+Version 2.2.6 checks optional portal task/document identities on attachment envelopes, action permissions and nonempty mutation acknowledgements as well as status DTOs. Every attachment refresh follows the same rule, so a matching file list cannot hide a changed envelope identity. ORDER checks its resolved taskNumber. Empty successful mutation replies remain supported; nonempty replies must be JSON objects without business errors. An invalid acknowledgement stops the queue without retry or follow-up confirmation. `AVIS-CAPTURE-RESPONSE-REVIEW.md` maps capture evidence and modeled failure cases.
+
+Version 2.2.5 gives the nearest task row's DOM/React identity ownership over keyed descendants, rejects duplicate object keys across portal JSON responses, and detects HTML and bounded JSON business errors returned with generic binary MIME. The JSON key scanner is iterative to preserve the 32 MiB response budget without regex stack overflow. Download names avoid Windows device basenames and fit a 240-byte UTF-8 budget without splitting Unicode code points; original names remain in reports. `AVIS-CAPTURE-COMPLETION.md` records the source and validation map.
+
 Version 2.1 addresses the initial 29 findings in `REPO-AUDIT.md`; version 2.1.1 addresses the subsequent 25 in `REPO-AUDIT-CURRENT.md`. `AUDIT-FIXES.md` and `AUDIT-FIXES-CURRENT.md` map each round to implementation and validation. Upstream snapshots remain immutable references; current executable syntax intentionally differs.
 
 `DEEP-AUDIT-2026-12-04.md` records the subsequent three audit cycles and their completion after interruption, including privacy propagation, current mutation prerequisites, document-bound launches, polling liveness and archive/XML hardening.

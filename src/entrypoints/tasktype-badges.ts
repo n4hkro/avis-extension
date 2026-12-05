@@ -69,6 +69,18 @@ export default defineUnlistedScript(() => {
 
     function extractKey(element: HTMLElement) {
       const ancestors: HTMLElement[] = [];
+      const row = element.closest<HTMLElement>("tr,[role='row']");
+      if (row?.hasAttribute("data-row-key")) {
+        const key = row.getAttribute("data-row-key");
+        return isTaskKey(key) ? key : null;
+      }
+      const rowKeys = row ? reactKeys(row) : [];
+      if (rowKeys.length) {
+        const identities = new Set(
+          rowKeys.map((key) => key.split("#").slice(0, 3).join("#")),
+        );
+        return identities.size === 1 ? rowKeys[0]! : null;
+      }
       let current: HTMLElement | null = element;
       for (
         let depth = 0;
@@ -77,17 +89,12 @@ export default defineUnlistedScript(() => {
       )
         ancestors.push(current);
       for (const ancestor of ancestors) {
-        if (!ancestor.hasAttribute("data-row-key")) continue;
-        const key = ancestor.getAttribute("data-row-key");
-        return isTaskKey(key) ? key : null;
+        if (ancestor.hasAttribute("data-row-key")) {
+          const key = ancestor.getAttribute("data-row-key");
+          return isTaskKey(key) ? key : null;
+        }
       }
-      const row = ancestors.find((ancestor) =>
-        ancestor.matches("tr,[role='row']"),
-      );
-      const reactAncestors = row
-        ? [row, ...ancestors.filter((ancestor) => ancestor !== row)]
-        : ancestors;
-      for (const ancestor of reactAncestors) {
+      for (const ancestor of ancestors) {
         const keys = reactKeys(ancestor);
         const identities = new Set(
           keys.map((key) => key.split("#").slice(0, 3).join("#")),

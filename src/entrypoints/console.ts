@@ -522,8 +522,9 @@ export default defineUnlistedScript(() => {
           );
         }
 
-        const data: unknown = JSON.parse(
+        const data: unknown = parsePortalJson(
           await responseText(response, `${label} [${path}]`),
+          `${label} [${path}]`,
         );
         if (hasApiError(data))
           fail(`${label} [${path}]: server xəta qaytardı.`);
@@ -534,6 +535,52 @@ export default defineUnlistedScript(() => {
         return /^application\/(?:json|[a-z0-9!#$&^_.+-]+\+json)$/i.test(
           value.split(";", 1)[0]!.trim(),
         );
+      }
+
+      function parsePortalJson(text: string, label: string): unknown {
+        // JSON.parse keeps only the last occurrence of a key. A duplicate
+        // must not hide a different identity, private flag or business error.
+        // Validate syntax first, then scan with an object-local key set.
+        // Skip strings iteratively: a regex over multi-MiB values can overflow
+        // the JS regex stack even though the response is within our 32 MiB limit.
+        let data: unknown;
+        try {
+          data = JSON.parse(text);
+        } catch {
+          return fail(label + ": JSON cavabı düzgün deyil.");
+        }
+        const scopes: (Set<string> | null)[] = [];
+        let expectsKey = false;
+        for (let index = 0; index < text.length; index++) {
+          const token = text[index];
+          if (token === "{") {
+            scopes.push(new Set());
+            expectsKey = true;
+          } else if (token === "[") {
+            scopes.push(null);
+            expectsKey = false;
+          } else if (token === "}" || token === "]") {
+            scopes.pop();
+            expectsKey = false;
+          } else if (token === ",") {
+            expectsKey = scopes.at(-1) instanceof Set;
+          } else if (token === '"') {
+            const start = index++;
+            for (; index < text.length; index++) {
+              if (text[index] === "\\") index++;
+              else if (text[index] === '"') break;
+            }
+            if (expectsKey) {
+              const scope = scopes.at(-1);
+              const key = JSON.parse(text.slice(start, index + 1)) as string;
+              if (scope?.has(key))
+                fail(label + ": JSON cavabında təkrarlanan obyekt sahəsi var.");
+              scope?.add(key);
+            }
+            expectsKey = false;
+          }
+        }
+        return data;
       }
 
       function hasApiError(data: unknown): boolean {
@@ -567,6 +614,7 @@ export default defineUnlistedScript(() => {
         path: string,
         body: unknown,
         label: string,
+        task: Engine.DiscoveredTask,
       ): Promise<Engine.HttpMutationResult> {
         throwIfStopped();
         const token = sessionToken();
@@ -610,13 +658,19 @@ export default defineUnlistedScript(() => {
             fail(
               `${label} [${path}]: əməliyyat JSON əvəzinə naməlum cavab qaytardı.`,
             );
-          try {
-            data = JSON.parse(text);
-          } catch {
-            fail(`${label} [${path}]: əməliyyatın JSON cavabı düzgün deyil.`);
-          }
+          data = parsePortalJson(text, `${label} [${path}]`);
+          if (!data || typeof data !== "object" || Array.isArray(data))
+            fail(
+              `${label} [${path}]: əməliyyatın JSON cavabı obyekt olmalıdır.`,
+            );
           if (hasApiError(data))
             fail(`${label} [${path}]: server əməliyyat üçün xəta qaytardı.`);
+          validateTaskIdentity(
+            task,
+            data as Engine.PortalResourceIdentity,
+            undefined,
+            `${label} [${path}]`,
+          );
         }
 
         return {
@@ -630,16 +684,18 @@ export default defineUnlistedScript(() => {
         path: string,
         body: unknown,
         label: string,
+        task: Engine.DiscoveredTask,
       ): Promise<Engine.HttpMutationResult> {
-        return apiMutation("PUT", path, body, label);
+        return apiMutation("PUT", path, body, label, task);
       }
 
       function apiPost(
         path: string,
         body: unknown,
         label: string,
+        task: Engine.DiscoveredTask,
       ): Promise<Engine.HttpMutationResult> {
-        return apiMutation("POST", path, body, label);
+        return apiMutation("POST", path, body, label, task);
       }
 
       // biome-ignore lint/correctness/noUnusedVariables: Retain the upstream helper for exact runtime parity.
@@ -753,7 +809,27 @@ export default defineUnlistedScript(() => {
         return [...new Set(found)];
       }
 
+      function resolveReactTaskKey(element: HTMLElement): string | null {
+        const keys = readReactTaskKeys(element);
+        const identities = new Set(
+          keys.map((key) => key.split("#").slice(0, 3).join("#")),
+        );
+        if (identities.size > 1)
+          fail(
+            "Cədvəl sətirində ziddiyyətli tapşırıq açarları var; AVİS səhifəsini yeniləyib emalı yenidən başladın.",
+          );
+        return keys[0] ?? null;
+      }
+
       function resolveTaskKey(element: HTMLElement): string | null {
+        const row = element.closest<HTMLElement>("tr,[role='row']");
+        // The actual row owns even deeply nested keyed attachment widgets.
+        // Check its DOM/React identity before considering any child key.
+        if (row?.hasAttribute("data-row-key"))
+          return row.getAttribute("data-row-key");
+        const rowKey = row ? resolveReactTaskKey(row) : null;
+        if (rowKey) return rowKey;
+
         const ancestors: HTMLElement[] = [];
         let node: HTMLElement | null = element;
         for (
@@ -762,27 +838,13 @@ export default defineUnlistedScript(() => {
           depth++, node = node.parentElement
         )
           ancestors.push(node);
-        // The committed DOM key owns its descendants. React metadata may still
-        // carry the previous row during a table render (S02409/S02871).
+        // Without an identified row, retain DOM ownership before React fallback.
         for (const ancestor of ancestors)
           if (ancestor.hasAttribute("data-row-key"))
             return ancestor.getAttribute("data-row-key");
-        const row = ancestors.find((ancestor) =>
-          ancestor.matches("tr,[role='row']"),
-        );
-        const reactAncestors = row
-          ? [row, ...ancestors.filter((ancestor) => ancestor !== row)]
-          : ancestors;
-        for (const ancestor of reactAncestors) {
-          const keys = readReactTaskKeys(ancestor);
-          const identities = new Set(
-            keys.map((key) => key.split("#").slice(0, 3).join("#")),
-          );
-          if (identities.size > 1)
-            fail(
-              "Cədvəl sətirində ziddiyyətli tapşırıq açarları var; AVİS səhifəsini yeniləyib emalı yenidən başladın.",
-            );
-          if (keys.length) return keys[0]!;
+        for (const ancestor of ancestors) {
+          const key = resolveReactTaskKey(ancestor);
+          if (key) return key;
         }
         return null;
       }
@@ -2230,6 +2292,38 @@ export default defineUnlistedScript(() => {
           };
         }
 
+        // A gateway or expired login can return a successful HTTP reply with
+        // generic binary MIME. Do not turn its HTML/JSON error into a download.
+        const prefix = (await blob.slice(0, 4096).text()).trimStart();
+        if (
+          /^(?:<\?xml\b[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!doctype\s+html\b|<html\b|<head\b|<body\b)/i.test(
+            prefix,
+          )
+        )
+          return {
+            valid: false,
+            type: "HTML",
+            error: "Fayl əvəzinə HTML səhifəsi alındı.",
+          };
+        if (/^[{[]/.test(prefix) && blob.size <= CONFIG.MAX_JSON_SIZE_BYTES) {
+          let data: unknown;
+          let text = "";
+          try {
+            text = await blob.text();
+            data = JSON.parse(text);
+          } catch {
+            // Ordinary binary/text starting with a brace is still supported.
+          }
+          if (data !== undefined) data = parsePortalJson(text, "Fayl");
+          const errors = Array.isArray(data) ? data : [data];
+          if (errors.some(hasApiError))
+            return {
+              valid: false,
+              type: "API_ERROR",
+              error: "Fayl əvəzinə serverin JSON xəta cavabı alındı.",
+            };
+        }
+
         // Classification uses the full source name, before download-name truncation.
         const expectedNames = [fileName, ...relatedNames].map((name) =>
           name.trim().replace(/[.\s]+$/, ""),
@@ -2369,15 +2463,32 @@ export default defineUnlistedScript(() => {
       }
 
       function sanitizeFileName(value: unknown) {
-        const name =
+        let name =
           String(value || "document.bin")
-            .replace(/[\\/:*?"<>|\u0000-\u001F]/g, "_")
+            .replace(/[\\/:*?"<>|\u0000-\u001F\u007F]/g, "_")
             .trim()
             .replace(/^\.+|[.\s]+$/g, "") || "document.bin";
-        const extension = /\.[^.]{1,32}$/.exec(name)?.[0] ?? "";
-        return name.length <= 250
-          ? name
-          : name.slice(0, 250 - extension.length) + extension;
+        // Windows reserves device basenames even with a normal extension.
+        if (
+          /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\s*\.|$)/i.test(name)
+        )
+          name = "_" + name;
+        // Bound UTF-8 bytes as well as UTF-16 length for all download hosts.
+        // Iterate code points so truncation never leaves a lone surrogate.
+        const encoder = new TextEncoder();
+        if (encoder.encode(name).length <= 240) return name;
+        const suffix = /\.[^.]{1,32}$/.exec(name)?.[0] ?? "";
+        const extension = encoder.encode(suffix).length <= 128 ? suffix : "";
+        const budget = 240 - encoder.encode(extension).length;
+        let base = "";
+        let size = 0;
+        for (const character of name.slice(0, name.length - extension.length)) {
+          const bytes = encoder.encode(character).length;
+          if (size + bytes > budget) break;
+          base += character;
+          size += bytes;
+        }
+        return base + extension;
       }
 
       async function downloadBridge(
@@ -2533,6 +2644,13 @@ export default defineUnlistedScript(() => {
                 "AdminDocReview Actions",
               )
             : null;
+        if (actions)
+          validateTaskIdentity(
+            task,
+            actions,
+            String(taskNumber),
+            "AdminDocReview Actions",
+          );
 
         task.taskNumber = String(taskNumber);
         task.adminDocReviewContext = {
@@ -2627,8 +2745,9 @@ export default defineUnlistedScript(() => {
               continue;
             }
 
-            const data = JSON.parse(
+            const data = parsePortalJson(
               await responseText(response, `${label} [${path}]`),
+              `${label} [${path}]`,
             ) as T;
             if (!hasApiError(data) && (!validator || validator(data))) {
               return { data, path, status: response.status };
@@ -2755,37 +2874,37 @@ export default defineUnlistedScript(() => {
 
       function validateTaskIdentity(
         task: Engine.DiscoveredTask,
-        data: Pick<
-          Engine.TaskInfo,
-          "task" | "taskNumber" | "document" | "registerNumber"
-        >,
-        taskNumber = task.taskId,
+        data: Engine.PortalResourceIdentity,
+        taskNumber = task.taskNumber ?? task.taskId,
+        label = "Task Info",
       ) {
         // Captured status DTOs identify the task and document. Check any
-        // supplied identity before using its booleans, also on every poll.
+        // supplied identity on statuses, manifests, actions and mutations.
+        if (!data || typeof data !== "object" || Array.isArray(data))
+          fail(label + ": cavab obyekti düzgün deyil.");
         if (
           data.taskNumber != null &&
           (!isPortalId(data.taskNumber) ||
             String(data.taskNumber) !== taskNumber)
         )
-          fail("Task Info taskNumber seçilmiş tapşırıqla uyğun gəlmir.");
+          fail(label + " taskNumber seçilmiş tapşırıqla uyğun gəlmir.");
         if (data.task != null) {
           if (typeof data.task !== "object" || Array.isArray(data.task))
-            fail("Task Info task obyekti düzgün deyil.");
+            fail(label + " task obyekti düzgün deyil.");
           if (
             data.task.taskNumber != null &&
             (!isPortalId(data.task.taskNumber) ||
               String(data.task.taskNumber) !== taskNumber)
           )
-            fail("Task Info taskNumber seçilmiş tapşırıqla uyğun gəlmir.");
+            fail(label + " taskNumber seçilmiş tapşırıqla uyğun gəlmir.");
           if (data.task.type != null && data.task.type !== task.taskType)
-            fail("Task Info type seçilmiş tapşırıqla uyğun gəlmir.");
+            fail(label + " type seçilmiş tapşırıqla uyğun gəlmir.");
         }
         if (
           data.document != null &&
           (typeof data.document !== "object" || Array.isArray(data.document))
         )
-          fail("Task Info document obyekti düzgün deyil.");
+          fail(label + " document obyekti düzgün deyil.");
         for (const number of [
           data.registerNumber,
           data.document?.documentNumber,
@@ -2795,7 +2914,7 @@ export default defineUnlistedScript(() => {
             number != null &&
             (!isPortalId(number) || String(number) !== task.documentId)
           )
-            fail("Task Info sənəd nömrəsi seçilmiş sənədlə uyğun gəlmir.");
+            fail(label + " sənəd nömrəsi seçilmiş sənədlə uyğun gəlmir.");
       }
 
       function isPortalId(value: unknown): value is Engine.PortalId {
@@ -2902,6 +3021,7 @@ export default defineUnlistedScript(() => {
           path,
           undefined,
           "AdminDocReview main attachment downloaded təsdiqi",
+          task,
         );
 
         return {
@@ -2944,6 +3064,7 @@ export default defineUnlistedScript(() => {
           path,
           { comment: "" },
           "AdminDocReview oxunmuş kimi qeyd etmə",
+          task,
         );
 
         return {
@@ -3054,6 +3175,7 @@ export default defineUnlistedScript(() => {
           path,
           { comment: "" },
           task.taskType + " markAsRead",
+          task,
         );
 
         return {
@@ -3082,6 +3204,13 @@ export default defineUnlistedScript(() => {
         const attachments = Array.isArray(result.data)
           ? result.data
           : result.data.attachmentFiles;
+        if (!Array.isArray(result.data))
+          validateTaskIdentity(
+            task,
+            result.data,
+            undefined,
+            "Attachment Files",
+          );
 
         const normalizedAttachments = attachments.map((file) => {
           if (!file || typeof file !== "object" || Array.isArray(file))
@@ -3431,7 +3560,12 @@ export default defineUnlistedScript(() => {
 
               const contentType =
                 fileResponse.headers.get("content-type") || "";
-              if (/application\/json|\+json|text\/html/i.test(contentType)) {
+              if (
+                isJsonContentType(contentType) ||
+                /^(?:text\/html|application\/xhtml\+xml)$/i.test(
+                  contentType.split(";", 1)[0]!.trim(),
+                )
+              ) {
                 void fileResponse.body?.cancel().catch(() => {});
                 fail("Fayl əvəzinə JSON/HTML cavabı alındı: " + contentType);
               }
@@ -3765,6 +3899,12 @@ export default defineUnlistedScript(() => {
             if (readContract.enabled) {
               const actions = await apiJson<Record<string, unknown>>(
                 readContract.actionsPath,
+                task.taskType + " Read Actions",
+              );
+              validateTaskIdentity(
+                task,
+                actions,
+                undefined,
                 task.taskType + " Read Actions",
               );
               const readStatusBeforeMutation = await getTaskInfoOptional(task);

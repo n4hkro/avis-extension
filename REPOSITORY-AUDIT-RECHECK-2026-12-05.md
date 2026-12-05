@@ -44,7 +44,7 @@ Lokal sübut kökü: `test-results/repository-audit-recheck-2026-12-05/`. Aşağ
 | Köhnə release-lər | SHA-256, CRC, ZIP path/manifest | 28/28 uyğun və dəyişməz | historical-archive-validation.json |
 | Yeni release-lər | Sabit ZIP metadata-sı, manifest və build-bayt müqayisəsi | Hər paketdə 12 production faylı | release-validation.json |
 
-Yekun tam verify **5 dekabr 2026, 19:44:48–19:49:11 UTC** intervalında exit 0 ilə tamamlandı. Stage edilmiş məzmunun scan-i, diff və push qəbzi işin sonunda ayrıca yekun bölmədə qeydə alınır. Uğursuz cəhdlər silinmir və pass kimi təqdim edilmir.
+Yekun tam verify **5 dekabr 2026, 19:44:48–19:49:11 UTC** intervalında exit 0 ilə tamamlandı. Stage edilmiş məzmunun scan-i, diff və push qəbzi aşağıdakı yekun bölmədə qeydə alınıb. Uğursuz cəhdlər silinmir və pass kimi təqdim edilmir.
 
 Semgrep-in default limitində `javascript.browser.security.raw-html-concat.raw-html-concat` qaydası `src/entrypoints/console.ts` üzərində timeout verdi. Exit 0/0 finding kifayət sayılmadı; 60 saniyəlik hədəf scan bu boşluğu bağladı. Scanner parsed-lines göstəricisi test coverage faizi deyil.
 
@@ -131,6 +131,40 @@ Dashboard 320/360/768/1440 px horizontal overflow, klaviatura ilə input/action-
 7. Lokal capture olmadıqda 43 replay halı işləmir; 831 müstəqil test ayrıca keçib. Sonrakı server təsdiqləri test modelidir. Tarixi sənədlərdəki bütün köhnə müşahidələr yenidən yaradılmayıb.
 8. Code coverage faizi, bütün assistive-tech variantları və production soak testi çıxarılmayıb. Dependency/SAST/secret scan gələcək advisory və sıfır-gün qüsurlar üçün zəmanət deyil.
 
-## GitHub hazırlığı
+## GitHub nəticəsi
 
-Remote `https://github.com/n4hkro/avis-extension.git`; yalnız origin/main nəzərdə tutulur. `orkhust/avis` ayrıca source remote-dur və ona push edilmir. GitHub API müşahidəsi: default branch main, push permission true, protected=false, tətbiq edilən rules siyahısı boş. Mövcud Git identikliyi saxlanılır. Commit və push yalnız diff, test, staged məzmun və secret yoxlamasından sonra edilir; nəticə qəbzi aşağıda əlavə olunur. Force push, history rewrite və production deploy yoxdur.
+Remote `https://github.com/n4hkro/avis-extension.git`; push yalnız `origin/main`-ə edildi. `orkhust/avis` ayrıca source remote-dur və ona push edilmədi. GitHub API müşahidəsi: default branch main, push permission true, protected=false, tətbiq edilən rules siyahısı boş. Mövcud Git identikliyi saxlanıldı. Force push, history rewrite və production deploy edilmədi.
+
+Kod/paket/audit commit-i: **`c996bf92d0bed05516d1a79df3f656548315c116`** — `Fix popup controls and contrast; audit release 2.2.12`.
+17 fayl dəyişdi: iki runtime faylı, iki native skript, iki unit test/helper, üç versiya config-i, üç README, checksum siyahısı, iki hesabat və iki yeni ZIP.
+Üç yeni popup unit halı, native pending-start/contrast yoxlamaları və slow-status lifecycle regression-u mövcuddur.
+
+| Yekun əməliyyat | Təsdiqlənmiş nəticə | Lokal sübut |
+|---|---|---|
+| Staged snapshot secret scan | 131 fayl / 30 ZIP, təxminən 18.90 MB; Gitleaks exit 0, 0 tapıntı | gitleaks-staged.json/log, gitleaks-staged-exit.txt |
+| Diff/index | 17 nəzərdə tutulan fayl; unstaged dəyişiklik yoxdur; diff --check pass | precommit-validation.json, implementation-commit.log |
+| Sənəd linkləri | 86 lokal link, 0 çatışmayan hədəf | documentation-link-check-final.json |
+| Release/lock son tutuşdurması | İki yeni ZIP son build-lə eynidir; 30 checksum uyğun; 28 köhnə ZIP və bütün dependency versiyaları dəyişməyib | precommit-validation.json, release-validation.json |
+| Dry-run | `git push --dry-run origin main`, exit 0 | push-dry-run.log |
+| Normal push | `git push origin main`, exit 0; cb674b3 → c996bf9 | push-implementation.log |
+| Remote/GitHub təsdiqi | `git ls-remote --heads origin main` və `gh api repos/n4hkro/avis-extension/commits/main --jq .sha` eyni c996bf92… hash-i qaytardı | push-implementation-receipt.json |
+| Təsdiq vaxtı | 5 dekabr 2026, **19:51:11 UTC**; push-dan sonra iş ağacı təmiz | push-implementation-receipt.json |
+
+Bu qəbz ayrıca sənədləşmə commit-i ilə saxlanılır; yuxarıdakı hash yoxlanmış kod/paket commit-inə aiddir. Öz hash-ini sənədin daxilinə yazmaq əvəzinə son sənədləşmə commit-i və onun remote təsdiqi `push-final-receipt.json` lokal qəbzində və yekun istifadəçi cavabında verilir. Bu əlavə yalnız hesabat mətnini dəyişir; runtime/test/build çıxışı dəyişmir. Sənədləşmə əlavəsi ayrıca diff və secret yoxlamasından keçirilir.
+
+## Son yoxlama siyahısı
+
+- [x] Repository kökü və başlanğıc vəziyyəti qeydə alındı.
+- [x] Başlanğıcda istifadəçi dəyişikliyi olmadığı təsdiqləndi; unrelated fayl dəyişdirilmədi.
+- [x] Bütün tracked fayllar inventarlaşdırıldı; generated/vendor/binary/fixture sərhədləri izah edildi.
+- [x] Bütün aktiv mənbə, test və skript sətrləri, riskli kod yolları oxundu.
+- [x] Arxitektura və dizayn qərarları, alternativlər və uyğunluq təsiri qeyd edildi.
+- [x] Təhlükəsizlik, auth, məlumat və məxfilik sərhədləri yoxlandı.
+- [x] Performans və müşahidə ediləbilənlik ölçüldü; tətbiq olunmayan qatlar ayrıldı.
+- [x] Hər tapıntı real failure, ölçmə və ya texniki sübutla təsdiqləndi.
+- [x] Hər düzəliş üçün regression mövcuddur; red/green nəticələr saxlanıldı.
+- [x] Yekun lint, type-check, build və uyğun unit/native testlər keçdi.
+- [x] Dependency, SAST, staged secret və Git history scan nəticələri tamamlandı və triage edildi.
+- [x] Diff, commit, remote və branch yoxlandı; dry-run keçdi.
+- [x] Normal GitHub push-u iki müstəqil SHA yoxlaması ilə təsdiqləndi.
+- [x] Qalan risklər, test məhdudiyyətləri və deployment/migration/rollback təsiri yazıldı.

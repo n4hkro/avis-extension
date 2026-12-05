@@ -27,6 +27,7 @@ interface Task {
   reactOnly?: boolean;
   staleReact?: "props" | "fiber" | "child";
   staleDom?: boolean;
+  taskStatus?: string;
 }
 interface Scenario {
   name: string;
@@ -64,6 +65,8 @@ interface Scenario {
   deviceInfo?: { ip: string; mac: string; userName: string };
   firstFileFailure?: boolean;
   expectedFileRequests?: number;
+  expectedSkippedInProgress?: number;
+  busyDuringConfirmation?: boolean;
   tableState?:
     | "loading"
     | "busy"
@@ -71,7 +74,15 @@ interface Scenario {
     | "empty"
     | "hidden-first"
     | "multiple"
-    | "data-region";
+    | "data-region"
+    | "missing-region"
+    | "missing-table"
+    | "missing-tbody"
+    | "multiple-regions"
+    | "multiple-tables"
+    | "hidden-region"
+    | "data-thead"
+    | "data-tfoot";
   expectedStartupError?: string;
 }
 type AuditWorkerGlobal = typeof globalThis & {
@@ -162,6 +173,75 @@ async function main() {
   ]);
   const traversalName = new TextEncoder().encode("../outside.txt");
   const scenarios: Scenario[] = [
+    ...(
+      [
+        "missing-region",
+        "missing-table",
+        "missing-tbody",
+        "multiple-regions",
+        "multiple-tables",
+      ] as const
+    ).map((tableState) => ({
+      name: "primary-data-" + tableState,
+      tableState,
+      fileName: "notice.pdf",
+      body: pdf,
+      expectedStartupError: "məlumat hissəsi",
+    })),
+    ...(["hidden-region", "data-thead", "data-tfoot"] as const).map(
+      (tableState) => ({
+        name: "primary-data-" + tableState,
+        tableState,
+        fileName: "notice.pdf",
+        body: pdf,
+        expectedType: "PDF",
+      }),
+    ),
+    {
+      name: "skip-visibly-busy-task",
+      fileName: "notice.pdf",
+      body: pdf,
+      tasks: [{ ...first, taskStatus: "IN_PROGRESS" }, second],
+      expectedSkippedInProgress: 1,
+    },
+    {
+      name: "skip-server-busy-task",
+      fileName: "notice.pdf",
+      body: pdf,
+      statusReplies: [
+        { downloaded: false, isRead: false, task: { status: "IN_PROGRESS" } },
+      ],
+      expectedSkippedInProgress: 1,
+    },
+    {
+      name: "task-busy-before-attachments",
+      fileName: "notice.pdf",
+      body: pdf,
+      statusReplies: [
+        { downloaded: false, isRead: false },
+        { downloaded: false, isRead: false, task: { status: "IN_PROGRESS" } },
+      ],
+      blocked: true,
+    },
+    {
+      name: "task-busy-after-file",
+      fileName: "notice.pdf",
+      body: pdf,
+      statusReplies: [
+        { downloaded: false, isRead: false },
+        { downloaded: false, isRead: false },
+        { downloaded: true, isRead: false, task: { status: "IN_PROGRESS" } },
+      ],
+      blocked: true,
+      expectedDownloadsOnFailure: 1,
+    },
+    {
+      name: "accepted-read-transient-busy",
+      fileName: "notice.pdf",
+      body: pdf,
+      busyDuringConfirmation: true,
+      expectedType: "PDF",
+    },
     ...(["loading", "busy", "spinner", "multiple"] as const).map(
       (tableState) => ({
         name: "table-lifecycle-" + tableState,
@@ -1016,6 +1096,18 @@ async function main() {
               contentType: "application/json",
               body: Buffer.from(selected.statusBody),
             });
+          if (
+            selected.busyDuringConfirmation &&
+            read.has(task.taskId) &&
+            statusCalls === 6
+          )
+            return route.fulfill({
+              json: {
+                downloaded: true,
+                isRead: false,
+                task: { status: "IN_PROGRESS" },
+              },
+            });
           return route.fulfill({
             json: selected.statusReplies?.[statusCalls - 1] ?? {
               downloaded: downloaded.has(task.taskId),
@@ -1225,7 +1317,7 @@ async function main() {
           for (const task of tasks) {
             const row = document.createElement("tr");
             row.hidden = task.hidden ?? false;
-            const key = `ExamineDoc#${task.documentId}#${task.taskId}#NEW`;
+            const key = `ExamineDoc#${task.documentId}#${task.taskId}#${task.taskStatus ?? "NEW"}`;
             if (task.reactOnly)
               Object.assign(row, { __reactProps$audit: { rowKey: key } });
             else row.setAttribute("data-row-key", key);
@@ -1291,6 +1383,41 @@ async function main() {
           } else if (tableState === "data-region") {
             primary.querySelector(".vis-table-header table")!.innerHTML =
               '<tr data-row-key="ExamineDoc#other-doc#other-task#NEW"><td>Header widget</td></tr>';
+          } else if (tableState === "missing-region") {
+            primary.querySelector(".vis-table-body")!.className =
+              "vis-table-header";
+          } else if (tableState === "missing-table") {
+            primary.querySelector(".vis-table-body")!.innerHTML =
+              '<div data-row-key="ExamineDoc#doc-1#task-1#NEW">Task</div>';
+          } else if (tableState === "missing-tbody") {
+            primary.querySelector(".vis-table-body table")!.innerHTML =
+              '<thead><tr data-row-key="ExamineDoc#doc-1#task-1#NEW"><th>Header widget</th></tr></thead>';
+          } else if (
+            tableState === "multiple-regions" ||
+            tableState === "hidden-region"
+          ) {
+            primary.insertAdjacentHTML(
+              "afterbegin",
+              `<div ${tableState === "hidden-region" ? "hidden" : ""} class="vis-table-content"><table><tbody><tr data-row-key="ExamineDoc#other-doc#other-task#NEW"><td>Other region</td></tr></tbody></table></div>`,
+            );
+          } else if (tableState === "multiple-tables") {
+            primary
+              .querySelector(".vis-table-body")!
+              .insertAdjacentHTML(
+                "beforeend",
+                '<table><tr data-row-key="ExamineDoc#other-doc#other-task#NEW"><td>Other table</td></tr></table>',
+              );
+          } else if (
+            tableState === "data-thead" ||
+            tableState === "data-tfoot"
+          ) {
+            const section = tableState === "data-thead" ? "thead" : "tfoot";
+            primary
+              .querySelector(".vis-table-body table")!
+              .insertAdjacentHTML(
+                "afterbegin",
+                `<${section}><tr data-row-key="ExamineDoc#other-doc#other-task#NEW"><td>Widget</td></tr></${section}>`,
+              );
           }
           if (unrelatedRows) {
             const root = document.querySelector('[data-testid="task-table"]')!;
@@ -1417,6 +1544,27 @@ async function main() {
         results.push({ scenario: scenario.name, summary: run.summary });
         continue;
       }
+      if (scenario.expectedSkippedInProgress !== undefined) {
+        assert.equal(run.summary.outcome, "success", scenario.name);
+        assert.equal(
+          run.summary.skippedInProgress,
+          scenario.expectedSkippedInProgress,
+          scenario.name,
+        );
+        assert.equal(run.summary.processedTasks, 0, scenario.name);
+        assert.equal(
+          requests.length,
+          scenario.name === "skip-server-busy-task" ? 1 : 0,
+          scenario.name,
+        );
+        assert.equal(
+          (await browserDownloads()).length,
+          beforeDownloads,
+          scenario.name,
+        );
+        results.push({ scenario: scenario.name, summary: run.summary });
+        continue;
+      }
       if (scenario.expectedFileRequests !== undefined)
         assert.equal(
           requests.filter(({ path }) =>
@@ -1427,7 +1575,10 @@ async function main() {
         );
       if (
         scenario.tableState === "hidden-first" ||
-        scenario.tableState === "data-region"
+        scenario.tableState === "data-region" ||
+        scenario.tableState === "hidden-region" ||
+        scenario.tableState === "data-thead" ||
+        scenario.tableState === "data-tfoot"
       ) {
         assert.equal(
           requests.some(({ path }) => /other-task/.test(path)),
@@ -1490,6 +1641,14 @@ async function main() {
           tasks.find((item) => item.taskId === task.taskId)?.title,
         );
         assert.equal(run.summary.readMarkedTotal, 1, scenario.name);
+        if (scenario.busyDuringConfirmation) {
+          assert.equal(task.readConfirmation?.attempts, 2, scenario.name);
+          assert.equal(
+            requests.filter((request) => request.method === "POST").length,
+            1,
+            scenario.name,
+          );
+        }
         assert.equal(
           file.verification?.type,
           scenario.expectedType,

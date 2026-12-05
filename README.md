@@ -1,6 +1,8 @@
-# AVIS/KARG Attachment Assistant 2.2.8
+# AVIS/KARG Attachment Assistant 2.2.9
 
 AVIS tapşırıqlar səhifəsində görünən qoşmaları yoxlayan, brauzerdə endirilməsini təsdiqləyən və dəstəklənən növlər üçün serverdə oxunma statusunu idarə edən TypeScript extension.
+
+**2.2.9** portalın `IN_PROGRESS` tapşırıqlarını ötürür və sayını paneldə göstərir. Emal zamanı oxunan aktual status məşğul vəziyyətə keçərsə yeni əməliyyat göndərilmir; qəbul edilmiş oxunmanın server təsdiqi təkrarsız gözlənilir. ORDER statusu ilə birlikdə Task Management də yenilənir. Əsas RcTable üçün bir görünən məlumat hissəsi/table/tbody tələb olunur; natamam və ya birmənalı olmayan quruluş rədd edilir, thead/tfoot widget-ləri növbəyə və taskType nişanlarına düşmür. Optional task metadatasının tipləri yoxlanır. Mənbə və sınaq xəritəsi: [AVIS-CAPTURE-AVAILABILITY-REVIEW.md](AVIS-CAPTURE-AVAILABILITY-REVIEW.md).
 
 **2.2.8** portalın cədvəl həyat dövrünü nəzərə alır: yüklənən və ya birdən çox görünən əsas cədvəldə emal başlamır, gizli köhnə görünüşlər və header/footer sətirləri növbəyə düşmür. Təsdiqlənmiş boş cədvəl uğurlu sıfır nəticə verir. File Storage təkrar cəhdindən əvvəl aktual qoşmalar yenidən yoxlanır. Bütün GET/PUT/POST sorğuları portalın `accepts` başlığını və varsa düzgün `device-info` sahələrini ötürür; verilən `document.category` seçilmiş modulla tutuşdurulur. Mənbə, düzəliş və sınaq xəritəsi: [AVIS-CAPTURE-LIFECYCLE-REVIEW.md](AVIS-CAPTURE-LIFECYCLE-REVIEW.md).
 
@@ -53,6 +55,7 @@ Firefox üçün `npm run build:firefox` işlədin. Çıxış `.output/firefox-mv
 
 - Task növləri: `AdminDocReview`, `ExamineDoc`, `IntDocExamine`, `OutDocExamine`. Naməlum növlərə API sorğusu göndərilmir.
 - Task növü filtri maksimum saydan əvvəl tətbiq edilir. Limit ilk uyğun görünən sətirlərə aiddir; artıq oxunmuş sətir də limiti tutur. Limitdən sonrakı sətirlər sorğulanmır.
+- `IN_PROGRESS` sətri də limiti tutur, lakin emala daxil edilmir. İlk server cavabında həmin status veriləndə də tapşırıq ötürülür; panel sayını ayrıca göstərir. Sonrakı status yoxlamasında məşğul vəziyyətə keçid növbəni dayandırır.
 - “Bütün uyğun bildirişlər” yalnız başlanğıcda DOM-da aşkar edilən sətirləri əhatə edir; pagination və avtomatik scroll yoxdur.
 - Sabit fasilə 0.1–60 saniyədir. Hər fayl və tapşırıqdan sonra tətbiq edilir.
 - Başlatma cavabı növbənin tamamlanmasını gözləmir. Popup və dashboard statusu yeniləyir; stop işləyən emalda aktivdir.

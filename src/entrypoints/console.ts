@@ -952,14 +952,39 @@ export default defineUnlistedScript(() => {
       }
       // Captured RcTable has separate header/body tables. Only its data
       // region owns queue rows; header/footer widgets must never take a limit.
-      const taskBody = taskTable?.classList.contains("vis-table")
-        ? [
-            ...taskTable.querySelectorAll<HTMLElement>(
-              ".vis-table-body,.vis-table-content",
-            ),
-          ].find((region) => region.closest(".vis-table") === taskTable)
-        : null;
-      const dataTable = taskBody?.querySelector("table");
+      const capturedTable = taskTable?.classList.contains("vis-table");
+      const taskBodies =
+        taskTable && capturedTable
+          ? [
+              ...taskTable.querySelectorAll<HTMLElement>(
+                ".vis-table-body,.vis-table-content",
+              ),
+            ].filter(
+              (region) =>
+                region.closest(".vis-table") === taskTable &&
+                isVisibleTaskElement(region),
+            )
+          : [];
+      const taskBody = taskBodies.length === 1 ? taskBodies[0]! : null;
+      const dataTables = [
+        ...(taskBody?.querySelectorAll<HTMLTableElement>("table") ?? []),
+      ].filter(
+        (table) =>
+          table.closest(".vis-table") === taskTable &&
+          table.closest(".vis-table-body,.vis-table-content") === taskBody &&
+          !table.parentElement?.closest("table") &&
+          isVisibleTaskElement(table),
+      );
+      const dataTable = dataTables.length === 1 ? dataTables[0]! : null;
+      // A recognized RcTable must have one complete data region. Falling
+      // back to its root during a mount could turn header widgets into tasks.
+      if (
+        capturedTable &&
+        (taskBodies.length !== 1 || !dataTable || !dataTable.tBodies.length)
+      )
+        fail(
+          "Tapşırıq cədvəlinin məlumat hissəsi hazır deyil və ya birmənalı deyil; səhifəni yeniləyib yenidən başladın.",
+        );
       const candidateElements = (
         taskBody ??
         taskTable ??
@@ -973,6 +998,14 @@ export default defineUnlistedScript(() => {
 
       for (const element of candidateElements) {
         if (dataTable && element.closest("table") !== dataTable) continue;
+        if (dataTable) {
+          const section = element.closest("tr")?.parentElement;
+          if (
+            section?.tagName !== "TBODY" ||
+            section.parentElement !== dataTable
+          )
+            continue;
+        }
         const enclosingRow = element
           .closest("tr,[role='row']")
           ?.parentElement?.closest("tr,[role='row']");
@@ -2877,11 +2910,17 @@ export default defineUnlistedScript(() => {
         task: Engine.DiscoveredTask,
       ): Promise<Engine.ApiCandidate<Engine.TaskInfo>> {
         if (task.taskType === "AdminDocReview") {
-          const context = await ensureAdminDocReviewContext(task, false, false);
-          if (adminReviewIsRead(context)) {
+          // The review DTO has no task status in the captured ORDER replies.
+          // Refresh Task Management as well so a busy task or changed identity
+          // cannot keep using its preflight context at later decision points.
+          const context = await ensureAdminDocReviewContext(task, true, false);
+          if (
+            adminReviewIsRead(context) ||
+            context.taskStatus === "IN_PROGRESS"
+          ) {
             return {
               data: {
-                isRead: true,
+                isRead: adminReviewIsRead(context),
                 taskNumber: context.taskNumber,
                 adminDocReviewContext: context,
               },
@@ -2999,6 +3038,28 @@ export default defineUnlistedScript(() => {
         if (data.task != null) {
           if (typeof data.task !== "object" || Array.isArray(data.task))
             fail(label + " task obyekti düzgün deyil.");
+          for (const value of [data.task.status, data.task.type])
+            if (value != null && typeof value !== "string")
+              fail(label + " task status/type formatı düzgün deyil.");
+          for (const value of [data.task.isNew, data.task.isErroneous])
+            if (value != null && typeof value !== "boolean")
+              fail(label + " task isNew/isErroneous formatı düzgün deyil.");
+          const lastAction = data.task.lastAction;
+          if (lastAction != null) {
+            if (typeof lastAction !== "object" || Array.isArray(lastAction))
+              fail(label + " task lastAction obyekti düzgün deyil.");
+            if (lastAction.code != null && typeof lastAction.code !== "string")
+              fail(label + " task lastAction.code formatı düzgün deyil.");
+            if (
+              lastAction.actionTs != null &&
+              typeof lastAction.actionTs !== "string" &&
+              !(
+                typeof lastAction.actionTs === "number" &&
+                Number.isFinite(lastAction.actionTs)
+              )
+            )
+              fail(label + " task lastAction.actionTs formatı düzgün deyil.");
+          }
           if (
             data.task.taskNumber != null &&
             (!isPortalId(data.task.taskNumber) ||
@@ -3054,11 +3115,28 @@ export default defineUnlistedScript(() => {
 
       async function getTaskInfoOptional(
         task: Engine.DiscoveredTask,
+        confirmingRead = false,
       ): Promise<Engine.OptionalTaskInfo> {
         // Status is required for every supported type. Fail closed on HTTP,
         // authentication and response-format errors.
         throwIfStopped();
-        return getTaskInfoAny(task);
+        const info = await getTaskInfoAny(task);
+        if (!confirmingRead && taskInProgress(info.data)) {
+          const error = new Error(
+            task.taskType +
+              ": tapşırıq serverdə emal olunur (IN_PROGRESS); yeni endirmə və oxunma əməliyyatı dayandırıldı.",
+          );
+          error.name = "AvisTaskInProgressError";
+          throw error;
+        }
+        return info;
+      }
+
+      function taskInProgress(info: Engine.TaskInfo): boolean {
+        return (
+          info.task?.status === "IN_PROGRESS" ||
+          info.adminDocReviewContext?.taskStatus === "IN_PROGRESS"
+        );
       }
 
       async function waitForServerDownloaded(
@@ -3110,7 +3188,9 @@ export default defineUnlistedScript(() => {
           attempt < CONFIG.SERVER_STATUS_POLL_ATTEMPTS;
           attempt++
         ) {
-          last = await getTaskInfoOptional(task);
+          // An already accepted mutation may be processed asynchronously.
+          // Observe it without sending another mutation while it is busy.
+          last = await getTaskInfoOptional(task, true);
 
           if (last.data?.isRead === true) {
             return { confirmed: true, ...last, attempts: attempt + 1 };
@@ -3467,12 +3547,32 @@ export default defineUnlistedScript(() => {
       async function preflightTask(
         task: Engine.DiscoveredTask,
       ): Promise<Engine.PreflightResult> {
-        const info = await getTaskInfoOptional(task);
+        // S02409 disables these rows and excludes them from bulk selection.
+        // Keep their position in the user's visible-row limit, like read rows.
+        throwIfStopped();
+        if (task.taskStatus === "IN_PROGRESS")
+          return {
+            task,
+            eligible: false,
+            skipReason: "IN_PROGRESS",
+            reason: "Tapşırıq serverdə emal olunur (IN_PROGRESS); ötürüldü.",
+            before: null,
+          };
+        const info = await getTaskInfoAny(task);
+        if (taskInProgress(info.data))
+          return {
+            task,
+            eligible: false,
+            skipReason: "IN_PROGRESS",
+            reason: "Tapşırıq serverdə emal olunur (IN_PROGRESS); ötürüldü.",
+            before: info.data,
+          };
 
         if (info.data?.isRead === true) {
           return {
             task,
             eligible: false,
+            skipReason: "ALREADY_READ",
             reason: "Serverdə artıq oxunub.",
             before: info.data,
           };
@@ -4338,9 +4438,13 @@ export default defineUnlistedScript(() => {
           (x) => x.status === "DUPLICATE_ATTACHMENT_SKIPPED",
         ).length,
         skippedAlreadyRead:
-          skippedPreflights.filter((check) => check.before?.isRead === true)
-            .length +
+          skippedPreflights.filter(
+            (check) => check.skipReason === "ALREADY_READ",
+          ).length +
           taskResults.filter((task) => task.status === "ALREADY_READ").length,
+        skippedInProgress: skippedPreflights.filter(
+          (check) => check.skipReason === "IN_PROGRESS",
+        ).length,
         skippedUnknownTaskCount: unsupportedTasks.length,
         unknownTaskTypes: unknownTypeSummary,
         supportedTaskTypes: [...SUPPORTED_TASK_TYPES],

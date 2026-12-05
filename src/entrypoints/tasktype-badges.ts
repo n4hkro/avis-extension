@@ -221,16 +221,34 @@ export default defineUnlistedScript(() => {
       ];
       const visibleTables = taskTables.filter(isVisible);
       const taskTable = visibleTables.length === 1 ? visibleTables[0] : null;
-      const taskBody = taskTable?.classList.contains("vis-table")
-        ? [
-            ...taskTable.querySelectorAll<HTMLElement>(
-              ".vis-table-body,.vis-table-content",
-            ),
-          ].find((region) => region.closest(".vis-table") === taskTable)
-        : null;
-      const dataTable = taskBody?.querySelector("table");
+      const capturedTable = taskTable?.classList.contains("vis-table");
+      const taskBodies =
+        taskTable && capturedTable
+          ? [
+              ...taskTable.querySelectorAll<HTMLElement>(
+                ".vis-table-body,.vis-table-content",
+              ),
+            ].filter(
+              (region) =>
+                region.closest(".vis-table") === taskTable && isVisible(region),
+            )
+          : [];
+      const taskBody = taskBodies.length === 1 ? taskBodies[0]! : null;
+      const dataTables = [
+        ...(taskBody?.querySelectorAll<HTMLTableElement>("table") ?? []),
+      ].filter(
+        (table) =>
+          table.closest(".vis-table") === taskTable &&
+          table.closest(".vis-table-body,.vis-table-content") === taskBody &&
+          !table.parentElement?.closest("table") &&
+          isVisible(table),
+      );
+      const dataTable = dataTables.length === 1 ? dataTables[0]! : null;
+      const incompleteData =
+        capturedTable &&
+        (taskBodies.length !== 1 || !dataTable || !dataTable.tBodies.length);
       const elements =
-        taskTables.length && !taskTable
+        (taskTables.length && !taskTable) || incompleteData
           ? []
           : [
               ...(
@@ -242,6 +260,14 @@ export default defineUnlistedScript(() => {
       const activeBadges = new Set<HTMLElement>();
       for (const element of elements) {
         if (dataTable && element.closest("table") !== dataTable) continue;
+        if (dataTable) {
+          const section = element.closest("tr")?.parentElement;
+          if (
+            section?.tagName !== "TBODY" ||
+            section.parentElement !== dataTable
+          )
+            continue;
+        }
         if (taskTable && !isVisible(element)) continue;
         const enclosingRow = element
           .closest("tr,[role='row']")

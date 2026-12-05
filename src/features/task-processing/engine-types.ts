@@ -378,6 +378,7 @@ export interface TaskResult {
 export interface PreflightResult {
   task: DiscoveredTask;
   eligible: boolean;
+  skipReason?: "ALREADY_READ" | "IN_PROGRESS";
   reason?: string;
   before: TaskInfo | null;
 }
@@ -413,6 +414,7 @@ export interface EngineSummary extends Record<string, unknown> {
   confidentialSkipped: number;
   duplicateSkipped: number;
   skippedAlreadyRead: number;
+  skippedInProgress: number;
   skippedUnknownTaskCount: number;
   unknownTaskTypes: UnknownTaskGroup[];
   supportedTaskTypes: string[];

@@ -1,4 +1,4 @@
-# AVIS/KARG Browser Extension 2.2.8
+# AVIS/KARG Browser Extension 2.2.9
 
 Hazır paketlər və quraşdırma: [releases/](releases/README.md). Mənbədən build üçün:
 
@@ -10,6 +10,8 @@ npm run build
 Chrome-da `chrome://extensions` səhifəsində Developer mode aktiv edib `.output/chrome-mv3` qovluğunu **Load unpacked** ilə yükləyin. AVIS portalının `https://avis2.taxes.gov.az/member/tasks` səhifəsini açın və extension ikonuna basın.
 
 - Seçilmiş task növləri işlənir. Maksimum say ilk uyğun görünən sətirlərə tətbiq edilir; artıq oxunmuş sətirlər də həmin saya daxildir.
+- `IN_PROGRESS` tapşırıqları ötürülür və paneldə ayrıca sayılır; limitdə yerləri saxlanır. Sonrakı aktual status məşğul vəziyyətə keçərsə yeni mutation göndərilmir. ORDER üçün Task Management də statusla birlikdə yenilənir.
+- Tanınmış RcTable üçün yalnız bir görünən məlumat hissəsi, bir əsas table və tbody qəbul edilir; natamam/birmənalı olmayan quruluşda emal başlamır. thead/tfoot widget-ləri emala və taskType nişanlarına daxil edilmir.
 - Limitsiz seçim yalnız görünən DOM sətirlərini əhatə edir; başqa səhifələr avtomatik açılmır.
 - Cədvəl yüklənərkən köhnə sətirlər emal edilmir. Yalnız bir görünən əsas cədvəl seçilir və portalın məlumat hissəsi işlənir. Təsdiqlənmiş boş cədvəl sıfır nəticə ilə uğurla tamamlanır.
 - Fasilə 0.1–60 saniyə aralığındadır. Ayarlar popup və dashboard üçün eyni sxemlə saxlanır.
@@ -37,6 +39,8 @@ Firefox build: `npm run build:firefox`. Tam yoxlama: `npm run verify`.
 İmzalama, approval, qeydiyyat və yönləndirmə əməliyyatları başladılmır. BDOC üzrə yalnız dəstəklənən imza/digest uyğunluğu yoxlanır; sertifikat trust chain və revocation təsdiqi aparılmır. Bütün formatlar üçün tam sənəd validatoru yoxdur.
 
 Ətraflı quraşdırma, testlər və məhdudiyyətlər [README.md](README.md), bütün 29 audit düzəlişi [AUDIT-FIXES.md](AUDIT-FIXES.md) daxilindədir. Orijinal README dəyişməz olaraq `tests/fixtures/upstream/README-EXTENSION.md` daxilində saxlanılır.
+
+2.2.9 üzrə tapşırıq əlçatanlığı, RcTable sahibliyi, metadata yoxlamaları və sınaqlar [AVIS-CAPTURE-AVAILABILITY-REVIEW.md](AVIS-CAPTURE-AVAILABILITY-REVIEW.md) daxilindədir.
 
 2.2.8 üzrə cədvəl həyat dövrü, təkrar sorğu və başlıq müqavilələrinin təhlili [AVIS-CAPTURE-LIFECYCLE-REVIEW.md](AVIS-CAPTURE-LIFECYCLE-REVIEW.md) daxilindədir.
 

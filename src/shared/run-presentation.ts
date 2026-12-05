@@ -21,5 +21,6 @@ export function summaryText(summary: Record<string, unknown>): string {
       : outcome === "error"
         ? "Emal xəta ilə dayandı"
         : "Emal tamamlandı";
-  return `${prefix}: ${Number(summary.processedTasks ?? 0)} bildiriş, ${Number(summary.filesDownloadedCompleted ?? summary.filesDownloadedTriggered ?? 0)} fayl, ${Number(summary.taskErrors ?? 0)} tapşırıq xətası, ${Number(summary.fileErrors ?? 0)} fayl xətası.`;
+  const skipped = Number(summary.skippedInProgress ?? 0);
+  return `${prefix}: ${Number(summary.processedTasks ?? 0)} bildiriş, ${Number(summary.filesDownloadedCompleted ?? summary.filesDownloadedTriggered ?? 0)} fayl, ${Number(summary.taskErrors ?? 0)} tapşırıq xətası, ${Number(summary.fileErrors ?? 0)} fayl xətası.${skipped > 0 ? ` ${skipped} bildiriş serverdə emal olunduğu üçün ötürüldü.` : ""}`;
 }

@@ -246,10 +246,22 @@ təsdiqləndi. GitHub API-də push icazəsi var, branch protected deyil və effe
 rule siyahısı boşdur. Remote HEAD audit olunan `c5715ad...` ilə eyni idi.
 `environment-and-github.json` həmin yoxlamanın UTC vaxtını saxlayır.
 
-Hesabat və inventarın son diff-i, secret scan və commit məzmunu yoxlanıldıqdan
-sonra normal `git push --dry-run origin main` və `git push origin main` icra
-ediləcək. Bu bölmədəki yekun commit/push qəbzi yalnız faktiki remote yoxlamasından
-sonra tamamlanacaq; bu mərhələdə push edilmiş kimi təqdim edilmir.
+Hesabat və inventarın son diff-i, 133 fayllıq secret scan və commit məzmunu
+yoxlanıldı. Yalnız iki yeni Markdown faylı commit edildi:
+`e3ef14245996205b1800d82c38fce48907784fef`
+(`docs: record verified repository audit for 2.2.12`).
+
+`git push --dry-run origin main` və `git push origin main` exit 0 ilə tamamlandı.
+5 dekabr 2026, **20:19:07 UTC** yoxlamasında `git ls-remote --heads origin main`
+və `gh api repos/n4hkro/avis-extension/commits/main` eyni tam commit hash-ini
+qaytardı. İş ağacı təmiz idi. Sübut: `github-publication.json`,
+`push-dry-run.log`, `push.log`, `push-remote-check.log`, `push-api-check.log`.
+
+Bu bölmənin əlavə edilməsi yalnız push qəbzinin sənədləşdirilməsidir; audit
+olunan implementation və bütün 131 ilkin fayl dəyişməzdir. Qəbzi əlavə edən
+sənəd commit-inin dəqiq hash-i Git tarixçəsində, onun ayrıca yekun remote/API
+yoxlaması isə lokal `github-final-publication.json` daxilində saxlanılır.
+Force push, history rewrite və production deploy aparılmayıb.
 
 ## Protokolun son yoxlaması
 
@@ -265,5 +277,5 @@ sonra tamamlanacaq; bu mərhələdə push edilmiş kimi təqdim edilmir.
 - [x] Dependency, current/history secret scan və SAST nəticələri tam göstərildi.
 - [x] Təmiz npm ci və capture-sız test variantı işlədi.
 - [x] Deploy/migration/rollback təsiri və README uyğunluğu nəzərdən keçirildi.
-- [ ] Yekun sənəd diff-i/commit və normal push sonrası GitHub HEAD təsdiqi.
+- [x] Yekun sənəd diff-i/commit və normal push sonrası GitHub HEAD təsdiqi.
 - [x] Sınaqdan keçirilməyən hissələr və qalan risklər ayrıca göstərildi.

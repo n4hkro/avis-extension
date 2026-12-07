@@ -358,11 +358,10 @@ export default defineUnlistedScript(() => {
             throw sessionChanged(
               "AVİS sessiyası təsdiqlənmədi (HTTP 401); portala yenidən daxil olun.",
             );
-          // A 403 can mean a task permission failure or an expired login.
-          // Its body is never a successful document/control response; only
-          // explicit authentication evidence turns it into a global stop.
-          if (response.status === 403)
-            await inspectUnexpectedPortalBody(response);
+          // Error statuses can wrap an expired login, even behind a proxy's
+          // 5xx. Detect explicit authentication loss before any GET retry.
+          // These bodies are never used as successful documents or controls.
+          if (!response.ok) await inspectUnexpectedPortalBody(response);
         } catch (error) {
           void response.body?.cancel().catch(() => {});
           throw error;
@@ -476,9 +475,19 @@ export default defineUnlistedScript(() => {
           CONFIG.MAX_JSON_SIZE_BYTES,
           label,
         );
+        // Control JSON remains UTF-8. Detect a non-UTF-8 login before decoding:
+        // ASCII UTF-16 without a BOM is also valid UTF-8 containing NUL bytes,
+        // so relying on the UTF-8 decoder's catch would miss session loss.
+        const encoding = attachmentTextEncoding(bytes.slice(0, 8), [
+          response.headers.get("content-type") || "",
+        ]);
+        if (encoding !== "utf-8")
+          inspectPortalRejection(new TextDecoder(encoding).decode(bytes));
         try {
           return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
         } catch {
+          if (encoding === "utf-8")
+            inspectPortalRejection(new TextDecoder().decode(bytes));
           return fail(label + ": JSON cavabının UTF-8 baytları düzgün deyil.");
         }
       }
@@ -617,8 +626,12 @@ export default defineUnlistedScript(() => {
         try {
           data = JSON.parse(text);
         } catch {
+          // A JSON Content-Type is not proof of a JSON body. Preserve a
+          // session rejection even when a gateway mislabeled HTML/plain text.
+          inspectPortalRejection(text);
           return fail(label + ": JSON cavabı düzgün deyil.");
         }
+        if (typeof data === "string") plainResponseError(data);
         const scopes: (Set<string> | null)[] = [];
         let expectsKey = false;
         for (let index = 0; index < text.length; index++) {
@@ -721,15 +734,7 @@ export default defineUnlistedScript(() => {
         ).trim();
         if (text) {
           if (!isJsonContentType(contentType)) {
-            plainResponseError(text);
-            markupResponseError(text);
-            let unexpected: unknown;
-            try {
-              unexpected = JSON.parse(text);
-            } catch {
-              // The caller still rejects non-JSON operation responses.
-            }
-            attachmentResponseError(unexpected);
+            inspectPortalRejection(text);
             fail(
               `${label} [${path}]: əməliyyat JSON əvəzinə naməlum cavab qaytardı.`,
             );
@@ -2589,6 +2594,12 @@ export default defineUnlistedScript(() => {
         const items = Array.isArray(data) ? data : [data];
         let rejection: string | null = null;
         for (const item of items) {
+          // Strings nested under error/errors still carry explicit failures.
+          // Ordinary document arrays and strings are not error envelopes.
+          if (depth > 0 && typeof item === "string") {
+            const error = plainResponseError(item);
+            if (error) rejection = error;
+          }
           if (!item || typeof item !== "object" || Array.isArray(item))
             continue;
           const value = item as Record<string, unknown>;
@@ -2699,18 +2710,72 @@ export default defineUnlistedScript(() => {
           response.headers.get("content-type") || "",
         ]);
         const text = new TextDecoder(encoding).decode(bytes);
+        inspectPortalRejection(text);
+      }
+
+      function inspectPortalRejection(text: string): void {
         plainResponseError(text);
-        markupResponseError(text);
         let data: unknown;
         try {
           data = JSON.parse(text);
         } catch {
           /* Still rejected by the caller. */
         }
+        if (data === undefined) markupResponseError(text);
+        if (typeof data === "string") plainResponseError(data);
         attachmentResponseError(data);
       }
 
-      function markupResponseError(text: string): string | null {
+      function markupResponseError(
+        text: string,
+        declaredHtml = false,
+      ): string | null {
+        const htmlElement =
+          /^(?:html|head|body|title|meta|link|style|script|div|span|p|h[1-6]|table|thead|tbody|tr|td|th|section|article|main|header|footer|form|input|button|a|img|ul|ol|li|pre|br|hr|b|strong|em|iframe|frameset|center|font|small|big|i|u|s|label|select|textarea|fieldset|legend|dl|dt|dd|blockquote|address|nav|aside|figure|details|summary)$/i;
+        // XML document fields must not be interpreted as HTML headings/forms.
+        // Recognize Error/SOAP envelopes before the HTML parser loses namespaces.
+        if (text.trimStart().startsWith("<")) {
+          const xml = new DOMParser().parseFromString(text, "application/xml");
+          const xmlRoot = xml.documentElement;
+          const soap = new Set([
+            "http://schemas.xmlsoap.org/soap/envelope/",
+            "http://www.w3.org/2003/05/soap-envelope",
+          ]);
+          if (xmlRoot && !xml.getElementsByTagName("parsererror").length) {
+            if (
+              (/^(?:error|fault|exception)$/i.test(xmlRoot.localName) &&
+                [...xmlRoot.children].some((node) =>
+                  /^(?:code|message|faultcode|faultstring)$/i.test(
+                    node.localName,
+                  ),
+                )) ||
+              (soap.has(xmlRoot.namespaceURI || "") &&
+                [...xml.getElementsByTagNameNS(xmlRoot.namespaceURI, "Fault")]
+                  .length > 0)
+            ) {
+              for (const node of xml.getElementsByTagName("*")) {
+                if (
+                  /^(?:code|status|statuscode|message|faultcode|faultstring|text|reason)$/i.test(
+                    node.localName,
+                  )
+                ) {
+                  const value = (node.textContent || "").trim();
+                  plainResponseError(value);
+                  if (
+                    /^(?:code|status|statuscode)$/i.test(node.localName) &&
+                    value === "401"
+                  )
+                    throw sessionChanged(
+                      "Fayl əvəzinə girişin itirildiyini bildirən XML cavabı alındı (401).",
+                    );
+                }
+              }
+              return "Fayl əvəzinə serverin XML/SOAP xəta cavabı alındı.";
+            }
+            if (!declaredHtml && !htmlElement.test(xmlRoot.localName))
+              return null;
+          }
+        }
         // Template contents are inert, including images, scripts and frames.
         // Never attach this tree to the live page or parse as an active document.
         const template = document.createElement("template");
@@ -2731,12 +2796,17 @@ export default defineUnlistedScript(() => {
           throw sessionChanged(
             "Fayl əvəzinə giriş/sessiya səhifəsi alındı; portala yenidən daxil olun.",
           );
+        // Presentation code and head text must not conceal a bare error body.
+        // This only changes the inert inspection tree, never the saved bytes.
+        for (const node of content.querySelectorAll(
+          "script,style,template,title",
+        ))
+          node.remove();
         const bodyError =
-          !root ||
-          /^(?:p|div|span|h[1-6]|pre|main|section|article|body)$/i.test(
-            root.localName,
-          )
-            ? plainResponseError(content.textContent || "")
+          !root || htmlElement.test(root.localName)
+            ? plainResponseError(
+                (content.textContent || "").replace(/\s+/g, " "),
+              )
             : null;
         if (bodyError) return bodyError;
         if (
@@ -2747,49 +2817,6 @@ export default defineUnlistedScript(() => {
           )
         )
           return "Fayl əvəzinə serverin HTML xəta səhifəsi alındı.";
-        // XML names are case sensitive and can have namespace prefixes. An
-        // HTML tree loses that information; inspect the inert XML tree too.
-        if (text.trimStart().startsWith("<")) {
-          const xml = new DOMParser().parseFromString(text, "application/xml");
-          const xmlRoot = xml.documentElement;
-          const soap = new Set([
-            "http://schemas.xmlsoap.org/soap/envelope/",
-            "http://www.w3.org/2003/05/soap-envelope",
-          ]);
-          if (
-            xmlRoot &&
-            ((/^(?:error|fault|exception)$/i.test(xmlRoot.localName) &&
-              [...xmlRoot.children].some((node) =>
-                /^(?:code|message|faultcode|faultstring)$/i.test(
-                  node.localName,
-                ),
-              )) ||
-              (soap.has(xmlRoot.namespaceURI || "") &&
-                [...xml.getElementsByTagNameNS(xmlRoot.namespaceURI, "Fault")]
-                  .length > 0))
-          ) {
-            // Only inspect fields inside a recognized Error/Fault envelope.
-            // An ordinary XML document may contain a Code or Message field.
-            const messages = [...xml.getElementsByTagName("*")]
-              .filter((node) =>
-                /^(?:message|faultstring|text|reason)$/i.test(node.localName),
-              )
-              .map((node) => (node.textContent || "").trim());
-            for (const message of messages) plainResponseError(message);
-            if (
-              messages.length > 0 &&
-              [...xml.getElementsByTagName("*")].some(
-                (node) =>
-                  /^(?:code|status|statuscode)$/i.test(node.localName) &&
-                  node.textContent?.trim() === "401",
-              )
-            )
-              throw sessionChanged(
-                "Fayl əvəzinə girişin itirildiyini bildirən XML cavabı alındı (401).",
-              );
-            return "Fayl əvəzinə serverin XML/SOAP xəta cavabı alındı.";
-          }
-        }
         if (
           root &&
           /^(?:error|fault|exception)$/i.test(root.localName) &&
@@ -3392,7 +3419,10 @@ export default defineUnlistedScript(() => {
           error = attachmentResponseError(json) || plainResponseError(text);
           // Markup inside a JSON string is document data, not a login page.
           if (!error && json === undefined && /<[a-z!?][\s\S]*>/i.test(text))
-            error = markupResponseError(text);
+            error = markupResponseError(
+              text,
+              documents.html || (documents.officeHtml && isHtml),
+            );
           if (error) return { valid: false, type: "API_ERROR", error };
         }
         // A generic binary MIME is also used by proxies for small plain errors.

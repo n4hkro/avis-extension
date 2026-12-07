@@ -1,4 +1,6 @@
-# AVIS/KARG Browser Extension 2.2.17
+# AVIS/KARG Browser Extension 2.2.18
+
+**2.2.18** yanlış JSON MIME/kodlaması və HTTP 5xx altında gələn açıq sessiya xətalarını da qlobal dayandırır. HTML üslub/meta elementləri server xəta mətnini gizlətmir; adi XML sənədlərinin `title`/`form` sahələri login sayılmır. Şəkildəki ExamineDoc HTML faylı arxivdən orijinal baytlarla yenidən yoxlanıb. [Tapıntılar, sınaqlar və sərhədlər](ATTACHMENT-REAUDIT-2.2.18.md).
 
 **2.2.17** iç-içə JSON/HTML server xətalarının sənəd kimi saxlanmasını və bəzi sessiya xətalarından sonra növbənin davam etməsini düzəldir. Adi HTTP 403 icazə rəddi yalnız həmin bildirişə aiddir; açıq `invalid_token` bütün emalı dayandırır. ANSI RTF/Word dəstəyi və RTF struktur yoxlaması əlavə edilib. [Tapıntılar, yoxlamalar və paketlər](ATTACHMENT-REAUDIT-2.2.17.md).
 

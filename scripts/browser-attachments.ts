@@ -37,8 +37,8 @@ interface Task {
     | "stop"
     | "session"
     | "deny";
-  statusReply?: { status?: number; contentType: string; body: string };
-  readReply?: { status?: number; contentType: string; body: string };
+  statusReply?: { status?: number; contentType: string; body: string | Buffer };
+  readReply?: { status?: number; contentType: string; body: string | Buffer };
   fetched: Set<string>;
   downloaded: boolean;
   read: boolean;
@@ -521,21 +521,44 @@ async function main() {
       assert.equal(mutations, 0);
     }
     for (const phase of ["status", "read"] as const) {
-      for (const reply of [
+      for (const [replyIndex, reply] of [
         { contentType: "text/plain", body: "Session expired" },
         {
           status: 403,
           contentType: "application/json",
           body: '{"error":"invalid_token"}',
         },
-      ]) {
+        { contentType: "application/json", body: "Session expired" },
+        {
+          contentType: "application/json",
+          body: '<html><head><meta charset="utf-8"><style>p{color:red}</style></head><body><p>Session expired</p></body></html>',
+        },
+        {
+          contentType: "application/json",
+          body: Buffer.from('\uFEFF{"errors":["invalid_token"]}', "utf16le"),
+        },
+        {
+          contentType: "application/json",
+          body: Buffer.from('{"error":"invalid_token"}', "utf16le").swap16(),
+        },
+        {
+          status: 500,
+          contentType: "application/json",
+          body: '{"error":"invalid_token"}',
+        },
+        {
+          status: 403,
+          contentType: "application/xml",
+          body: '<e:Error xmlns:e="urn:storage"><e:Code>ExpiredToken</e:Code></e:Error>',
+        },
+      ].entries()) {
         const interrupted = makeTask(`auth-${phase}`, "ExamineDoc", [
           file("auth-file", "notice.txt", "A complete notice"),
         ]);
         if (phase === "status") interrupted.statusReply = reply;
         else interrupted.readReply = reply;
         await run(
-          `${phase} rejects login response ${reply.contentType}`,
+          `${phase} rejects login response ${replyIndex} ${reply.contentType}`,
           [
             interrupted,
             makeTask("untouched-auth", "ExamineDoc", [
@@ -585,24 +608,26 @@ async function main() {
         "READ_MARKED",
       ],
     );
-    for (const failure of ["http401", "stop", "session"] as const) {
-      const interrupted = makeTask(
-        "interrupted",
-        "ExamineDoc",
-        [file("hold", "hold.htm", "<p>Letter</p>", "text/html")],
-        failure,
-      );
-      await run(
-        `global ${failure}`,
-        [
-          interrupted,
-          makeTask("untouched", "IntDocExamine", [
-            file("later", "later.txt", "hello"),
-          ]),
-        ],
-        [failure === "stop" ? "STOPPED_BY_USER" : "TASK_ERROR"],
-      );
-      assert(events.every((event) => !event.startsWith("untouched:")));
+    for (const type of types) {
+      for (const failure of ["http401", "stop", "session"] as const) {
+        const interrupted = makeTask(
+          "interrupted",
+          type,
+          [file("hold", "hold.htm", "<p>Letter</p>", "text/html")],
+          failure,
+        );
+        await run(
+          `${type} global ${failure}`,
+          [
+            interrupted,
+            makeTask("untouched", "IntDocExamine", [
+              file("later", "later.txt", "hello"),
+            ]),
+          ],
+          [failure === "stop" ? "STOPPED_BY_USER" : "TASK_ERROR"],
+        );
+        assert(events.every((event) => !event.startsWith("untouched:")));
+      }
     }
     await run(
       "HTTP 200 error continues",
@@ -630,6 +655,34 @@ async function main() {
       "empty.7z",
     ];
     for (const type of types) {
+      await run(
+        `${type} styled error keeps other attachments and continues`,
+        [
+          makeTask(`styled-error-${type}`, type, [
+            file(
+              "styled-error",
+              "failed.htm",
+              '<html><head><meta charset="utf-8"><style>p{color:red}</style></head><body><p>Bad Gateway</p></body></html>',
+              "text/html",
+            ),
+            file("retained-csv", "kept.csv", "item,amount\nA,5\n", "text/csv"),
+          ]),
+          makeTask(`after-styled-${type}`, type, [
+            file(
+              "xml-document",
+              "interface.xml",
+              "<record><title>Sign in</title><h1>Unauthorized</h1><description>Documented interface</description></record>",
+              "application/xml",
+            ),
+          ]),
+        ],
+        ["DOWNLOAD_INCOMPLETE", "READ_MARKED"],
+      );
+      assert(
+        events
+          .filter((e) => e.startsWith(`styled-error-${type}:`))
+          .every((e) => !e.includes(":POST:") && !e.includes(":PUT:")),
+      );
       const files = formats.map((name, i) =>
         file(
           `format-${i}`,

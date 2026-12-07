@@ -110,6 +110,24 @@ def main():
             evidence.append({"archive": archive.name, "sha256": sha(archive.read_bytes()), "entries": len(entries), "files": files, "contracts": contracts})
     (args.output / "index.json").write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
     (args.output / "evidence.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
+    # Keep the older single-HTML replay reproducible from the same raw bytes.
+    # Its document content stays beside the private capture index, never in tests.
+    for record in records:
+        if record["headers"].get("content-type", "").split(";", 1)[0].strip().lower() != "text/html":
+            continue
+        raw = (args.output / record["path"]).read_bytes()
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue  # The binary index still replays non-UTF-8 documents.
+        assert text.encode("utf-8") == raw
+        metadata = record["attachments"][0]
+        fixture = {"attachments": record["attachments"], "sha256": record["sha256"], "file": {
+            "id": record["fileId"], "name": metadata.get("name") or metadata.get("fileName"),
+            "body": text, "contentType": record["headers"]["content-type"], "headers": record["headers"],
+        }}
+        (args.output / "examinedoc-fixture.json").write_text(json.dumps(fixture, ensure_ascii=False), encoding="utf-8")
+        break
     print(json.dumps({"files": len(records), "uniqueBodies": len({r["sha256"] for r in records}), "archives": evidence}, indent=2))
 
 

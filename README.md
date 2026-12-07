@@ -1,4 +1,6 @@
-# AVIS/KARG Attachment Assistant 2.2.17
+# AVIS/KARG Attachment Assistant 2.2.18
+
+**2.2.18** yanlış JSON MIME/kodlaması və HTTP 5xx altında gizlənən açıq sessiya xətalarında bütün emalı dayandırır. Üslub/meta elementləri HTML xəta mətnini gizlətmir; XML sənədindəki adi `title`/`form` sahələri giriş səhifəsi sayılmır. JSON xəta massivindəki mətn və XML `ExpiredToken` kodu nəzərə alınır. Şəkildəki ExamineDoc HTML qoşması daxil olmaqla iki arxivin orijinal faylları yenidən yoxlanıb. [Düzəlişlər, sınaqlar, paketlər və sərhədlər](ATTACHMENT-REAUDIT-2.2.18.md).
 
 **2.2.17** iç-içə JSON xəta cavablarını və başlıqsız HTML xəta səhifələrini sənəddən ayırır; açıq XML/mətn/JSON sessiya xətaları, o cümlədən HTTP 403 daxilində `invalid_token`, bütün növbəni dayandırır. Adi icazə və fayl xətalarından sonra növbəti bildiriş işlənir. ANSI RTF/Word baytları dəyişmədən saxlanır, yarımçıq RTF qrupları və səhv binary uzunluqlar rədd edilir. [Müstəqil yoxlama, sınaqlar və sərhədlər](ATTACHMENT-REAUDIT-2.2.17.md).
 
@@ -82,7 +84,7 @@ Firefox üçün `npm run build:firefox` işlədin. Çıxış `.output/firefox-mv
 - Eyni tabda paralel start rədd edilir; yalnız qəbul edilən sorğunun parametrləri saxlanır və tətbiq edilir. Ayarlar alınmayanda Start bağlı qalır.
 - Gizli/inaktiv sətirlər emala daxil edilmir; DOM və React açarları eyni sənəd sırası ilə yığılır. Portalın `data-testid="task-table"` işarəsi varsa yalnız onun əsas sətirləri götürülür; yan panel və iç-içə cədvəllər xaric edilir. Köhnə layouts üçün işarə olmayanda mövcud DOM/React aşkarlanması saxlanır. Filtrə uyğun sətir yoxdursa emal sıfır nəticə ilə tamamlanır.
 - Əsas cədvəl yüklənirsə əvvəlki görünən sətirlər emal edilmir. Gizli saxlanmış başqa görünüş nəzərə alınmır; birdən çox görünən əsas cədvəl olduqda başlatma rədd edilir. Portalın `vis-table-empty` və placeholder ilə təsdiqlədiyi boş siyahı uğurlu sıfır nəticə verir; tanınmayan boş markup yenə xəta sayılır.
-- Stop cari sorğunu və artıq başlanmış brauzer endirməsini bitirir, lakin yeni sorğu, endirmə və oxunma əməliyyatına keçmir. Fayl hələ diskə yazılmayıbsa və aktual qoşma siyahısını yoxlamaq mümkün deyilsə, həmin fayl saxlanmır. Gözləmələr vaxtla məhdudlaşdırılır.
+- Stop gözlənilən sorğunu və aktiv brauzer endirməsini ləğv edir; yeni sorğu, endirmə və oxunma əməliyyatına keçmir. Artıq tamamlanmış disk faylı silinmir və serverə çatmış əməliyyat geri alınmır. Fayl hələ diskə yazılmayıbsa və aktual qoşma siyahısını yoxlamaq mümkün deyilsə, həmin fayl saxlanmır. Gözləmələr vaxtla məhdudlaşdırılır.
 - Eyni document daxilində başqa AVIS route-una keçmək işləyən emalı paneldən gizlətmir; popup yenidən açılsa da Stop əlçatandır.
 - Browser download tamamlanmadan fayl uğurlu sayılmır. Ləğv edilmiş və ya bloklanmış endirmə oxunma əməliyyatına səbəb olmur.
 - Zəruri server statusu alınmadıqda, qoşma siyahısı boş olduqda və ya task təsdiqlənmədikdə həmin bildiriş xətalı nəticə ilə hesabatda saxlanır; növbəti bildiriş işlənir. Boş siyahı üçün `NO_ATTACHMENTS` qaytarılır. Bütün qoşmaları tamamlanmayan bildirişə oxunma əməliyyatı göndərilmir. Göndərilmiş oxunma əməliyyatının təsdiqi alınmasa, `SERVER_READ_UNCONFIRMED` saxlanır və əməliyyat təkrarlanmır.

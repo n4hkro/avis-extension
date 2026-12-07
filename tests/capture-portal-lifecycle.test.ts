@@ -45,7 +45,6 @@ const attachment: Attachment = {
   main: true,
   fileHash: "fixture-version-1",
 };
-const later = { taskType: "IntDocExamine", taskId: "later-task" };
 
 function manifest(type: string, files: Attachment[]): FixtureResponse {
   return {
@@ -59,9 +58,6 @@ function expectNoRead(result: EngineExecution) {
   expect(result.requests.every((request) => request.method === "GET")).toBe(
     true,
   );
-  expect(
-    result.requests.some((request) => request.path.includes("later-task")),
-  ).toBe(false);
 }
 
 function wrapTaskTable(window: Window, bodyClass = "vis-table-body") {
@@ -340,7 +336,6 @@ describe.each(contracts)("$type File Storage retry boundary", (contract) => {
           initialDownloaded: true,
           attachments: [attachment],
         },
-        later,
       ],
       responses: {
         ["GET " + contract.manifest]: [
@@ -366,7 +361,6 @@ describe.each(contracts)("$type File Storage retry boundary", (contract) => {
           taskNumber: "task-1",
           attachments: [attachment],
         },
-        later,
       ],
       responses: {
         ["GET " + contract.manifest]: [
@@ -414,7 +408,7 @@ describe.each(contracts)("$type document category identity", (contract) => {
     "rejects a supplied category inconsistent with the selected document (%j)",
     async (category) => {
       const result = await runEngine({
-        tasks: [{ taskType: contract.type, taskNumber: "task-1" }, later],
+        tasks: [{ taskType: contract.type, taskNumber: "task-1" }],
         responses: {
           ["GET " + contract.status]: [
             {

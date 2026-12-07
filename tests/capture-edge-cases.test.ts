@@ -34,16 +34,14 @@ describe("capture review: exact JSON bytes", () => {
     );
     bytes[bytes.indexOf(0x7e)] = 0xff;
     const result = await runEngine({
-      tasks: [{ taskType: "ExamineDoc" }, later],
+      tasks: [{ taskType: "ExamineDoc" }],
       responses: {
         [path]: [{ body: bytes, contentType: "application/json" }],
       },
     });
     expect(result.report?.results[0]?.error).toContain("UTF-8");
     expect(result.report?.results[0]?.readConfirmation).toBeNull();
-    expect(
-      result.requests.some((request) => /later-task/.test(request.path)),
-    ).toBe(false);
+
     if (path === "GET " + status || path === "GET " + attachments)
       expect(result.downloads).toEqual([]);
   });
@@ -69,7 +67,6 @@ describe("capture review: HTTP file names", () => {
             },
           ],
         },
-        later,
       ],
     });
     expect(result.report?.results[0]?.status).toBe("DOWNLOAD_INCOMPLETE");
@@ -77,9 +74,6 @@ describe("capture review: HTTP file names", () => {
     expect(result.requests.every((request) => request.method === "GET")).toBe(
       true,
     );
-    expect(
-      result.requests.some((request) => /later-task/.test(request.path)),
-    ).toBe(false);
   });
 
   it.each([

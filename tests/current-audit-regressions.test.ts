@@ -19,10 +19,7 @@ const unsigned = () =>
   zipFixture([{ name: "document.pdf", body: "%PDF-1.7\nunsigned payload" }]);
 const runFile = (name: string, body: Uint8Array<ArrayBuffer>) =>
   runEngine({
-    tasks: [
-      { taskType: "ExamineDoc", files: [{ id: "file-1", name, body }] },
-      later,
-    ],
+    tasks: [{ taskType: "ExamineDoc", files: [{ id: "file-1", name, body }] }],
   });
 function expectBlocked(result: EngineExecution) {
   expect(result.downloads).toHaveLength(0);
@@ -167,7 +164,7 @@ describe("current audit: file classification and confidentiality (3, 9, 10, 14, 
     { status: 200, headers: { "content-range": "bytes 0-16/100000" } },
   ])("rejects a partial file response: %j", async ({ status, headers }) => {
     const result = await runEngine({
-      tasks: [{ taskType: "ExamineDoc", initialDownloaded: true }, later],
+      tasks: [{ taskType: "ExamineDoc", initialDownloaded: true }],
       responses: {
         [filePath]: [
           {
@@ -192,7 +189,6 @@ describe("current audit: file classification and confidentiality (3, 9, 10, 14, 
           taskType: "ExamineDoc",
           attachments: [{ fileId: "file-1", name: "private.pdf", ...flags }],
         },
-        later,
       ],
     });
     expectBlocked(result);
@@ -205,7 +201,7 @@ describe("current audit: file classification and confidentiality (3, 9, 10, 14, 
   });
   it("rejects a malformed confidentiality flag instead of treating it as false", async () => {
     const result = await runEngine({
-      tasks: [{ taskType: "ExamineDoc" }, later],
+      tasks: [{ taskType: "ExamineDoc" }],
       responses: {
         "GET /api/karg/public/v1/incoming/documents/document-1/attachmentFiles":
           [
@@ -582,11 +578,19 @@ describe("current audit: stream total deadline (19)", () => {
       "CONFIG",
       "Date",
       "fail",
+      "throwIfStopped",
+      "sessionToken",
       engineFunctions("timed", "readLimitedStream") +
         ";return readLimitedStream;",
-    )({ BODY_TIMEOUT_MS: 60_000 }, { now: () => now }, (message: string) => {
-      throw new Error(message);
-    }) as (
+    )(
+      { BODY_TIMEOUT_MS: 60_000 },
+      { now: () => now },
+      (message: string) => {
+        throw new Error(message);
+      },
+      () => {},
+      () => "fixture-session",
+    ) as (
       stream: Pick<ReadableStream<Uint8Array>, "getReader">,
       limit: number,
       label: string,

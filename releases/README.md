@@ -1,8 +1,30 @@
-# Hazır extension paketləri — 2.2.12
+# Hazır extension paketləri — 2.2.16
 
-- [Chrome MV3](avis-assistant-2.2.12-chrome-mv3.zip)
-- [Firefox MV2](avis-assistant-2.2.12-firefox-mv2.zip)
+- [Chrome MV3](avis-assistant-2.2.16-chrome-mv3.zip)
+- [Firefox MV2](avis-assistant-2.2.16-firefox-mv2.zip)
 - [SHA-256 fayl cəmləri](SHA256SUMS.txt)
+
+**2.2.16** sadə mətn və namespace-li XML/SOAP xəta cavablarını, korlanmış mətn kodlamasını, natamam binar faylları və uyğunsuz Office paketlərini əlavə yoxlayır. Endirmənin son adı/ölçüsü brauzerdən təsdiqlənir; Stop və sessiya itkisi aktiv endirməni də ləğv edir. Mövcud qoşma, CRC/digest/imza və server oxunma yoxlamaları qorunub. [Müstəqil təhlil, sınaqlar və məhdudiyyətlər](../ATTACHMENT-REAUDIT-2.2.16.md).
+
+2.2.16 yekun yoxlaması: **1 096 test / 33 fayl**, TypeScript, lint, Chrome/Firefox build-ləri, native Chromium smoke, **119 regression ssenarisi**, dashboard və **35 qoşma axını** keçib. **111 təsdiqlənmiş + 1 sonluğu dəyişmiş disk faylı** yoxlanıb; 16-sı arxivlərin orijinal cavabıdır. 1 köhnə optional HTML testi ötürülüb; həmin HTML yeni korpusda ayrıca keçib. Hər ZIP-in 12 üzvü build ilə bayt-bayt uyğundur; əvvəlki 36 paket dəyişməyib. Canlı AVIS və native Firefox sınağı aparılmayıb. [Tam nəticə, ilkin GUI vaxt aşımları və sərhədlər](../ATTACHMENT-REAUDIT-2.2.16.md).
+
+2.2.15 strukturlaşdırılmış JSON/HTML/XML server xətalarını və giriş cavablarını sənəddən ayırır; DOCX/XLSX/ODF üçün ZIP, köhnə Office və əsas şəkil/arxiv formatları üçün başlanğıc imzası, XML üçün sintaksis, PDF üçün EOF/startxref yoxlamaları əlavə edir. Mətnlə başlayan HTML fraqmentləri dəstəklənir. Stop və sessiya itkisi ilişmiş cavab gözləməsini kəsir. Əvvəlki qoşma siyahısı, CRC/digest/imza və server oxunma təsdiqi yoxlamaları qorunub. [Müstəqil təhlil və məhdudiyyətlər](../ATTACHMENT-REAUDIT-2.2.15.md).
+
+2.2.15 yekun yoxlaması keçib: **TypeScript, lint, 1 054 test / 31 test faylı**, Chrome və Firefox production build-ləri, əsas Chromium smoke sınağı, **119 brauzer regression ssenarisi**, dashboard yoxlamaları və **25 əlavə native qoşma axını**. Son dəstdə **81 disk faylı** bayt/ölçü/SHA-256/ad üzrə tutuşdurulub; bunların 16-sı təqdim edilmiş arxivlərin orijinal cavablarıdır. Yeni unit regression dəstində 45 ssenari var. Mövcud olmayan köhnə capture korpusuna bağlı 1 əlavə test faylı ötürülüb. Canlı AVIS və native Firefox sınağı aparılmayıb. Tam qeyd: `test-results/reaudit-2.2.15-verify.log`; yekun: `test-results/reaudit-2.2.15-final-summary.json`.
+
+Hər 2.2.15 paketinin **12 faylı** production build ilə bayt-bayt tutuşdurulub; əvvəlki **34 paket dəyişməyib**. Arxivlərdən götürülmüş 47 fərqli sənəd/şəxsi metadata/token nümunəsi və icazələr üzrə yoxlama keçib. Capture faylları, real giriş məlumatları və test host icazəsi paketlərə daxil deyil. Lokal protokol: `test-results/reaudit-2.2.15-packages.json`.
+
+Chrome yeniləməsi: yeni ZIP-i çıxarın, mövcud extension qovluğunu yeniləyib `chrome://extensions` → **Reload** edin; fərqli qovluq seçirsinizsə **Load unpacked** istifadə edin və köhnə nüsxəni söndürün. Versiya **2.2.15** olmalıdır. AVIS tabını yeniləyin. Firefox ZIP-i imzasızdır: müvəqqəti quraşdırma üçün çıxarılmış `manifest.json` faylını `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** ilə seçin. Adi Firefox-da daimi quraşdırma üçün mağaza imzası lazımdır.
+
+2.2.14 JSON sənədlərinin xəta cavabı sayılmasını, UTF-16/uzun giriş şərhli HTML-in tanınmamasını və “PK” ilə başlayan mətnin ZIP hesab edilməsini düzəldir. Mətn/log, XML və Office HTML ixracları metadata əsasında nəzərə alınır. Chrome-un `.xls` sonluğunu `.htm` ilə əvəz etməsinin də qarşısı alınıb. Faylların orijinal baytları saxlanır. [Təhlil, dəstəklənən hallar və məhdudiyyətlər](../ATTACHMENT-FORMATS-REVIEW.md).
+
+2.2.14 yoxlamaları: **1009 test / 30 test faylı**, TypeScript/Biome, əsas Chromium sınağı, **119 əlavə brauzer ssenarisi**, dashboard yoxlamaları və hər iki brauzer build-i keçib. Yeni format dəsti 108 sintetik və iki arxivdəki 16 faktiki cavabın replay sınağını əhatə edir. Köhnə, bu sessiyada mövcud olmayan capture paketinə bağlı bir əlavə test faylı ötürülüb. Hər ZIP-in 12 faylı build ilə bayt-bayt eynidir; əvvəlki 32 paket dəyişməyib. Canlı AVIS hesabında əməliyyat və native Firefox sınağı aparılmayıb. Qeydlər: `test-results/attachment-formats-2.2.14-verify.log`, `attachment-formats-2.2.14-firefox.log`, `attachment-formats-2.2.14-release-validation.json`.
+
+2.2.13 `ExamineDoc` tipli tapşırıqda həqiqi HTML məktubunun `text/html` olduğu üçün rədd edilməsini düzəldir. Metadata ilə bəyan edilmiş HTML qoşmaları icra edilmədən saxlanır; endirmə və server təsdiqlərindən sonra tapşırıq oxunmuş sayılır. [Səbəb və yoxlamalar](../EXAMINEDOC-HTML-FIX.md).
+
+Hər bildirişin endirmə və oxunma axını ayrıca tamamlanır. Birində xəta olduqda səbəb saxlanır və növbəti bildirişə keçilir; sessiya xətası və istifadəçinin Stop əmri bütün növbəni dayandırır. Xətalar qalsa panel **Emal xətalarla tamamlandı** göstərir.
+
+2.2.13 yoxlamaları: **885 test / 29 fayl**, TypeScript/Biome, əsas Chromium sınağı və **119 əlavə ssenari**, dashboard yoxlamaları, Chrome və Firefox build-ləri keçib. Hər ZIP-dəki 12 fayl build ilə bayt-bayt uyğundur. Verilmiş HTML sənədi lokal replay ilə yoxlanıb; canlı AVIS hesabında əməliyyat aparılmayıb.
 
 2.2.12 popup-da gecikmiş başlatma zamanı ayarların dəyişdirilməsini bloklayır və cavabdan sonra onları düzgün açır. Başlıq altı, köməkçi və qeyd mətnləri daha aydın kontrastla göstərilir. Üç yeni unit regression və native Chromium sınağı əlavə edilib. Sübutlar və məhdudiyyətlər: [təkrar audit](../REPOSITORY-AUDIT-RECHECK-2026-12-05.md).
 
@@ -10,7 +32,7 @@
 
 Chrome ZIP-ini endirib ayrıca qovluğa çıxarın. `chrome://extensions` səhifəsində **Developer mode** aktiv edin, **Load unpacked** düyməsinə basın və çıxardığınız `manifest.json` faylının yerləşdiyi qovluğu seçin. AVIS-in tapşırıqlar səhifəsini açıb extension ikonuna basın.
 
-Mövcud quraşdırmanı yeniləmək üçün yeni ZIP-in məzmununu əvvəl yüklədiyiniz extension qovluğuna köçürün, `chrome://extensions` səhifəsində həmin extension üçün **Reload** edin və AVIS tabını yeniləyin. Mənbədən `.output/chrome-mv3` qovluğunu yükləmisinizsə, yenilənmiş build artıq həmin qovluqdadır; **Reload** və AVIS səhifəsinin yenilənməsi kifayətdir. Kartda versiyanın **2.2.12** olduğunu yoxlayın.
+Mövcud quraşdırmanı yeniləmək üçün yeni ZIP-in məzmununu əvvəl yüklədiyiniz extension qovluğuna köçürün, `chrome://extensions` səhifəsində həmin extension üçün **Reload** edin və AVIS tabını yeniləyin. Mənbədən `.output/chrome-mv3` qovluğunu yükləmisinizsə, yenilənmiş build artıq həmin qovluqdadır; **Reload** və AVIS səhifəsinin yenilənməsi kifayətdir. Kartda versiyanın **2.2.16** olduğunu yoxlayın.
 
 2.2.10 hər fayl sorğusundan, retry-dən və diskə saxlamadan əvvəl aktual task statusu və kimliyini yoxlayır. Məşğul task, kimlik dəyişikliyi və status xətası növbəni dayandırır; paralel oxunmuş task əlavə fayl saxlamadan və mutation göndərmədən ötürülür. Qoşma/action-dakı məşğul status, ziddiyyətli DOM/React status açarları və birdən çox görünən tbody nəzərə alınır. Mənbələr və yekun yoxlamalar [2.2.10 təhlilində](../AVIS-CAPTURE-OPERATION-REVIEW.md) saxlanılır.
 
@@ -44,4 +66,4 @@ Paketlər yoxlanmış production build-lərdən hazırlanıb; testlərə aid hos
 
 2.2.8 üzrə əvvəlki arxiv yoxlama qeydi `test-results/avis-2.2.8-release-validation.json` daxilində saxlanılır. Cari və tarixi paketlərin SHA-256 cəmləri yuxarıdakı fayldadır; capture materialları və tokenlər paketlərə daxil deyil.
 
-Ətraflı istifadə qaydaları və cari hədlər [README-də](../README.md), dəyişikliklərin sübut xəritəsi [capture hesabatında](../AVIS-CAPTURE-ANALYSIS.md), [təkrar təhlildə](../AVIS-CAPTURE-REVALIDATION.md) və [2.2.4 dərin təhlildə](../AVIS-CAPTURE-DEEP-REVIEW.md), əvvəlki auditin nəticələri [yekun audit hesabatında](../DEEP-AUDIT-2026-12-04.md) saxlanılır. Köhnə 2.1.1–2.2.11 paketləri tarixi arxiv kimi bu qovluqda qalır.
+Ətraflı istifadə qaydaları və cari hədlər [README-də](../README.md), dəyişikliklərin sübut xəritəsi [capture hesabatında](../AVIS-CAPTURE-ANALYSIS.md), [təkrar təhlildə](../AVIS-CAPTURE-REVALIDATION.md) və [2.2.4 dərin təhlildə](../AVIS-CAPTURE-DEEP-REVIEW.md), əvvəlki auditin nəticələri [yekun audit hesabatında](../DEEP-AUDIT-2026-12-04.md) saxlanılır. Köhnə 2.1.1–2.2.14 paketləri tarixi arxiv kimi bu qovluqda qalır.

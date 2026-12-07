@@ -296,6 +296,7 @@ export interface FileResult {
   verification?: FileVerification;
   sha256?: string;
   downloadId?: number;
+  actualFileName?: string;
   downloadConfirmed?: boolean;
 }
 
@@ -436,6 +437,7 @@ export interface EngineSummary extends Record<string, unknown> {
   haltedOnTask: HaltedTask | null;
   sequentialProcessing: boolean;
   outcome: "success" | "error" | "stopped";
+  completedWithErrors?: boolean;
   taskErrors: number;
   filesDownloadedCompleted: number;
 }

@@ -391,7 +391,9 @@ export function App() {
                   {status?.running
                     ? "Emal davam edir"
                     : hasRunError
-                      ? "Emal xəta ilə dayandı"
+                      ? status?.summary?.completedWithErrors === true
+                        ? "Emal xətalarla tamamlandı"
+                        : "Emal xəta ilə dayandı"
                       : wasStopped
                         ? "Emal dayandırıldı"
                         : isReady

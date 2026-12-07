@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Attachment } from "../src/features/task-processing/engine-types";
+import { pdfDocument } from "./fixtures/pdf-document";
 import { signedBdocFixture, zipFixture } from "./helpers/archive";
 import {
   type FixtureResponse,
@@ -63,10 +64,7 @@ describe.each(contracts)("download freshness: $type", (contract) => {
       if (change === "removed") changed.shift();
       if (change === "fileName") changed[0]!.fileName = "replacement.adoc";
       const result = await runEngine({
-        tasks: [
-          { taskType: contract.type, files, attachments: original },
-          later,
-        ],
+        tasks: [{ taskType: contract.type, files, attachments: original }],
         responses: {
           ["GET " + contract.attachments]: [
             list(contract.type, original),
@@ -90,10 +88,7 @@ describe.each(contracts)("download freshness: $type", (contract) => {
       if (change === "confidential") changed[1]!.confidential = true;
       else changed[1]!.fileHash = "version-2";
       const result = await runEngine({
-        tasks: [
-          { taskType: contract.type, files, attachments: original },
-          later,
-        ],
+        tasks: [{ taskType: contract.type, files, attachments: original }],
         responses: {
           ["GET " + contract.attachments]: [
             list(contract.type, original),
@@ -110,7 +105,7 @@ describe.each(contracts)("download freshness: $type", (contract) => {
 
   it("halts before saving or fetching another file when the fresh list fails", async () => {
     const result = await runEngine({
-      tasks: [{ taskType: contract.type, files, attachments: original }, later],
+      tasks: [{ taskType: contract.type, files, attachments: original }],
       responses: {
         ["GET " + contract.attachments]: [
           list(contract.type, original),
@@ -177,7 +172,6 @@ describe("all file format declarations are checked", () => {
             taskType: "ExamineDoc",
             files: [{ id: "file-1", name: fixture.name }],
           },
-          later,
         ],
         responses: {
           ["GET " + filePath]: [{ ...fixture, body: "broken binary" }],
@@ -199,7 +193,7 @@ describe("all file format declarations are checked", () => {
         attachments.push({ fileId: "file-1", name: "signed.adoc" });
       else attachments[0]!.fileName = "signed.adoc";
       const result = await runEngine({
-        tasks: [{ taskType: "ExamineDoc", attachments }, later],
+        tasks: [{ taskType: "ExamineDoc", attachments }],
       });
       expect(result.downloads).toEqual([]);
       expect(
@@ -284,7 +278,7 @@ describe("complete file and JSON responses", () => {
     "rejects a partial action response before sending markAsRead: %j",
     async (reply) => {
       const result = await runEngine({
-        tasks: [{ taskType: "ExamineDoc" }, later],
+        tasks: [{ taskType: "ExamineDoc" }],
         responses: {
           "GET /api/karg/public/v1/examineDoc/task-1/actions": [
             { ...reply, json: { examine: true } },
@@ -301,7 +295,7 @@ describe("complete file and JSON responses", () => {
     "rejects a file whose Content-Length is inconsistent: %s",
     async (length) => {
       const result = await runEngine({
-        tasks: [{ taskType: "ExamineDoc" }, later],
+        tasks: [{ taskType: "ExamineDoc" }],
         responses: {
           ["GET " + filePath]: [
             {
@@ -325,7 +319,7 @@ describe("complete file and JSON responses", () => {
       responses: {
         ["GET " + filePath]: [
           {
-            body: "%PDF-1.7\ndecoded file",
+            body: pdfDocument("decoded file"),
             headers: { "content-length": "3", "content-encoding": "gzip" },
           },
         ],
@@ -340,7 +334,7 @@ describe("complete file and JSON responses", () => {
     { status: 200, headers: { "content-range": "bytes 0-20/100" } },
   ])("rejects partial status JSON: %j", async (reply) => {
     const result = await runEngine({
-      tasks: [{ taskType: "ExamineDoc" }, later],
+      tasks: [{ taskType: "ExamineDoc" }],
       responses: {
         "GET /api/karg/public/v1/incoming/tasks/exec/task-1/readTaskInfo": [
           { ...reply, json: { downloaded: false, isRead: false } },
@@ -356,7 +350,7 @@ describe("complete file and JSON responses", () => {
     "rejects contradictory ORDER read aliases (familiarized=%s)",
     async (familiarized) => {
       const result = await runEngine({
-        tasks: [{ taskType: "AdminDocReview" }, later],
+        tasks: [{ taskType: "AdminDocReview" }],
         responses: {
           "GET /api/order/public/v1/tasks/exec/review/number-task-1": [
             { json: { downloaded: true, familiarized, isRead: !familiarized } },
@@ -378,7 +372,6 @@ describe("complete file and JSON responses", () => {
           initialDownloaded: true,
           neverConfirmRead: true,
         },
-        later,
       ],
       preparePage: respondAfterRequest(
         "PUT /api/order/public/v1/tasks/review/complete/number-task-1",
@@ -394,8 +387,5 @@ describe("complete file and JSON responses", () => {
     expect(
       result.requests.filter((request) => request.method === "PUT"),
     ).toHaveLength(1);
-    expect(
-      result.requests.some((request) => request.path.includes("later-task")),
-    ).toBe(false);
   });
 });

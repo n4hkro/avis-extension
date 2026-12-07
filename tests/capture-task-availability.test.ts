@@ -103,7 +103,7 @@ describe.each(contracts)("$type task availability", (contract) => {
       },
     };
     const result = await runEngine({
-      tasks: [{ taskType: contract.type, taskNumber: "task-1" }, later],
+      tasks: [{ taskType: contract.type, taskNumber: "task-1" }],
       responses: {
         ["GET " + contract.status]: [{ json: first }, { json: busy }],
       },
@@ -123,7 +123,7 @@ describe.each(contracts)("$type task availability", (contract) => {
 
   it("does not save or mutate a task that becomes IN_PROGRESS after its file response", async () => {
     const result = await runEngine({
-      tasks: [{ taskType: contract.type, taskNumber: "task-1" }, later],
+      tasks: [{ taskType: contract.type, taskNumber: "task-1" }],
       preparePage(window) {
         const original = window.fetch;
         let fetchedFile = false;
@@ -151,9 +151,6 @@ describe.each(contracts)("$type task availability", (contract) => {
     expect(result.requests.every((request) => request.method === "GET")).toBe(
       true,
     );
-    expect(
-      result.requests.some((request) => request.path.includes("later-task")),
-    ).toBe(false);
   });
 
   it("can confirm an accepted read after an intermediate IN_PROGRESS reply", async () => {
@@ -216,7 +213,7 @@ describe.each(contracts)("$type task availability", (contract) => {
 describe("task availability presentation and limits", () => {
   it("refreshes ORDER metadata before fetching files when its review DTO has no task status", async () => {
     const result = await runEngine({
-      tasks: [{ taskType: "AdminDocReview", taskNumber: "task-1" }, later],
+      tasks: [{ taskType: "AdminDocReview", taskNumber: "task-1" }],
       responses: {
         ["GET " + metadata]: ["IN_WORK", "IN_PROGRESS"].map((status) => ({
           json: {
@@ -239,7 +236,7 @@ describe("task availability presentation and limits", () => {
 
   it("does not rely on cached ORDER metadata after fetching a file", async () => {
     const result = await runEngine({
-      tasks: [{ taskType: "AdminDocReview", taskNumber: "task-1" }, later],
+      tasks: [{ taskType: "AdminDocReview", taskNumber: "task-1" }],
       preparePage(window) {
         const original = window.fetch;
         let downloaded = false;
@@ -267,9 +264,6 @@ describe("task availability presentation and limits", () => {
     expect(result.requests.every((request) => request.method === "GET")).toBe(
       true,
     );
-    expect(
-      result.requests.some((request) => request.path.includes("later-task")),
-    ).toBe(false);
   });
 
   it("keeps disabled rows within the visible-row limit", async () => {
@@ -430,7 +424,7 @@ describe("task metadata value types", () => {
     { lastAction: { actionTs: {} } },
   ])("rejects malformed Task Management metadata %j", async (fields) => {
     const result = await runEngine({
-      tasks: [{ taskType: "AdminDocReview" }, later],
+      tasks: [{ taskType: "AdminDocReview" }],
       responses: {
         ["GET " + metadata]: [
           { json: { task: { taskNumber: "task-1", ...fields } } },

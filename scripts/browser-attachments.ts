@@ -1,0 +1,665 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, resolve, sep } from "node:path";
+import { type BrowserContext, chromium } from "playwright-core";
+import type {
+  Attachment,
+  EngineRun,
+} from "../src/features/task-processing/engine-types.ts";
+import type { TaskType } from "../src/features/task-processing/settings.ts";
+
+interface File {
+  id: string;
+  name: string;
+  body: Buffer;
+  headers?: Record<string, string>;
+  aliases?: Attachment[];
+  key?: string;
+}
+interface Task {
+  id: string;
+  type: TaskType;
+  files: File[];
+  failure?:
+    | "metadata"
+    | "read"
+    | "download"
+    | "http401"
+    | "stop"
+    | "session"
+    | "deny";
+  fetched: Set<string>;
+  downloaded: boolean;
+  read: boolean;
+  readConfirmed: boolean;
+}
+const types: TaskType[] = [
+  "AdminDocReview",
+  "ExamineDoc",
+  "IntDocExamine",
+  "OutDocExamine",
+];
+const hash = (body: Buffer) => createHash("sha256").update(body).digest("hex");
+const file = (
+  id: string,
+  name: string,
+  body: string | Buffer,
+  mime = "application/octet-stream",
+): File => ({
+  id,
+  name,
+  body: Buffer.from(body),
+  headers: { "content-type": mime },
+});
+const makeTask = (
+  id: string,
+  type: TaskType,
+  files: File[],
+  failure?: Task["failure"],
+): Task => ({
+  id,
+  type,
+  files,
+  failure,
+  fetched: new Set(),
+  downloaded: false,
+  read: false,
+  readConfirmed: false,
+});
+const statusPath = (task: Task) =>
+  ({
+    AdminDocReview: `/api/order/public/v1/tasks/exec/review/${task.id}`,
+    ExamineDoc: `/api/karg/public/v1/incoming/tasks/exec/${task.id}/readTaskInfo`,
+    IntDocExamine: `/api/internal/public/v1/tasks/acquaintce/${task.id}`,
+    OutDocExamine: `/api/outgoing/public/v1/tasks/acquaintance/${task.id}`,
+  })[task.type];
+const attachmentPath = (task: Task) =>
+  ({
+    AdminDocReview: `/api/order/public/v1/primary/${task.id}/attachmentFiles`,
+    ExamineDoc: `/api/karg/public/v1/incoming/documents/${task.id}/attachmentFiles`,
+    IntDocExamine: `/api/internal/public/v1/documents/${task.id}/attachmentFiles`,
+    OutDocExamine: `/api/outgoing/public/v1/documents/${task.id}/attachmentFiles`,
+  })[task.type];
+const readPath = (task: Task) =>
+  task.type === "AdminDocReview"
+    ? `/api/order/public/v1/tasks/review/complete/${task.id}`
+    : statusPath(task).replace(/\/readTaskInfo$/, "") + "/markAsRead";
+
+async function main() {
+  const scratchRoot = resolve(".migration");
+  mkdirSync(scratchRoot, { recursive: true });
+  const scratch = mkdtempSync(resolve(scratchRoot, "attachments-browser-"));
+  const profile = resolve(scratch, "profile");
+  const downloads = resolve(scratch, "downloads");
+  const extension = resolve(scratch, "extension");
+  mkdirSync(resolve(profile, "Default"), { recursive: true });
+  mkdirSync(downloads);
+  cpSync(resolve(".output/chrome-mv3"), extension, { recursive: true });
+  const manifest = JSON.parse(
+    readFileSync(resolve(extension, "manifest.json"), "utf8"),
+  );
+  assert.equal(manifest.host_permissions, undefined);
+  // Test-only grant substitutes for Playwright's unavailable toolbar gesture.
+  manifest.host_permissions = ["https://avis2.taxes.gov.az/*"];
+  writeFileSync(resolve(extension, "manifest.json"), JSON.stringify(manifest));
+  writeFileSync(
+    resolve(profile, "Default/Preferences"),
+    JSON.stringify({
+      download: { default_directory: downloads, prompt_for_download: false },
+    }),
+  );
+  let context: BrowserContext | undefined;
+  try {
+    context = await chromium.launchPersistentContext(profile, {
+      executablePath:
+        process.env.AVIS_CHROMIUM_EXECUTABLE ?? chromium.executablePath(),
+      channel: "chromium",
+      headless: true,
+      acceptDownloads: true,
+      downloadsPath: downloads,
+      serviceWorkers: "allow",
+      args: [
+        "--disable-extensions-except=" + extension,
+        "--load-extension=" + extension,
+      ],
+    });
+    const worker =
+      context.serviceWorkers()[0] ??
+      (await context.waitForEvent("serviceworker"));
+    const portal = await context.newPage();
+    const panel = await context.newPage();
+    const cdp = await context.newCDPSession(portal);
+    await cdp.send("Browser.setDownloadBehavior", { behavior: "default" });
+    const native = () => worker.evaluate(() => chrome.downloads.search({}));
+    let tasks: Task[] = [];
+    let previous: Task | undefined;
+    let removeFilenameOverride: (() => Promise<void>) | undefined;
+    let completedBeforeRun = 0;
+    let mutations = 0;
+    const events: string[] = [];
+    const unexpected: string[] = [];
+    const evidence: unknown[] = [];
+    let interruptedFileReached = false;
+    await context.route("**/*", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.protocol === "chrome-extension:") return route.continue();
+      if (url.origin !== "https://avis2.taxes.gov.az") {
+        unexpected.push("external request");
+        return route.abort();
+      }
+      if (url.pathname === "/member/tasks")
+        return route.fulfill({
+          contentType: "text/html",
+          body: '<table data-testid="task-table"><tbody></tbody></table>',
+        });
+      if (url.pathname === "/favicon.ico")
+        return route.fulfill({ status: 204 });
+      const task = tasks.find(
+        (t) =>
+          url.pathname.split("/").includes(t.id) ||
+          request.headers()["x-task-id"] === t.id,
+      );
+      assert(task, "Unexpected fixture resource");
+      if (previous && previous !== task) await removeFilenameOverride?.();
+      if (previous && previous !== task && previous.read)
+        assert(
+          previous.readConfirmed,
+          "Next task began before read confirmation",
+        );
+      if (previous?.failure === "deny" && previous !== task)
+        await cdp.send("Browser.setDownloadBehavior", { behavior: "default" });
+      if (previous !== task)
+        completedBeforeRun = (await native()).filter(
+          (d) => d.state === "complete",
+        ).length;
+      previous = task;
+      const path = url.pathname;
+      const json = (data: unknown) =>
+        route.fulfill({
+          contentType: "application/json",
+          body: JSON.stringify(data),
+        });
+      events.push(`${task.id}:${request.method()}:${path.split("/").at(-1)}`);
+      if (path === `/api/task-management/public/v1/task/${task.id}`) {
+        if (task.read) task.readConfirmed = true;
+        return json({
+          task: {
+            taskNumber: task.id,
+            status: task.read ? "READ" : "NEW",
+            isNew: !task.read,
+            lastAction: { code: task.read ? "READ" : "CREATED" },
+          },
+        });
+      }
+      if (path.endsWith("/actions"))
+        return json({ reviewComplete: true, examine: true, read: true });
+      if (path === statusPath(task)) {
+        if (task.read) task.readConfirmed = true;
+        const done = task.failure === "download" ? false : task.downloaded;
+        return json({
+          ...(task.type === "OutDocExamine"
+            ? { isDownloaded: done }
+            : { downloaded: done }),
+          isRead: task.read,
+          familiarized: task.read,
+          task: { status: task.read ? "READ" : "NEW" },
+        });
+      }
+      if (path === attachmentPath(task)) {
+        const attachments = task.files.flatMap(
+          (f, i) =>
+            f.aliases ?? [
+              {
+                fileId: f.id,
+                name: f.name,
+                main: i === 0,
+                attachmentType: i === 0 ? "MAIN_SIGN" : "EXTRA",
+              },
+            ],
+        );
+        const changed = task.failure === "metadata" && task.fetched.size;
+        const data = attachments.map((a) =>
+          changed ? { ...a, fileHash: "changed-after-file-fetch" } : a,
+        );
+        return json(
+          task.type === "AdminDocReview" ? data : { attachmentFiles: data },
+        );
+      }
+      if (path === "/api/file-storage/public/v2/file") {
+        const f = task.files.find(
+          (f) => f.id === url.searchParams.get("fileId"),
+        );
+        assert(f);
+        task.fetched.add(f.id);
+        if (task.failure === "http401") return route.fulfill({ status: 401 });
+        if (task.failure === "stop" || task.failure === "session") {
+          interruptedFileReached = true;
+          // No response is released: interruption must beat the HTTP timeout.
+          return;
+        }
+        if (task.failure === "deny")
+          await cdp.send("Browser.setDownloadBehavior", { behavior: "deny" });
+        if (
+          task.type !== "AdminDocReview" &&
+          task.fetched.size === task.files.length
+        )
+          task.downloaded = true;
+        return route.fulfill({ status: 200, headers: f.headers, body: f.body });
+      }
+      if (
+        path === `/api/order/public/v1/tasks/review/downloaded/${task.id}` ||
+        path === readPath(task)
+      ) {
+        mutations++;
+        assert.equal(
+          task.fetched.size,
+          task.files.length,
+          "Mutation before every attachment was fetched",
+        );
+        const completed = (await native()).filter(
+          (d) => d.state === "complete",
+        );
+        assert(
+          completed.length >= completedBeforeRun + task.files.length,
+          "Mutation before native download completion",
+        );
+        events.push(`${task.id}:native-complete-before-mutation`);
+        if (path === readPath(task)) {
+          assert(task.downloaded);
+          if (task.failure !== "read") task.read = true;
+        } else task.downloaded = true;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: "{}",
+        });
+      }
+      unexpected.push("unmodeled route");
+      return route.fulfill({ status: 500 });
+    });
+    await portal.goto("https://avis2.taxes.gov.az/member/tasks");
+    await panel.goto(
+      `chrome-extension://${new URL(worker.url()).host}/popup.html`,
+    );
+    const targetTabId = await worker.evaluate(
+      async () =>
+        (await chrome.tabs.query({})).find(
+          (t) => t.url === "https://avis2.taxes.gov.az/member/tasks",
+        )!.id!,
+    );
+    const settings = {
+      taskTypes: types,
+      allTasks: true,
+      maxTasks: 1,
+      intervalSeconds: 0.1,
+    };
+    const run = async (label: string, selected: Task[], expected: string[]) => {
+      tasks = selected;
+      previous = undefined;
+      mutations = 0;
+      events.length = 0;
+      interruptedFileReached = false;
+      completedBeforeRun = (await native()).filter(
+        (d) => d.state === "complete",
+      ).length;
+      await cdp.send("Browser.setDownloadBehavior", { behavior: "default" });
+      await portal.evaluate(
+        (rows) => {
+          window.__AVIS_V11_RUN__ = undefined;
+          localStorage.setItem("aztax-jwt", "eyJ0ZXN0.eyJ0ZXN0.c2lnbmF0dXJl");
+          document.querySelector("tbody")!.innerHTML = rows;
+        },
+        tasks
+          .map(
+            (t) =>
+              `<tr data-row-key="${t.type}#${t.id}#${t.id}#NEW"><td>Local fixture</td></tr>`,
+          )
+          .join(""),
+      );
+      const launch = await panel.evaluate(
+        ({ targetTabId, settings }) =>
+          chrome.runtime.sendMessage({
+            type: "portal/start",
+            targetTabId,
+            settings,
+          }),
+        { targetTabId, settings },
+      );
+      assert.equal(launch.ok, true);
+      const interruption = tasks[0]?.failure;
+      if (interruption === "stop" || interruption === "session") {
+        for (let i = 0; i < 50 && !interruptedFileReached; i++)
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        assert(interruptedFileReached);
+        if (interruption === "stop")
+          await panel.evaluate(
+            (targetTabId) =>
+              chrome.runtime.sendMessage({ type: "portal/stop", targetTabId }),
+            targetTabId,
+          );
+        else await portal.evaluate(() => localStorage.removeItem("aztax-jwt"));
+      }
+      await portal.waitForFunction(
+        () =>
+          window.__AVIS_EXTENSION_RUNNING__ === false &&
+          !!window.__AVIS_V11_RUN__,
+        undefined,
+        {
+          timeout:
+            interruption === "stop" || interruption === "session"
+              ? 3000
+              : 60000,
+        },
+      );
+      const report = (await portal.evaluate(
+        () => window.__AVIS_V11_RUN__,
+      )) as EngineRun;
+      assert.deepEqual(
+        report.results.map((t) => t.status),
+        expected,
+        label,
+      );
+      const saved = await native();
+      const verified: unknown[] = [];
+      for (const result of report.results)
+        for (const f of result.files) {
+          if (!f.downloadConfirmed) continue;
+          const item = saved.find((d) => d.id === f.downloadId);
+          assert(item && item.state === "complete");
+          const expectedFile = tasks
+            .find((t) => t.id === result.taskId)!
+            .files.find((v) => v.id === f.fileId)!;
+          const bytes = readFileSync(item.filename);
+          assert.equal(hash(bytes), hash(expectedFile.body));
+          assert.equal(f.sha256, hash(bytes));
+          assert.equal(bytes.length, expectedFile.body.length);
+          // Browser may uniquify the basename. The validated suffix must survive.
+          const actual = basename(item.filename);
+          assert.equal(f.actualFileName, actual);
+          assert(
+            actual === f.fileName ||
+              actual.replace(/ \(\d+\)(?=\.[^.]+$)/, "") === f.fileName,
+          );
+          verified.push({
+            key: expectedFile.key ?? expectedFile.id,
+            sha256: hash(bytes),
+            bytes: bytes.length,
+            filenamePreservedOrUniquified: true,
+          });
+        }
+      assert.deepEqual(unexpected, []);
+      evidence.push({
+        label,
+        statuses: expected,
+        mutations,
+        verified,
+        events: [...events],
+      });
+      console.log(`${label}: ${verified.length} disk files verified`);
+      if (interruption === "stop" || interruption === "session")
+        await portal.goto("https://avis2.taxes.gov.az/member/tasks");
+    };
+
+    const captureIndex = process.env.AVIS_ATTACHMENT_CAPTURE_INDEX;
+    if (captureIndex) {
+      const captures = JSON.parse(readFileSync(captureIndex, "utf8")) as {
+        key: string;
+        fileId: string;
+        path: string;
+        sha256: string;
+        size: number;
+        attachments: Attachment[];
+        headers: Record<string, string>;
+      }[];
+      const replay = captures.map((c, i) => {
+        const body = readFileSync(resolve(dirname(captureIndex), c.path));
+        assert.equal(hash(body), c.sha256);
+        assert.equal(body.length, c.size);
+        return makeTask(`capture-${i}`, "ExamineDoc", [
+          {
+            id: c.fileId,
+            name: String(c.attachments[0]!.name ?? c.attachments[0]!.fileName),
+            body,
+            headers: c.headers,
+            aliases: c.attachments,
+            key: c.key,
+          },
+        ]);
+      });
+      await run(
+        "original capture bytes",
+        replay,
+        replay.map(() => "READ_MARKED"),
+      );
+    }
+    for (const type of types) {
+      const good = (id: string) =>
+        makeTask(id, type, [
+          file(
+            id + "-html",
+            "letter.htm",
+            Buffer.from("\uFEFF<h1>Ərizə</h1><p>Mətn</p>", "utf16le"),
+            "text/html",
+          ),
+          file(
+            id + "-xls",
+            "book.xls",
+            '<html xmlns:x="urn:schemas-microsoft-com:office:excel"><table><tr><td>1</td></tr></table></html>',
+            "text/html",
+          ),
+        ]);
+      await run(
+        `${type} multiple attachments`,
+        [good("multi-" + type), good("next-" + type)],
+        ["READ_MARKED", "READ_MARKED"],
+      );
+      for (const failure of ["metadata", "download", "read", "deny"] as const) {
+        const bad = good("bad-" + type);
+        bad.failure = failure;
+        const next = good("later-" + type);
+        const status =
+          failure === "metadata"
+            ? "ATTACHMENTS_CHANGED"
+            : failure === "read"
+              ? "SERVER_READ_UNCONFIRMED"
+              : failure === "download"
+                ? "SERVER_DOWNLOAD_UNCONFIRMED"
+                : "DOWNLOAD_INCOMPLETE";
+        await run(
+          `${type} ${failure} continues`,
+          [bad, next],
+          [status, "READ_MARKED"],
+        );
+      }
+    }
+    for (const failure of ["http401", "stop", "session"] as const) {
+      const interrupted = makeTask(
+        "interrupted",
+        "ExamineDoc",
+        [file("hold", "hold.htm", "<p>Letter</p>", "text/html")],
+        failure,
+      );
+      await run(
+        `global ${failure}`,
+        [
+          interrupted,
+          makeTask("untouched", "IntDocExamine", [
+            file("later", "later.txt", "hello"),
+          ]),
+        ],
+        [failure === "stop" ? "STOPPED_BY_USER" : "TASK_ERROR"],
+      );
+      assert(events.every((event) => !event.startsWith("untouched:")));
+    }
+    await run(
+      "HTTP 200 error continues",
+      [
+        makeTask("bad-html", "ExamineDoc", [
+          file("error", "letter.htm", "<h1>502 Bad Gateway</h1>", "text/html"),
+        ]),
+        makeTask("good-json", "IntDocExamine", [
+          file(
+            "json",
+            "data.json",
+            '{"error":"documented example"}',
+            "application/json",
+          ),
+        ]),
+      ],
+      ["DOWNLOAD_INCOMPLETE", "READ_MARKED"],
+    );
+    const formats = [
+      "pixels.png",
+      "pixels.jpg",
+      "pixels.gif",
+      "pixels.tiff",
+      "workbook.xls",
+      "empty.7z",
+    ];
+    for (const type of types) {
+      const files = formats.map((name, i) =>
+        file(
+          `format-${i}`,
+          name,
+          readFileSync(resolve("tests/fixtures/formats", name)),
+        ),
+      );
+      await run(
+        `${type} real synthetic binary formats`,
+        [makeTask(`formats-${type}`, type, files)],
+        ["READ_MARKED"],
+      );
+      await run(
+        `${type} truncated file continues`,
+        [
+          makeTask(`truncated-${type}`, type, [
+            file("truncated", "pixels.png", files[0]!.body.subarray(0, 16)),
+          ]),
+          makeTask(`after-truncated-${type}`, type, [
+            file("good", "notes.txt", "A complete document"),
+          ]),
+        ],
+        ["DOWNLOAD_INCOMPLETE", "READ_MARKED"],
+      );
+    }
+    await run(
+      "plain error and SOAP fault continue",
+      [
+        makeTask("plain-error", "ExamineDoc", [
+          file("plain", "notes.txt", "Service unavailable", "text/plain"),
+        ]),
+        makeTask("soap-error", "ExamineDoc", [
+          file(
+            "soap",
+            "response.xml",
+            '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><faultcode>Server</faultcode><faultstring>Unavailable</faultstring></s:Fault></s:Body></s:Envelope>',
+            "application/xml",
+          ),
+        ]),
+        makeTask("after-errors", "ExamineDoc", [
+          file("good", "notes.txt", "Document body"),
+        ]),
+      ],
+      ["DOWNLOAD_INCOMPLETE", "DOWNLOAD_INCOMPLETE", "READ_MARKED"],
+    );
+    const rename = await worker.evaluateHandle(() => {
+      const listener = (
+        _item: chrome.downloads.DownloadItem,
+        suggest: (value?: chrome.downloads.FilenameSuggestion) => void,
+      ) => {
+        suggest({ filename: "forced.htm", conflictAction: "uniquify" });
+      };
+      chrome.downloads.onDeterminingFilename.addListener(listener);
+      return listener;
+    });
+    // Remove this override at the task boundary, outside its callback. An
+    // empty suggestion can replace the next file's requested Blob basename;
+    // removing the listener inside its callback can discard that suggestion.
+    removeFilenameOverride = () =>
+      worker.evaluate(
+        (listener) =>
+          chrome.downloads.onDeterminingFilename.removeListener(listener),
+        rename,
+      );
+    try {
+      await run(
+        "browser changed extension is not confirmed",
+        [
+          makeTask("renamed", "ExamineDoc", [
+            file(
+              "renamed-file",
+              "book.xls",
+              '<html xmlns:x="urn:schemas-microsoft-com:office:excel"><table><tr><td>1</td></tr></table></html>',
+              "text/html",
+            ),
+          ]),
+          makeTask("after-renamed", "ExamineDoc", [
+            file("after-rename", "after-rename.txt", "Complete document"),
+          ]),
+        ],
+        ["DOWNLOAD_INCOMPLETE", "READ_MARKED"],
+      );
+      const renamed = (await native()).find((d) =>
+        basename(d.filename).startsWith("forced"),
+      );
+      assert(renamed && renamed.state === "complete");
+      assert.equal(
+        hash(readFileSync(renamed.filename)),
+        hash(tasks[0]!.files[0]!.body),
+      );
+      assert.equal(mutations, 1);
+      assert(
+        events
+          .filter((e) => e.startsWith("renamed:"))
+          .every((e) => !e.includes(":POST:") && !e.includes(":PUT:")),
+      );
+    } finally {
+      await worker.evaluate(
+        (listener) =>
+          chrome.downloads.onDeterminingFilename.removeListener(listener),
+        rename,
+      );
+      removeFilenameOverride = undefined;
+      await rename.dispose();
+    }
+    mkdirSync(resolve("test-results"), { recursive: true });
+    writeFileSync(
+      resolve("test-results/reaudit-browser-attachments.json"),
+      JSON.stringify(
+        {
+          browser: context.browser()?.version(),
+          captureReplay: !!captureIndex,
+          network: "All responses modeled locally; no live AVIS",
+          evidence,
+        },
+        null,
+        2,
+      ),
+    );
+  } finally {
+    await context?.close();
+    assert(
+      resolve(scratch).startsWith(scratchRoot + sep) &&
+        basename(scratch).startsWith("attachments-browser-"),
+    );
+    rmSync(scratch, {
+      recursive: true,
+      force: true,
+      maxRetries: 3,
+      retryDelay: 100,
+    });
+  }
+}
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -20,6 +20,12 @@ export const DownloadRequestSchema = z.discriminatedUnion("type", [
       type: z.literal("download/start"),
       url: z.string().max(2048),
       fileName: DownloadNameSchema,
+      expectedSize: z
+        .number()
+        .int()
+        .positive()
+        .max(250 * 1024 * 1024)
+        .optional(),
     })
     .strict(),
   z
@@ -34,6 +40,12 @@ export const DownloadRequestSchema = z.discriminatedUnion("type", [
     .strict(),
   z
     .object({ type: z.literal("download/cancel"), ticket: z.string().uuid() })
+    .strict(),
+  z
+    .object({
+      type: z.literal("download/cancel-url"),
+      url: z.string().max(2048),
+    })
     .strict(),
 ]);
 

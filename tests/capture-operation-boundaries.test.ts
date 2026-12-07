@@ -127,7 +127,6 @@ describe.each(contracts)("$type operation boundaries", (contract) => {
             { id: "second", name: "second.pdf" },
           ],
         },
-        later,
       ],
       preparePage(window) {
         const originalFetch = window.fetch;
@@ -203,16 +202,13 @@ describe.each(contracts)("$type operation boundaries", (contract) => {
     expect(result.requests.every((request) => request.method === "GET")).toBe(
       true,
     );
-    expect(
-      result.requests.some((request) => request.path.includes("later-task")),
-    ).toBe(false);
   });
 
   it.each(["manifest", "actions"] as const)(
     "honors a busy task reported by the %s response",
     async (resource) => {
       const result = await runEngine({
-        tasks: [{ taskType: contract.type, taskNumber: "task-1" }, later],
+        tasks: [{ taskType: contract.type, taskNumber: "task-1" }],
         preparePage(window) {
           const original = window.fetch;
           window.fetch = async (...args) => {

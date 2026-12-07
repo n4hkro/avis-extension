@@ -309,6 +309,18 @@ export default defineUnlistedScript(() => {
         cancel: () => void,
       ): Promise<T> {
         let timer: ReturnType<typeof setTimeout> | undefined;
+        let interruptionTimer: ReturnType<typeof setInterval> | undefined;
+        const interrupted = new Promise<never>((_resolve, reject) => {
+          interruptionTimer = setInterval(() => {
+            try {
+              throwIfStopped();
+              sessionToken();
+            } catch (error) {
+              reject(error);
+              cancel();
+            }
+          }, 100);
+        });
         const timeout = new Promise<never>((_resolve, reject) => {
           timer = setTimeout(function avisTimeout() {
             reject(new Error(label + ": vaxt limiti bitdi."));
@@ -316,9 +328,10 @@ export default defineUnlistedScript(() => {
           }, ms);
         });
         try {
-          return await Promise.race([operation, timeout]);
+          return await Promise.race([operation, timeout, interrupted]);
         } finally {
           clearTimeout(timer);
+          clearInterval(interruptionTimer);
         }
       }
 
@@ -341,6 +354,10 @@ export default defineUnlistedScript(() => {
         );
         try {
           sessionToken();
+          if (response.status === 401)
+            throw sessionChanged(
+              "AVİS sessiyası təsdiqlənmədi (HTTP 401); portala yenidən daxil olun.",
+            );
         } catch (error) {
           void response.body?.cancel().catch(() => {});
           throw error;
@@ -365,11 +382,15 @@ export default defineUnlistedScript(() => {
         };
         try {
           while (true) {
+            throwIfStopped();
+            sessionToken();
             checkDeadline();
             const remaining = deadline - Date.now();
             const next = await timed(reader.read(), remaining, label, () => {
               void reader.cancel().catch(() => {});
             });
+            throwIfStopped();
+            sessionToken();
             checkDeadline();
             if (next.done) break;
             size += next.value.byteLength;
@@ -560,7 +581,7 @@ export default defineUnlistedScript(() => {
 
         const contentType = response.headers.get("content-type") || "";
         if (!isJsonContentType(contentType)) {
-          void response.body?.cancel().catch(() => {});
+          await inspectUnexpectedPortalBody(response);
           fail(
             `${label} [${path}]: JSON əvəzinə ${contentType || "naməlum content-type"} alındı.`,
           );
@@ -570,7 +591,7 @@ export default defineUnlistedScript(() => {
           await responseText(response, `${label} [${path}]`),
           `${label} [${path}]`,
         );
-        if (hasApiError(data))
+        if (attachmentResponseError(data) || hasApiError(data))
           fail(`${label} [${path}]: server xəta qaytardı.`);
         return data as T;
       }
@@ -624,6 +645,9 @@ export default defineUnlistedScript(() => {
             expectsKey = false;
           }
         }
+        // Latch an explicit session rejection here. The caller supplies the
+        // operation-specific message for other business failures.
+        attachmentResponseError(data);
         return data;
       }
 
@@ -691,16 +715,18 @@ export default defineUnlistedScript(() => {
           await responseText(response, `${label} [${path}]`)
         ).trim();
         if (text) {
-          if (!isJsonContentType(contentType))
+          if (!isJsonContentType(contentType)) {
+            markupResponseError(text);
             fail(
               `${label} [${path}]: əməliyyat JSON əvəzinə naməlum cavab qaytardı.`,
             );
+          }
           data = parsePortalJson(text, `${label} [${path}]`);
           if (!data || typeof data !== "object" || Array.isArray(data))
             fail(
               `${label} [${path}]: əməliyyatın JSON cavabı obyekt olmalıdır.`,
             );
-          if (hasApiError(data))
+          if (attachmentResponseError(data) || hasApiError(data))
             fail(`${label} [${path}]: server əməliyyat üçün xəta qaytardı.`);
           validateTaskIdentity(
             task,
@@ -2408,11 +2434,716 @@ export default defineUnlistedScript(() => {
         };
       }
 
+      function isHtmlContentType(value: string): boolean {
+        return /^(?:text\/html|application\/xhtml\+xml)$/i.test(
+          value.split(";", 1)[0]!.trim(),
+        );
+      }
+
+      function isHtmlFileName(value: string): boolean {
+        return /\.(?:html?|xhtml)$/i.test(value.trim().replace(/[.\s]+$/, ""));
+      }
+
+      function isJsonFileContentType(value: string): boolean {
+        return (
+          isJsonContentType(value) || /^text\/json(?:\s*;|\s*$)/i.test(value)
+        );
+      }
+
+      function attachmentDocumentKinds(aliases: readonly Engine.Attachment[]) {
+        const names = aliases
+          .flatMap((alias) => [alias.name, alias.fileName])
+          .filter((name): name is string => typeof name === "string")
+          .map((name) => name.trim().replace(/[.\s]+$/, ""));
+        const types = aliases
+          .map((alias) => alias.contentType)
+          .filter((type): type is string => typeof type === "string")
+          .map((type) => type.split(";", 1)[0]!.trim().toLowerCase());
+        return {
+          html: names.some(isHtmlFileName) || types.some(isHtmlContentType),
+          json:
+            names.some((name) =>
+              /\.(?:json|jsonld|geojson|topojson|ipynb|har)$/i.test(name),
+            ) || types.some(isJsonFileContentType),
+          problemJson: types.includes("application/problem+json"),
+          text:
+            names.some((name) =>
+              /\.(?:txt|log|csv|tsv|md|markdown|yaml|yml|jsonl|ndjson)$/i.test(
+                name,
+              ),
+            ) ||
+            types.some((type) =>
+              /^(?:text\/(?:plain|csv|tab-separated-values|markdown|yaml)|application\/(?:yaml|x-yaml|x-ndjson))$/.test(
+                type,
+              ),
+            ),
+          xml:
+            names.some((name) => /\.(?:xml|svg)$/i.test(name)) ||
+            types.some((type) =>
+              /^(?:(?:text|application)\/xml|image\/svg\+xml)$/.test(type),
+            ),
+          officeHtml:
+            names.some((name) => /\.(?:doc|xls)$/i.test(name)) ||
+            types.some((type) =>
+              /^(?:application\/msword|application\/vnd\.ms-excel)$/.test(type),
+            ),
+        };
+      }
+
+      function attachmentTextEncoding(
+        bytes: Uint8Array,
+        types: readonly string[],
+      ): string {
+        if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
+        if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
+        if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)
+          return "utf-8";
+        for (const type of types) {
+          const charset = /;\s*charset\s*=\s*(?:"([^"]+)"|([^;\s]+))/i.exec(
+            type,
+          );
+          const label = charset?.[1] ?? charset?.[2];
+          if (label) {
+            try {
+              return new TextDecoder(label).encoding;
+            } catch {
+              // Unknown HTTP charset does not change the original file bytes.
+            }
+          }
+        }
+        // Legacy XML/HTML exports can omit a BOM and still use UTF-16.
+        if (bytes[0] === 0 && bytes[1] !== 0 && bytes[2] === 0)
+          return "utf-16be";
+        if (bytes[0] !== 0 && bytes[1] === 0 && bytes[3] === 0)
+          return "utf-16le";
+        return "utf-8";
+      }
+
+      async function attachmentTextPrefix(
+        blob: Blob,
+        encoding: string,
+      ): Promise<string> {
+        const decoder = new TextDecoder(encoding);
+        const chunkSize = 8192;
+        let prefix = "";
+        let mode: "preamble" | "comment" | "instruction" | "content" =
+          "preamble";
+        // Scan leading whitespace/comments incrementally. A long comment must
+        // neither reject a real letter nor conceal a login page past 4 KiB.
+        for (let offset = 0; offset < blob.size; offset += chunkSize) {
+          throwIfStopped();
+          sessionToken();
+          prefix += decoder.decode(
+            await blob.slice(offset, offset + chunkSize).arrayBuffer(),
+            {
+              stream: offset + chunkSize < blob.size,
+            },
+          );
+          while (mode !== "content") {
+            if (mode === "comment" || mode === "instruction") {
+              const endToken = mode === "comment" ? "-->" : "?>";
+              const end = prefix.indexOf(endToken);
+              if (end < 0) {
+                prefix = prefix.slice(-(endToken.length - 1));
+                break;
+              }
+              prefix = prefix.slice(end + endToken.length);
+              mode = "preamble";
+            }
+            prefix = prefix.trimStart();
+            if (!prefix || (prefix.length < 4 && "<!--".startsWith(prefix)))
+              break;
+            if (prefix.startsWith("<!--")) {
+              prefix = prefix.slice(4);
+              mode = "comment";
+            } else if (prefix.startsWith("<?")) {
+              prefix = prefix.slice(2);
+              mode = "instruction";
+            } else mode = "content";
+          }
+          if (mode === "content" && prefix.length >= chunkSize)
+            return prefix.slice(0, chunkSize);
+        }
+        return mode === "content" ? prefix : "";
+      }
+
+      function attachmentResponseError(data: unknown): string | null {
+        const items = Array.isArray(data) ? data : [data];
+        for (const item of items) {
+          if (!item || typeof item !== "object" || Array.isArray(item))
+            continue;
+          const value = item as Record<string, unknown>;
+          const hasMessage = [
+            "error",
+            "message",
+            "title",
+            "detail",
+            "errors",
+          ].some((key) =>
+            typeof value[key] === "string"
+              ? !!value[key]
+              : Array.isArray(value[key]) && value[key].length > 0,
+          );
+          const status = [value.status, value.statusCode, value.code]
+            .map(Number)
+            .find(
+              (code) => Number.isInteger(code) && code >= 400 && code <= 599,
+            );
+          // An isolated field called "error" is valid document data. A portal
+          // error code, explicit failed operation, or HTTP problem envelope is
+          // ambiguous even in a declared document: refuse it conservatively.
+          const portalError = [
+            "applicationErrorCode",
+            "validationException",
+            "validationExceptions",
+          ].some((key) => hasApiError({ [key]: value[key] }));
+          const bareError =
+            Object.keys(value).every((key) =>
+              [
+                "error",
+                "errors",
+                "message",
+                "status",
+                "statusCode",
+                "code",
+                "timestamp",
+                "path",
+                "requestId",
+                "traceId",
+              ].includes(key),
+            ) &&
+            [value.error, value.message].some(
+              (message) =>
+                typeof message === "string" &&
+                /^(?:internal server error|bad gateway|service unavailable|unavailable|(?:file |document |page )?not found|access denied|unauthorized|session expired)[.!]?$/i.test(
+                  message.trim(),
+                ),
+            );
+          if (
+            (status && hasMessage) ||
+            portalError ||
+            bareError ||
+            (value.success === false && hasMessage)
+          ) {
+            if (
+              status === 401 ||
+              (bareError &&
+                [value.error, value.message].some(
+                  (message) =>
+                    typeof message === "string" &&
+                    /^(?:unauthorized|session expired)[.!]?$/i.test(
+                      message.trim(),
+                    ),
+                ))
+            )
+              throw sessionChanged(
+                "Fayl əvəzinə girişin itirildiyini bildirən server cavabı alındı (401).",
+              );
+            return "Fayl əvəzinə strukturlaşdırılmış server xəta cavabı alındı.";
+          }
+        }
+        return null;
+      }
+
+      async function inspectUnexpectedPortalBody(
+        response: Response,
+      ): Promise<void> {
+        const bytes = await readResponse(response, CONFIG.MAX_JSON_SIZE_BYTES);
+        const encoding = attachmentTextEncoding(bytes.slice(0, 8), [
+          response.headers.get("content-type") || "",
+        ]);
+        const text = new TextDecoder(encoding).decode(bytes);
+        markupResponseError(text);
+        let data: unknown;
+        try {
+          data = JSON.parse(text);
+        } catch {
+          /* Still rejected by the caller. */
+        }
+        attachmentResponseError(data);
+      }
+
+      function markupResponseError(text: string): string | null {
+        // Template contents are inert, including images, scripts and frames.
+        // Never attach this tree to the live page or parse as an active document.
+        const template = document.createElement("template");
+        template.innerHTML = text;
+        const content = template.content;
+        const headings = [...content.querySelectorAll("title,h1,h2")].map(
+          (node) => (node.textContent || "").replace(/\s+/g, " ").trim(),
+        );
+        if (
+          content.querySelector('form input[type="password" i]') ||
+          headings.some((heading) =>
+            /^(?:401\s*[-:]?\s*)?(?:login|log in|sign in|session expired|unauthorized|authentication required|giriş|daxil ol)(?:\s*[-|–].*)?$/i.test(
+              heading,
+            ),
+          )
+        )
+          throw sessionChanged(
+            "Fayl əvəzinə giriş/sessiya səhifəsi alındı; portala yenidən daxil olun.",
+          );
+        if (
+          headings.some((heading) =>
+            /^(?:(?:error|http(?: error)?)\s*[: -]?\s*[45]\d\d\b.*|(?:[45]\d\d\s*[-:]?\s*)?(?:internal server error|bad gateway|service unavailable|gateway time[- ]?out|access denied|forbidden|(?:file |page )?not found|bad request|request timeout)(?:\s*[-|:].*)?)$/i.test(
+              heading,
+            ),
+          )
+        )
+          return "Fayl əvəzinə serverin HTML xəta səhifəsi alındı.";
+        const root = content.firstElementChild;
+        // XML names are case sensitive and can have namespace prefixes. An
+        // HTML tree loses that information; inspect the inert XML tree too.
+        if (text.trimStart().startsWith("<")) {
+          const xml = new DOMParser().parseFromString(text, "application/xml");
+          const xmlRoot = xml.documentElement;
+          const soap = new Set([
+            "http://schemas.xmlsoap.org/soap/envelope/",
+            "http://www.w3.org/2003/05/soap-envelope",
+          ]);
+          if (
+            xmlRoot &&
+            ((/^(?:error|fault|exception)$/i.test(xmlRoot.localName) &&
+              [...xmlRoot.children].some((node) =>
+                /^(?:code|message|faultcode|faultstring)$/i.test(
+                  node.localName,
+                ),
+              )) ||
+              (soap.has(xmlRoot.namespaceURI || "") &&
+                [...xml.getElementsByTagNameNS(xmlRoot.namespaceURI, "Fault")]
+                  .length > 0))
+          )
+            return "Fayl əvəzinə serverin XML/SOAP xəta cavabı alındı.";
+        }
+        if (
+          root &&
+          /^(?:error|fault|exception)$/i.test(root.localName) &&
+          root.querySelector("code,Code,message,Message,faultcode,faultstring")
+        )
+          return "Fayl əvəzinə serverin XML xəta cavabı alındı.";
+        return null;
+      }
+
+      function plainResponseError(text: string): string | null {
+        const value = text.trim();
+        if (
+          /^(?:(?:http\s*)?401\s*[-:]?\s*)?(?:unauthorized|session expired|authentication required)[.!]?$/i.test(
+            value,
+          )
+        )
+          throw sessionChanged(
+            "Fayl əvəzinə girişin itirildiyini bildirən mətn cavabı alındı.",
+          );
+        return /^(?:(?:http(?: error)?\s*)?[45]\d\d\s*[-:]?\s*)?(?:internal server error|bad gateway|service unavailable|storage unavailable|gateway time[- ]?out|access denied|forbidden|(?:file |document |page )?not found|bad request|request timeout)[.!]?$/i.test(
+          value,
+        )
+          ? "Fayl əvəzinə serverin mətn xəta cavabı alındı."
+          : null;
+      }
+
+      async function inspectPdf(blob: Blob): Promise<Engine.FileVerification> {
+        const header = await blob.slice(0, 16).text();
+        if (!/^%PDF-\d\.\d(?:\s|$)/.test(header))
+          return {
+            valid: false,
+            type: "PDF",
+            error: "PDF imzası düzgün deyil.",
+          };
+        const tail = await blob.slice(Math.max(0, blob.size - 65536)).text();
+        const trailer = /startxref\s+(\d+)\s+%%EOF[\x00\t\r\n ]*$/.exec(tail);
+        const offset = trailer ? Number(trailer[1]) : NaN;
+        if (!Number.isSafeInteger(offset) || offset < 8 || offset >= blob.size)
+          return {
+            valid: false,
+            type: "PDF",
+            error:
+              "PDF natamamdır: EOF/startxref sonluğu yoxdur və ya düzgün deyil.",
+          };
+        const xref = await blob.slice(offset, offset + 4096).text();
+        if (
+          !/^xref\s+\d+\s+\d+\b/.test(xref) &&
+          !(/^\d+\s+\d+\s+obj\b/.test(xref) && /\/Type\s*\/XRef\b/.test(xref))
+        )
+          return {
+            valid: false,
+            type: "PDF",
+            error: "PDF startxref ünvanında xref cədvəli/axını tapılmadı.",
+          };
+        return {
+          valid: true,
+          type: "PDF",
+          note: "Başlıq, EOF və xref ünvanı yoxlanılıb; bütün PDF obyektlərinin düzgünlüyü yoxlanılmayıb.",
+        };
+      }
+
+      async function inspectBinaryStructure(
+        blob: Blob,
+        kind: string,
+      ): Promise<Engine.FileVerification> {
+        if (blob.size > CONFIG.MAX_VERIFY_SIZE_BYTES)
+          fail(kind + " struktur yoxlama limitini keçir.");
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        const view = new DataView(bytes.buffer);
+        const need = (ok: boolean) => {
+          if (!ok)
+            fail(
+              kind + " faylı natamamdır və ya strukturu/CRC-si düzgün deyil.",
+            );
+        };
+        const u32 = (p: number, le = true) => {
+          need(p >= 0 && p + 4 <= bytes.length);
+          return view.getUint32(p, le);
+        };
+        const u16 = (p: number, le = true) => {
+          need(p >= 0 && p + 2 <= bytes.length);
+          return view.getUint16(p, le);
+        };
+        const u64 = (p: number, le = true) => {
+          need(p >= 0 && p + 8 <= bytes.length);
+          const n = Number(view.getBigUint64(p, le));
+          need(Number.isSafeInteger(n));
+          return n;
+        };
+        const ascii = (p: number, length: number) =>
+          new TextDecoder().decode(bytes.subarray(p, p + length));
+        if (kind === "PNG") {
+          let p = 8,
+            count = 0,
+            data = false,
+            ended = false;
+          while (p < bytes.length) {
+            const size = u32(p, false),
+              end = p + 12 + size;
+            need(end <= bytes.length);
+            const type = ascii(p + 4, 4);
+            need(crc32(bytes.subarray(p + 4, end - 4)) === u32(end - 4, false));
+            if (count++ === 0)
+              need(
+                type === "IHDR" &&
+                  size === 13 &&
+                  u32(p + 8, false) > 0 &&
+                  u32(p + 12, false) > 0,
+              );
+            else need(type !== "IHDR");
+            if (type === "IDAT" && size) data = true;
+            p = end;
+            if (type === "IEND") {
+              need(size === 0 && data && p === bytes.length);
+              ended = true;
+              break;
+            }
+          }
+          need(ended);
+        } else if (kind === "JPEG") {
+          let p = 2,
+            frame = false,
+            scan = false,
+            ended = false;
+          while (p < bytes.length) {
+            need(bytes[p++] === 0xff);
+            while (bytes[p] === 0xff) p++;
+            const marker = bytes[p++];
+            if (marker === 0xd9) {
+              ended = true;
+              break;
+            }
+            need(marker !== undefined && marker !== 0 && marker !== 0xd8);
+            if (marker === 1 || (marker! >= 0xd0 && marker! <= 0xd7)) continue;
+            const size = u16(p, false);
+            need(size >= 2 && p + size <= bytes.length);
+            if (
+              [
+                0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb,
+                0xcd, 0xce, 0xcf,
+              ].includes(marker!)
+            ) {
+              need(size >= 8 && u16(p + 3, false) > 0 && u16(p + 5, false) > 0);
+              frame = true;
+            }
+            p += size;
+            if (marker === 0xda) {
+              need(frame);
+              scan = true;
+              // Entropy-coded bytes escape FF as FF00; restart markers belong
+              // to the scan. Stop at the next real marker (progressive scans too).
+              while (p < bytes.length) {
+                if (bytes[p] !== 0xff) {
+                  p++;
+                  continue;
+                }
+                const next = bytes[p + 1];
+                if (
+                  next === 0 ||
+                  (next !== undefined && next >= 0xd0 && next <= 0xd7)
+                ) {
+                  p += 2;
+                  continue;
+                }
+                break;
+              }
+            }
+          }
+          need(frame && scan && ended);
+        } else if (kind === "GIF") {
+          need(bytes.length >= 14 && u16(6) > 0 && u16(8) > 0);
+          let p =
+            13 + (bytes[10]! & 0x80 ? 3 * 2 ** ((bytes[10]! & 7) + 1) : 0);
+          let image = false,
+            ended = false;
+          const blocks = () => {
+            while (true) {
+              need(p < bytes.length);
+              const size = bytes[p++]!;
+              if (!size) break;
+              p += size;
+              need(p <= bytes.length);
+            }
+          };
+          while (p < bytes.length) {
+            const type = bytes[p++];
+            if (type === 0x3b) {
+              ended = true;
+              break;
+            }
+            if (type === 0x21) {
+              need(p < bytes.length);
+              p++;
+              blocks();
+            } else if (type === 0x2c) {
+              need(p + 9 <= bytes.length && u16(p + 4) > 0 && u16(p + 6) > 0);
+              const packed = bytes[p + 8]!;
+              p += 9;
+              if (packed & 0x80) p += 3 * 2 ** ((packed & 7) + 1);
+              need(p < bytes.length && bytes[p]! >= 2 && bytes[p]! <= 8);
+              p++;
+              need(bytes[p] !== 0);
+              blocks();
+              image = true;
+            } else need(false);
+          }
+          need(image && ended && p === bytes.length);
+        } else if (kind === "TIFF") {
+          const le = bytes[0] === 0x49;
+          const big = u16(2, le) === 43;
+          if (big) need(u16(4, le) === 8 && u16(6, le) === 0);
+          let p = big ? u64(8, le) : u32(4, le);
+          need(p >= (big ? 16 : 8));
+          const seen = new Set<number>();
+          while (p) {
+            need(!seen.has(p) && seen.size < CONFIG.MAX_ZIP_ENTRIES);
+            seen.add(p);
+            const count = big ? u64(p, le) : u16(p, le);
+            need(count > 0);
+            const end = p + (big ? 8 : 2) + count * (big ? 20 : 12);
+            need(end + (big ? 8 : 4) <= bytes.length);
+            const regions = new Map<number, number[]>();
+            const widths: Record<number, number> = {
+              1: 1,
+              2: 1,
+              3: 2,
+              4: 4,
+              5: 8,
+              6: 1,
+              7: 1,
+              8: 2,
+              9: 4,
+              10: 8,
+              11: 4,
+              12: 8,
+              13: 4,
+              16: 8,
+              17: 8,
+              18: 8,
+            };
+            for (let i = 0; i < count; i++) {
+              const entry = p + (big ? 8 : 2) + i * (big ? 20 : 12);
+              const tag = u16(entry, le),
+                type = u16(entry + 2, le);
+              const items = big ? u64(entry + 4, le) : u32(entry + 4, le);
+              const width = widths[type];
+              if (!width) continue; // Extension field types are not decoded.
+              const size = items * width,
+                inline = entry + (big ? 12 : 8);
+              const data =
+                size <= (big ? 8 : 4)
+                  ? inline
+                  : big
+                    ? u64(inline, le)
+                    : u32(inline, le);
+              need(
+                Number.isSafeInteger(size) &&
+                  data <= bytes.length &&
+                  size <= bytes.length - data,
+              );
+              if ([273, 279, 324, 325, 513, 514].includes(tag)) {
+                need(
+                  [3, 4, 16].includes(type) && items <= CONFIG.MAX_ZIP_ENTRIES,
+                );
+                regions.set(
+                  tag,
+                  Array.from({ length: items }, (_, index) =>
+                    width === 2
+                      ? u16(data + index * width, le)
+                      : width === 4
+                        ? u32(data + index * width, le)
+                        : u64(data + index * width, le),
+                  ),
+                );
+              }
+            }
+            for (const [offsetTag, sizeTag] of [
+              [273, 279],
+              [324, 325],
+              [513, 514],
+            ] as const) {
+              const offsets = regions.get(offsetTag),
+                sizes = regions.get(sizeTag);
+              if (!offsets && !sizes) continue;
+              need(
+                !!offsets &&
+                  !!sizes &&
+                  offsets!.length > 0 &&
+                  offsets!.length === sizes!.length,
+              );
+              for (let i = 0; i < offsets!.length; i++)
+                need(
+                  offsets![i]! <= bytes.length &&
+                    sizes![i]! <= bytes.length - offsets![i]!,
+                );
+            }
+            p = big ? u64(end, le) : u32(end, le);
+          }
+        } else if (kind === "CFB") {
+          const version = u16(26),
+            shift = u16(30);
+          need(
+            u16(28) === 0xfffe &&
+              ((version === 3 && shift === 9) ||
+                (version === 4 && shift === 12)) &&
+              u16(32) === 6,
+          );
+          const sector = 2 ** shift;
+          need(bytes.length >= sector * 3 && bytes.length % sector === 0);
+          need(
+            u32(44) > 0 &&
+              u32(44) < bytes.length / sector &&
+              (u32(48) + 2) * sector <= bytes.length,
+          );
+        } else if (kind === "7Z") {
+          need(bytes.length >= 32 && bytes[6] === 0);
+          need(u32(8) === crc32(bytes.subarray(12, 32)));
+          const start = 32 + u64(12),
+            size = u64(20);
+          need(
+            start <= bytes.length && size > 0 && size <= bytes.length - start,
+          );
+          need(u32(28) === crc32(bytes.subarray(start, start + size)));
+        } else if (kind === "RAR") {
+          let p = bytes[6] === 1 ? 8 : 7,
+            main = false,
+            ended = false,
+            count = 0;
+          const rar5 = bytes[6] === 1;
+          while (p < bytes.length) {
+            throwIfStopped();
+            sessionToken();
+            need(++count <= CONFIG.MAX_ZIP_ENTRIES);
+            if (rar5) {
+              const start = p,
+                expectedCRC = u32(p);
+              p += 4;
+              let limit = bytes.length;
+              const vint = () => {
+                let value = 0,
+                  scale = 1;
+                for (let i = 0; i < 8; i++) {
+                  need(p < limit);
+                  const byte = bytes[p++]!;
+                  value += (byte & 127) * scale;
+                  need(Number.isSafeInteger(value));
+                  if (!(byte & 128)) return value;
+                  scale *= 128;
+                }
+                fail("RAR vint ölçüsü dəstəklənmir.");
+              };
+              const size = vint(),
+                end = p + size;
+              need(size <= 2 * 1024 * 1024 && end <= bytes.length);
+              limit = end;
+              const type = vint(),
+                flags = vint();
+              const extra = flags & 1 ? vint() : 0;
+              const data = flags & 2 ? vint() : 0;
+              need(
+                p + extra <= end &&
+                  data <= bytes.length - end &&
+                  !(flags & 0x18),
+              );
+              need(expectedCRC === crc32(bytes.subarray(start + 4, end)));
+              if (type === 1) {
+                need(!main && !(vint() & 3));
+                main = true;
+              } else if (type === 4)
+                fail("Şifrələnmiş RAR başlığı yoxlanıla bilmir.");
+              else {
+                need(main);
+                if (type === 5) {
+                  need(!(vint() & 1) && data === 0);
+                  ended = true;
+                }
+              }
+              p = end + data;
+            } else {
+              const start = p,
+                expectedCRC = u16(p),
+                type = bytes[p + 2];
+              const flags = u16(p + 3),
+                size = u16(p + 5),
+                end = p + size;
+              need(size >= 7 && end <= bytes.length);
+              need(
+                (crc32(bytes.subarray(start + 2, end)) & 0xffff) ===
+                  expectedCRC,
+              );
+              let data = flags & 0x8000 ? u32(p + 7) : 0;
+              if (type === 0x73) {
+                need(!main && size >= 13 && !(flags & 0x81));
+                main = true;
+              } else {
+                need(main);
+                if (type === 0x74) {
+                  need(size >= 32 && !(flags & 7));
+                  if (flags & 0x100) data += u32(p + 32) * 2 ** 32;
+                }
+                if (type === 0x7b) {
+                  need(!(flags & 1));
+                  ended = true;
+                }
+              }
+              need(Number.isSafeInteger(data) && data <= bytes.length - end);
+              p = end + data;
+            }
+            if (ended) break;
+          }
+          need(main && ended && p === bytes.length);
+        }
+        // These are structural/truncation checks, not image decoding, archive
+        // payload decompression or Office semantic validation.
+        return {
+          valid: CONFIG.ALLOW_UNVERIFIED_BINARY_DOWNLOAD ? null : false,
+          type: "BINARY",
+          note:
+            kind +
+            ": struktur/sərhəd yoxlaması keçdi; dərin məzmun yoxlaması tətbiq edilməyib.",
+        };
+      }
+
       async function inspectFile(
         blob: Blob,
         fileName: string,
         relatedNames: readonly string[] = [],
         relatedContentTypes: readonly string[] = [],
+        documents = attachmentDocumentKinds([]),
       ): Promise<Engine.FileVerification> {
         if (!blob.size)
           return { valid: false, type: "EMPTY", error: "Fayl boşdur." };
@@ -2424,38 +3155,6 @@ export default defineUnlistedScript(() => {
             type: "TOO_LARGE",
             error: `Fayl ${CONFIG.MAX_FILE_SIZE_BYTES} bayt limitini keçir.`,
           };
-        }
-
-        // A gateway or expired login can return a successful HTTP reply with
-        // generic binary MIME. Do not turn its HTML/JSON error into a download.
-        const prefix = (await blob.slice(0, 4096).text()).trimStart();
-        if (
-          /^(?:<\?xml\b[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!doctype\s+html\b|<html\b|<head\b|<body\b)/i.test(
-            prefix,
-          )
-        )
-          return {
-            valid: false,
-            type: "HTML",
-            error: "Fayl əvəzinə HTML səhifəsi alındı.",
-          };
-        if (/^[{[]/.test(prefix) && blob.size <= CONFIG.MAX_JSON_SIZE_BYTES) {
-          let data: unknown;
-          let text = "";
-          try {
-            text = await blob.text();
-            data = JSON.parse(text);
-          } catch {
-            // Ordinary binary/text starting with a brace is still supported.
-          }
-          if (data !== undefined) data = parsePortalJson(text, "Fayl");
-          const errors = Array.isArray(data) ? data : [data];
-          if (errors.some(hasApiError))
-            return {
-              valid: false,
-              type: "API_ERROR",
-              error: "Fayl əvəzinə serverin JSON xəta cavabı alındı.",
-            };
         }
 
         // Classification uses the full source name, before download-name truncation.
@@ -2475,12 +3174,388 @@ export default defineUnlistedScript(() => {
           expectedNames.some((name) => /\.pdf$/i.test(name)) ||
           mimeTypes.includes("application/pdf");
         const expectsZip =
-          expectedNames.some((name) => /\.zip$/i.test(name)) ||
+          expectedNames.some((name) =>
+            /\.(?:zip|docx|docm|dotx|dotm|xlsx|xlsm|xltx|xltm|xlsb|pptx|pptm|ppsx|ppsm|odt|ods|odp|ott|ots|otp|epub)$/i.test(
+              name,
+            ),
+          ) ||
           mimeTypes.includes("application/zip") ||
-          mimeTypes.includes("application/x-zip-compressed");
-        const expectedName = expectsBdoc ? "document.bdoc" : expectedNames[0]!;
+          mimeTypes.includes("application/x-zip-compressed") ||
+          mimeTypes.some((type) =>
+            /^application\/(?:vnd\.openxmlformats-officedocument\.|vnd\.oasis\.opendocument\.|vnd\.ms-(?:word|excel|powerpoint)\..*macroenabled|epub\+zip$)/.test(
+              type,
+            ),
+          );
+
+        const expectsBinaryFormat = expectsBdoc || expectsPdf || expectsZip;
         const firstBytes = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
-        const isZip = firstBytes[0] === 0x50 && firstBytes[1] === 0x4b;
+        const binaryPrefix =
+          /^(?:%PDF-|PK[\x03\x05\x07]|Rar!|7z\xbc\xaf|\x89PNG|\xff\xd8\xff|GIF8|II[\x2a\x2b]\x00|MM\x00[\x2a\x2b]|\xd0\xcf\x11\xe0)/.test(
+            String.fromCharCode(...firstBytes),
+          );
+        const encoding = attachmentTextEncoding(firstBytes, [
+          blob.type,
+          ...relatedContentTypes,
+        ]);
+        const prefix = await attachmentTextPrefix(blob, encoding);
+        let isHtml =
+          /^(?:<!doctype\s+html\b|<(?:html|head|body|title|meta|link|style|script|div|span|p|h[1-6]|table|thead|tbody|tr|td|th|section|article|main|header|footer|form|input|button|a|img|ul|ol|li|pre|br|hr|b|strong|em|iframe|frameset|center|font|small|big|i|u|s|label|select|textarea|fieldset|legend|dl|dt|dd|blockquote|address|nav|aside|figure|details|summary)(?=[\s/>]))/i.test(
+            prefix,
+          ) ||
+          (documents.html && /<[a-z][\w:-]*(?=[\s/>])/i.test(prefix));
+
+        let text: string | undefined;
+        let json: unknown;
+        const looksStructured = /^[<{[]/.test(prefix);
+        if (
+          documents.html ||
+          documents.xml ||
+          documents.json ||
+          documents.text ||
+          (/^text\//i.test(blob.type) && !binaryPrefix) ||
+          looksStructured
+        ) {
+          if (blob.size > CONFIG.MAX_JSON_SIZE_BYTES)
+            return {
+              valid: false,
+              type: "TEXT",
+              error: `Strukturlaşdırılmış mətn ${CONFIG.MAX_JSON_SIZE_BYTES} baytlıq yoxlama limitini keçir.`,
+            };
+          try {
+            text = new TextDecoder(encoding, { fatal: true }).decode(
+              await blob.arrayBuffer(),
+            );
+          } catch {
+            return {
+              valid: false,
+              type: "TEXT",
+              error: "Mətn qoşmasının kodlaması düzgün deyil.",
+            };
+          }
+          let error: string | null = null;
+          if (documents.html && /<[a-z][\w:-]*(?=[\s/>])/i.test(text))
+            isHtml = true;
+          try {
+            json = JSON.parse(text);
+          } catch {
+            /* Checked below for declared JSON. */
+          }
+          error = attachmentResponseError(json) || plainResponseError(text);
+          // Markup inside a JSON string is document data, not a login page.
+          if (!error && json === undefined && /<[a-z!?][\s\S]*>/i.test(text))
+            error = markupResponseError(text);
+          if (error) return { valid: false, type: "API_ERROR", error };
+        }
+        // A generic binary MIME is also used by proxies for small plain errors.
+        // Match the entire body, never a phrase embedded in a real document.
+        if (blob.size <= 4096 && !text) {
+          const error = plainResponseError(prefix);
+          if (error) return { valid: false, type: "API_ERROR", error };
+        }
+
+        const binarySignatures: {
+          kind: string;
+          names: RegExp;
+          types: string[];
+          signatures: number[][];
+        }[] = [
+          {
+            kind: "PNG",
+            names: /\.(?:png)$/i,
+            types: ["image/png"],
+            signatures: [[137, 80, 78, 71, 13, 10, 26, 10]],
+          },
+          {
+            kind: "JPEG",
+            names: /\.(?:jpe?g)$/i,
+            types: ["image/jpeg"],
+            signatures: [[255, 216, 255]],
+          },
+          {
+            kind: "GIF",
+            names: /\.gif$/i,
+            types: ["image/gif"],
+            signatures: [
+              [71, 73, 70, 56, 55, 97],
+              [71, 73, 70, 56, 57, 97],
+            ],
+          },
+          {
+            kind: "TIFF",
+            names: /\.tiff?$/i,
+            types: ["image/tiff"],
+            signatures: [
+              [73, 73, 42, 0],
+              [77, 77, 0, 42],
+              [73, 73, 43, 0],
+              [77, 77, 0, 43],
+            ],
+          },
+          {
+            kind: "RAR",
+            names: /\.rar$/i,
+            types: ["application/vnd.rar", "application/x-rar-compressed"],
+            signatures: [
+              [82, 97, 114, 33, 26, 7, 0],
+              [82, 97, 114, 33, 26, 7, 1, 0],
+            ],
+          },
+          {
+            kind: "7Z",
+            names: /\.7z$/i,
+            types: ["application/x-7z-compressed"],
+            signatures: [[55, 122, 188, 175, 39, 28]],
+          },
+        ];
+        let binaryKind: string | undefined;
+        for (const format of binarySignatures) {
+          const matches = format.signatures.some((signature) =>
+            signature.every((byte, index) => firstBytes[index] === byte),
+          );
+          if (matches) binaryKind = format.kind;
+          if (
+            (expectedNames.some((name) => format.names.test(name)) ||
+              mimeTypes.some((type) => format.types.includes(type))) &&
+            !matches
+          )
+            return {
+              valid: false,
+              type: "BINARY",
+              error: "Faylın format imzası adı/MIME ilə uyğun deyil.",
+            };
+        }
+
+        const legacyOffice =
+          expectedNames.some((name) => /\.(?:doc|xls|msg)$/i.test(name)) ||
+          mimeTypes.some((type) =>
+            [
+              "application/msword",
+              "application/vnd.ms-excel",
+              "application/vnd.ms-outlook",
+            ].includes(type),
+          );
+        const compoundOffice = [208, 207, 17, 224, 161, 177, 26, 225].every(
+          (byte, i) => firstBytes[i] === byte,
+        );
+        if (compoundOffice) binaryKind = "CFB";
+        const officeXml =
+          !!text &&
+          /urn:schemas-microsoft-com:office:(?:spreadsheet|word)\b/i.test(
+            prefix,
+          );
+        if (
+          legacyOffice &&
+          !compoundOffice &&
+          !isHtml &&
+          !/^\{\\rtf\d/i.test(prefix) &&
+          !officeXml
+        )
+          return {
+            valid: false,
+            type: "BINARY",
+            error: "Word/Excel/MSG qoşmasının format imzası tapılmadı.",
+          };
+
+        // Only independently fetched attachment metadata grants a text-file
+        // exception. HTTP MIME and Content-Disposition alone cannot grant it.
+        if (documents.json) {
+          if (
+            expectsBinaryFormat ||
+            documents.html ||
+            documents.xml ||
+            documents.officeHtml ||
+            isHtml
+          )
+            return {
+              valid: false,
+              type: "JSON",
+              error:
+                "JSON qoşmasının məzmunu və ya format məlumatları uyğun deyil.",
+            };
+          if (blob.size > CONFIG.MAX_JSON_SIZE_BYTES)
+            return {
+              valid: false,
+              type: "JSON",
+              error: `JSON qoşması ${CONFIG.MAX_JSON_SIZE_BYTES} baytlıq sintaksis yoxlama limitini keçir.`,
+            };
+          try {
+            JSON.parse(text!);
+          } catch {
+            return {
+              valid: false,
+              type: "JSON",
+              error: "JSON qoşmasının kodlaması və ya sintaksisi düzgün deyil.",
+            };
+          }
+          // A document may legitimately contain "error" or duplicate keys.
+          // Portal control responses still use the stricter parsePortalJson.
+          return {
+            valid: true,
+            type: "JSON",
+            note: "JSON sintaksisi yoxlanılıb; sənədin baytları dəyişdirilmədən saxlanılır.",
+          };
+        }
+
+        if (documents.xml || officeXml) {
+          if (
+            expectsBinaryFormat ||
+            (isHtmlContentType(blob.type) &&
+              !/\bxmlns\s*=\s*["']http:\/\/www\.w3\.org\/1999\/xhtml["']/i.test(
+                prefix,
+              ))
+          )
+            return {
+              valid: false,
+              type: "XML",
+              error: "XML qoşmasının format məlumatları uyğun deyil.",
+            };
+          // Never resolve a document-supplied entity or external DTD. Standard
+          // XHTML DOCTYPE declarations without an internal subset remain valid.
+          if (/<!ENTITY\b|<!DOCTYPE[^>]*\[/i.test(text!))
+            return {
+              valid: false,
+              type: "XML",
+              error: "XML entity/DTD daxili tərifləri dəstəklənmir.",
+            };
+          const xml = new DOMParser().parseFromString(text!, "application/xml");
+          if (
+            !xml.documentElement ||
+            xml.getElementsByTagName("parsererror").length
+          )
+            return {
+              valid: false,
+              type: "XML",
+              error: "XML qoşmasının sintaksisi düzgün deyil.",
+            };
+          return {
+            valid: true,
+            type: "XML",
+            note: "XML sintaksisi yoxlanılıb; sxem və sənədin mənası yoxlanılmayıb.",
+          };
+        }
+
+        if (isHtml) {
+          const declaredHtml =
+            documents.html ||
+            documents.text ||
+            (documents.xml &&
+              (!isHtmlContentType(blob.type) ||
+                /\bxmlns\s*=\s*["']http:\/\/www\.w3\.org\/1999\/xhtml["']/i.test(
+                  prefix,
+                ))) ||
+            (documents.officeHtml &&
+              /urn:schemas-microsoft-com:office:(?:office|word|excel)\b/i.test(
+                prefix,
+              ));
+          if (expectsBinaryFormat || !declaredHtml)
+            return {
+              valid: false,
+              type: "HTML",
+              error:
+                "Fayl əvəzinə HTML səhifəsi alındı və ya qoşmanın format məlumatları uyğun deyil.",
+            };
+          return {
+            valid: CONFIG.ALLOW_UNVERIFIED_BINARY_DOWNLOAD ? null : false,
+            type: documents.text
+              ? "TEXT"
+              : documents.xml && !documents.html
+                ? "XML"
+                : "HTML",
+            note: "Qoşma metadatasına uyğun mətn sənədi icra edilmədən saxlanılır. Dərin format yoxlaması tətbiq edilməyib.",
+          };
+        }
+        if (documents.html)
+          return {
+            valid: false,
+            type: "HTML",
+            error:
+              "HTML qoşmasının məzmunu və ya format məlumatları uyğun deyil.",
+          };
+
+        if (
+          (!documents.text || expectsBinaryFormat) &&
+          /^[{[]/.test(prefix) &&
+          blob.size <= CONFIG.MAX_JSON_SIZE_BYTES
+        ) {
+          let data: unknown;
+          let text = "";
+          try {
+            text = new TextDecoder(encoding, { fatal: true }).decode(
+              await blob.arrayBuffer(),
+            );
+            data = JSON.parse(text);
+          } catch {
+            // Ordinary binary/text starting with a brace is still supported.
+          }
+          if (data !== undefined) data = parsePortalJson(text, "Fayl");
+          const errors = Array.isArray(data) ? data : [data];
+          if (errors.some(hasApiError))
+            return {
+              valid: false,
+              type: "API_ERROR",
+              error: "Fayl əvəzinə serverin JSON xəta cavabı alındı.",
+            };
+        }
+        const expectedName = expectsBdoc ? "document.bdoc" : expectedNames[0]!;
+        const inspectDeclaredZip = async () => {
+          const archive = await inspectZip(blob, expectedName);
+          if (archive.valid !== true) return archive;
+          const entries = new Set(archive.entries?.map((entry) => entry.name));
+          const requirements: [RegExp, RegExp, string[]][] = [
+            [
+              /\.(?:docx|docm|dotx|dotm)$/i,
+              /(?:wordprocessingml|vnd\.ms-word\.)/,
+              ["[Content_Types].xml", "_rels/.rels", "word/document.xml"],
+            ],
+            [
+              /\.(?:xlsx|xlsm|xltx|xltm)$/i,
+              /(?:spreadsheetml|vnd\.ms-excel\.(?!sheet\.binary))/,
+              ["[Content_Types].xml", "_rels/.rels", "xl/workbook.xml"],
+            ],
+            [
+              /\.xlsb$/i,
+              /vnd\.ms-excel\.sheet\.binary/,
+              ["[Content_Types].xml", "_rels/.rels", "xl/workbook.bin"],
+            ],
+            [
+              /\.(?:pptx|pptm|ppsx|ppsm)$/i,
+              /(?:presentationml|vnd\.ms-powerpoint\.)/,
+              ["[Content_Types].xml", "_rels/.rels", "ppt/presentation.xml"],
+            ],
+            [
+              /\.(?:odt|ods|odp|ott|ots|otp)$/i,
+              /vnd\.oasis\.opendocument\./,
+              ["mimetype", "META-INF/manifest.xml", "content.xml"],
+            ],
+            [
+              /\.epub$/i,
+              /application\/epub\+zip/,
+              ["mimetype", "META-INF/container.xml"],
+            ],
+          ];
+          for (const [name, mime, required] of requirements)
+            if (
+              (expectedNames.some((value) => name.test(value)) ||
+                mimeTypes.some((value) => mime.test(value))) &&
+              (archive.type !== "ZIP" ||
+                required.some((part) => !entries.has(part)))
+            )
+              return {
+                valid: false,
+                type: "ZIP",
+                error:
+                  "Office/OpenDocument/EPUB paketinin tələb olunan hissələri yoxdur.",
+              };
+          return archive;
+        };
+        // "PK" alone also occurs in ordinary text/CSV. Require a complete ZIP
+        // record signature; declared ZIP/BDOC names still enforce verification.
+        const isZip =
+          firstBytes[0] === 0x50 &&
+          firstBytes[1] === 0x4b &&
+          ((firstBytes[2] === 3 && firstBytes[3] === 4) ||
+            (firstBytes[2] === 5 && firstBytes[3] === 6) ||
+            (firstBytes[2] === 7 && firstBytes[3] === 8));
 
         // Every supplied name and the HTTP MIME type may require a stronger
         // check. A generic metadata alias must not hide a PDF or signed file.
@@ -2491,7 +3566,7 @@ export default defineUnlistedScript(() => {
               type: expectsBdoc ? "BDOC" : "ZIP",
               error: "Arxiv faylında ZIP imzası tapılmadı.",
             };
-          const archive = await inspectZip(blob, expectedName);
+          const archive = await inspectDeclaredZip();
           if (!expectsPdf || archive.type === "BDOC") return archive;
           return {
             valid: false,
@@ -2511,22 +3586,16 @@ export default defineUnlistedScript(() => {
                 "PDF imzası düzgün deyil; PDF adı altında yalnız kriptoqrafik təsdiqlənmiş BDOC konteyneri qəbul edilir.",
             };
           }
-          const header = await blob.slice(0, 5).text();
-          return {
-            valid: header === "%PDF-",
-            type: "PDF",
-            error: header === "%PDF-" ? null : "PDF imzası düzgün deyil.",
-          };
+          return inspectPdf(blob);
         }
 
         if (isZip) return inspectZip(blob, expectedName);
 
         if (new TextDecoder().decode(firstBytes.slice(0, 5)) === "%PDF-") {
-          return {
-            valid: true,
-            type: "PDF",
-          };
+          return inspectPdf(blob);
         }
+
+        if (binaryKind) return inspectBinaryStructure(blob, binaryKind);
 
         return {
           valid: CONFIG.ALLOW_UNVERIFIED_BINARY_DOWNLOAD ? null : false,
@@ -2682,15 +3751,21 @@ export default defineUnlistedScript(() => {
       async function triggerDownload(
         blob: Blob,
         fileName: string,
-      ): Promise<number> {
+      ): Promise<{ id: number; fileName: string }> {
         throwIfStopped();
         sessionToken();
-        const url = URL.createObjectURL(blob);
+        // Verification/reporting retain the server MIME. For the save itself,
+        // use an opaque Blob so Chromium preserves the checked filename: a
+        // legitimate Excel HTML export otherwise becomes .htm instead of .xls.
+        const url = URL.createObjectURL(
+          blob.slice(0, blob.size, "application/octet-stream"),
+        );
 
         let ticket: string | undefined;
+        let finished = false;
         try {
           const prepared = await downloadBridge(
-            { type: "download/start", url, fileName },
+            { type: "download/start", url, fileName, expectedSize: blob.size },
             15_000,
           );
           if (typeof prepared.ticket !== "string")
@@ -2700,15 +3775,21 @@ export default defineUnlistedScript(() => {
             { type: "download/wait", ticket },
             125_000,
           );
-          if (typeof completed.id !== "number")
+          if (
+            typeof completed.id !== "number" ||
+            typeof completed.fileName !== "string"
+          )
             fail("Endirmənin tamamlanması təsdiqlənmədi.");
           ticket = undefined;
-          return completed.id;
+          finished = true;
+          return { id: completed.id, fileName: completed.fileName };
         } finally {
           URL.revokeObjectURL(url);
-          if (ticket)
+          if (!finished)
             void downloadBridge(
-              { type: "download/cancel", ticket },
+              ticket
+                ? { type: "download/cancel", ticket }
+                : { type: "download/cancel-url", url },
               5_000,
             ).catch(() => {});
         }
@@ -2881,7 +3962,7 @@ export default defineUnlistedScript(() => {
           ) {
             const contentType = response.headers.get("content-type") || "";
             if (!isJsonContentType(contentType)) {
-              void response.body?.cancel().catch(() => {});
+              await inspectUnexpectedPortalBody(response);
               failures.push(path + " — JSON deyil: " + contentType);
               continue;
             }
@@ -2890,7 +3971,11 @@ export default defineUnlistedScript(() => {
               await responseText(response, `${label} [${path}]`),
               `${label} [${path}]`,
             ) as T;
-            if (!hasApiError(data) && (!validator || validator(data))) {
+            if (
+              !attachmentResponseError(data) &&
+              !hasApiError(data) &&
+              (!validator || validator(data))
+            ) {
               return { data, path, status: response.status };
             }
 
@@ -3821,15 +4906,10 @@ export default defineUnlistedScript(() => {
 
               const contentType =
                 fileResponse.headers.get("content-type") || "";
-              if (
-                isJsonContentType(contentType) ||
-                /^(?:text\/html|application\/xhtml\+xml)$/i.test(
-                  contentType.split(";", 1)[0]!.trim(),
-                )
-              ) {
-                void fileResponse.body?.cancel().catch(() => {});
-                fail("Fayl əvəzinə JSON/HTML cavabı alındı: " + contentType);
-              }
+              const aliases = selected.filter(
+                (alias) => String(alias.fileId) === file.fileId,
+              );
+              const documents = attachmentDocumentKinds(aliases);
 
               const bytes = await readResponse(
                 fileResponse,
@@ -3848,9 +4928,6 @@ export default defineUnlistedScript(() => {
               const originalName =
                 file.name || disposition.preferred || file.fileId;
 
-              const aliases = selected.filter(
-                (alias) => String(alias.fileId) === file.fileId,
-              );
               const relatedNames = aliases
                 .flatMap((alias) => [alias.name, alias.fileName])
                 .filter((name): name is string => typeof name === "string");
@@ -3862,7 +4939,22 @@ export default defineUnlistedScript(() => {
                 aliases
                   .map((alias) => alias.contentType)
                   .filter((type): type is string => typeof type === "string"),
+                documents,
               );
+
+              if (
+                (isJsonFileContentType(contentType) && !documents.json) ||
+                (/^application\/problem\+json(?:\s*;|\s*$)/i.test(
+                  contentType,
+                ) &&
+                  !documents.problemJson) ||
+                (isHtmlContentType(contentType) &&
+                  !documents.html &&
+                  !documents.xml &&
+                  !documents.officeHtml)
+              ) {
+                fail("Fayl əvəzinə JSON/HTML cavabı alındı: " + contentType);
+              }
 
               if (verification.valid === false) {
                 fail(
@@ -3900,7 +4992,7 @@ export default defineUnlistedScript(() => {
               // Recheck before saving the already fetched bytes to disk.
               await assertAttachmentSnapshot(task, attachments);
               await assertTaskAvailable(task);
-              const downloadId = await triggerDownload(blob, fileName);
+              const saved = await triggerDownload(blob, fileName);
 
               taskResult.files.push({
                 fileName,
@@ -3922,7 +5014,8 @@ export default defineUnlistedScript(() => {
                 verification,
                 sha256,
                 status: "DOWNLOAD_COMPLETED",
-                downloadId,
+                downloadId: saved.id,
+                actualFileName: saved.fileName,
                 downloadConfirmed: true,
               });
 
@@ -4314,7 +5407,7 @@ export default defineUnlistedScript(() => {
         "Ardıcıllıq: bir tapşırıq → bütün qoşmaların endirilməsi və yoxlanması → növbəti tapşırıq.",
       );
       log(
-        "Uyğun bildirişdə xəta olarsa, sonrakı bildirişə keçid dayandırılır.",
+        "Bildirişdə xəta olarsa hesabatda saxlanılır və növbəti bildirişə keçilir. Sessiya xətası və istifadəçinin dayandırma əmri bütün emalı dayandırır.",
       );
 
       const preflightResults: Engine.PreflightResult[] = [];
@@ -4322,6 +5415,16 @@ export default defineUnlistedScript(() => {
       acknowledge({ started: true });
 
       for (const task of tasks) {
+        if (sessionError) {
+          haltedOnTask = {
+            title: task.title,
+            taskType: task.taskType,
+            taskId: task.taskId,
+            status: "TASK_ERROR",
+            error: sessionError.message,
+          };
+          break;
+        }
         if ((window.__AVIS_EXTENSION_STOP__ as boolean | undefined) === true) {
           haltedOnTask = {
             title: task.title,
@@ -4354,14 +5457,19 @@ export default defineUnlistedScript(() => {
               : "TASK_ERROR";
           failed.error = (error as Error).message;
           taskResults.push(failed);
-          haltedOnTask = {
-            title: task.title,
-            taskType: task.taskType,
-            taskId: task.taskId,
-            status: failed.status,
-            error: failed.error,
-          };
-          break;
+          if (sessionError || failed.status === "STOPPED_BY_USER") {
+            haltedOnTask = {
+              title: task.title,
+              taskType: task.taskType,
+              taskId: task.taskId,
+              status: failed.status,
+              error: failed.error,
+            };
+            break;
+          }
+          warn("Bildiriş yoxlanmadı; növbəti bildirişə keçilir.", failed);
+          await delay(CONFIG.TASK_DELAY_MS);
+          continue;
         }
 
         preflightResults.push(check);
@@ -4399,11 +5507,7 @@ export default defineUnlistedScript(() => {
 
         log("BİLDİRİŞ NƏTİCƏSİ:", task.title, result.status);
 
-        if (
-          !["DOWNLOAD_COMPLETE", "READ_MARKED", "ALREADY_READ"].includes(
-            result.status,
-          )
-        ) {
+        if (sessionError || result.status === "STOPPED_BY_USER") {
           haltedOnTask = {
             title: task.title,
             taskType: task.taskType,
@@ -4412,11 +5516,17 @@ export default defineUnlistedScript(() => {
             error: result.error || null,
           };
           warn(
-            "ARDICILLIQ DAYANDIRILDI. Bu tapşırığın qoşmaları tam endirilmədiyi üçün növbəti tapşırığa keçilmir.",
+            "Sessiya xətası və ya istifadəçinin əmri ilə emal dayandırıldı.",
             haltedOnTask,
           );
           break;
         }
+        if (
+          !["DOWNLOAD_COMPLETE", "READ_MARKED", "ALREADY_READ"].includes(
+            result.status,
+          )
+        )
+          warn("Bildirişdə xəta var; növbəti bildirişə keçilir.", result);
 
         await delay(CONFIG.TASK_DELAY_MS);
       }
@@ -4457,23 +5567,27 @@ export default defineUnlistedScript(() => {
         })),
       );
 
+      const failedTasks = taskResults.filter(
+        (task) =>
+          ![
+            "DOWNLOAD_COMPLETE",
+            "READ_MARKED",
+            "ALREADY_READ",
+            "STOPPED_BY_USER",
+          ].includes(task.status),
+      );
+      const stoppedByUser =
+        haltedOnTask?.status === "STOPPED_BY_USER" ||
+        (window.__AVIS_EXTENSION_STOP__ as boolean | undefined) === true;
       const summary: Engine.EngineSummary = {
-        outcome:
-          haltedOnTask?.status === "STOPPED_BY_USER" ||
-          (window.__AVIS_EXTENSION_STOP__ as boolean | undefined) === true
-            ? "stopped"
-            : haltedOnTask
-              ? "error"
-              : "success",
-        taskErrors: taskResults.filter(
-          (task) =>
-            ![
-              "DOWNLOAD_COMPLETE",
-              "READ_MARKED",
-              "ALREADY_READ",
-              "STOPPED_BY_USER",
-            ].includes(task.status),
-        ).length,
+        outcome: stoppedByUser
+          ? "stopped"
+          : haltedOnTask || failedTasks.length
+            ? "error"
+            : "success",
+        taskErrors: failedTasks.length,
+        completedWithErrors:
+          !haltedOnTask && failedTasks.length > 0 && !stoppedByUser,
         filesDownloadedCompleted: allFiles.filter(
           (file) =>
             file.status === "DOWNLOAD_COMPLETED" && file.downloadConfirmed,
@@ -4565,6 +5679,21 @@ export default defineUnlistedScript(() => {
         sequentialProcessing: true,
       };
 
+      const runError =
+        summary.outcome === "error"
+          ? (haltedOnTask?.error ??
+            `Emal xətalarla tamamlandı: ${summary.readMarkedTotal} bildiriş oxunmuş kimi təsdiqləndi, ${summary.taskErrors} bildirişdə xəta var. ` +
+              failedTasks
+                .slice(0, 3)
+                .map(
+                  (task) =>
+                    `${task.title.slice(0, 200)}: ${task.error || task.status}`,
+                )
+                .join("; ") +
+              (failedTasks.length > 3
+                ? `; Əlavə ${failedTasks.length - 3} xəta tam hesabatdadır.`
+                : ""))
+          : undefined;
       const run = {
         version: "AVIS V12 — CAPTURE-BASED DOCUMENT READ CONTRACTS",
         startedAt,
@@ -4594,7 +5723,8 @@ export default defineUnlistedScript(() => {
           policyMode: SAFETY_POLICY.MODE,
           taskTypeAllowList: [...SUPPORTED_TASK_TYPES],
           unknownTaskTypesSkipped: unknownTypeSummary,
-          stopQueueOnEligibleTaskFailure: true,
+          stopQueueOnEligibleTaskFailure: false,
+          stopQueueOnSessionFailure: true,
           attachmentDownloadsEnabled: true,
           taskExecutionEnabled: false,
           approvalWorkflowEnabled: false,
@@ -4602,10 +5732,7 @@ export default defineUnlistedScript(() => {
           otherWorkflowActionsInvoked: false,
         },
         summary,
-        error:
-          summary.outcome === "error"
-            ? (haltedOnTask?.error ?? "Emal xəta ilə dayandı.")
-            : undefined,
+        error: runError,
         unknownTaskTypesSkipped: unknownTypeSummary,
         results: taskResults,
       };
@@ -4675,10 +5802,7 @@ export default defineUnlistedScript(() => {
         startedAt,
         completedAt: new Date().toISOString(),
         summary,
-        error:
-          summary.outcome === "error"
-            ? (haltedOnTask?.error ?? "Emal xəta ilə dayandı.")
-            : undefined,
+        error: runError,
       };
       window.__AVIS_EXTENSION_RUNNING__ = false;
       window.__AVIS_EXTENSION_STOP__ = false;

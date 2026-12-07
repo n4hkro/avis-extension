@@ -67,7 +67,7 @@ describe.each(contracts)("$type response boundaries", (contract) => {
 
   it("does not download an attachment list identifying a different document", async () => {
     const result = await runEngine({
-      tasks: [task, later],
+      tasks: [task],
       responses: {
         ["GET " + contract.attachments]: [
           {
@@ -93,7 +93,7 @@ describe.each(contracts)("$type response boundaries", (contract) => {
 
   it("checks manifest identity again before saving fetched bytes", async () => {
     const result = await runEngine({
-      tasks: [task, later],
+      tasks: [task],
       responses: {
         ["GET " + contract.attachments]: [
           { json: { attachmentFiles: [attachment] } },
@@ -115,7 +115,7 @@ describe.each(contracts)("$type response boundaries", (contract) => {
 
   it("does not use a read permission identifying another task", async () => {
     const result = await runEngine({
-      tasks: [task, later],
+      tasks: [task],
       responses: {
         ["GET " + contract.actions]: [
           {
@@ -136,7 +136,7 @@ describe.each(contracts)("$type response boundaries", (contract) => {
 
   it("does not confirm a mutation reply identifying another document", async () => {
     const result = await runEngine({
-      tasks: [task, later],
+      tasks: [task],
       responses: {
         [contract.read]: [{ json: { registerNumber: "another-document" } }],
       },
@@ -159,7 +159,7 @@ describe.each(contracts)("$type response boundaries", (contract) => {
     "rejects a non-object HTTP 200 mutation reply ($name) without retrying",
     async ({ json }) => {
       const result = await runEngine({
-        tasks: [task, later],
+        tasks: [task],
         responses: { [contract.read]: [{ json }] },
       });
       expectHalted(result);
@@ -206,7 +206,7 @@ describe.each(contracts)("$type response boundaries", (contract) => {
 it("rejects the wrong ORDER downloaded acknowledgement before sending complete", async () => {
   const downloaded = "/api/order/public/v1/tasks/review/downloaded/task-1";
   const result = await runEngine({
-    tasks: [{ taskType: "AdminDocReview", taskNumber: "task-1" }, later],
+    tasks: [{ taskType: "AdminDocReview", taskNumber: "task-1" }],
     responses: {
       ["PUT " + downloaded]: [{ json: { taskNumber: "another-task" } }],
     },

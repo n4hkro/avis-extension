@@ -78,7 +78,7 @@ describe.each(modules)("captured $taskType contract", (module) => {
     "requires the current action flag to be boolean true: %s",
     async (flag) => {
       const result = await runEngine({
-        tasks: [{ taskType: module.taskType }, later],
+        tasks: [{ taskType: module.taskType }],
         responses: {
           ["GET " + module.actions]: [{ json: { [module.key]: flag } }],
         },
@@ -88,9 +88,6 @@ describe.each(modules)("captured $taskType contract", (module) => {
       expect(result.requests.some((request) => request.method === "POST")).toBe(
         false,
       );
-      expect(
-        result.requests.some((request) => request.path.includes("later-task")),
-      ).toBe(false);
     },
   );
 
@@ -110,7 +107,7 @@ describe.each(modules)("captured $taskType contract", (module) => {
 
   it("rechecks downloaded after loading the action instead of using an older true value", async () => {
     const result = await runEngine({
-      tasks: [{ taskType: module.taskType }, later],
+      tasks: [{ taskType: module.taskType }],
       preparePage: respondAfterRequest(
         "GET " + module.actions,
         "GET " + module.status,
@@ -123,14 +120,11 @@ describe.each(modules)("captured $taskType contract", (module) => {
     expect(result.requests.some((request) => request.method === "POST")).toBe(
       false,
     );
-    expect(
-      result.requests.some((request) => request.path.includes("later-task")),
-    ).toBe(false);
   });
 
   it("requires post-mutation read confirmation and keeps the accepted mutation in the report", async () => {
     const result = await runEngine({
-      tasks: [{ taskType: module.taskType, neverConfirmRead: true }, later],
+      tasks: [{ taskType: module.taskType, neverConfirmRead: true }],
     });
     expect(result.report?.results[0]).toMatchObject({
       status: "SERVER_READ_UNCONFIRMED",
@@ -139,9 +133,6 @@ describe.each(modules)("captured $taskType contract", (module) => {
     expect(
       result.requests.filter((request) => request.path === readPath(module)),
     ).toHaveLength(1);
-    expect(
-      result.requests.some((request) => request.path.includes("later-task")),
-    ).toBe(false);
   });
 
   it("honors stop while the current action request is in flight", async () => {
@@ -157,16 +148,13 @@ describe.each(modules)("captured $taskType contract", (module) => {
 
   it("does not retry a failed read mutation", async () => {
     const result = await runEngine({
-      tasks: [{ taskType: module.taskType }, later],
+      tasks: [{ taskType: module.taskType }],
       responses: { ["POST " + readPath(module)]: [{ status: 503 }] },
     });
     expect(result.report?.summary.outcome).toBe("error");
     expect(
       result.requests.filter((request) => request.path === readPath(module)),
     ).toHaveLength(1);
-    expect(
-      result.requests.some((request) => request.path.includes("later-task")),
-    ).toBe(false);
   });
 
   it.each([
@@ -178,7 +166,7 @@ describe.each(modules)("captured $taskType contract", (module) => {
     "rejects a status response bound to another task or document: %j",
     async (identity) => {
       const result = await runEngine({
-        tasks: [{ taskType: module.taskType }, later],
+        tasks: [{ taskType: module.taskType }],
         responses: {
           ["GET " + module.status]: [
             {

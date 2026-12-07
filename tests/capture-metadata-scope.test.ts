@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { pdfDocument } from "./fixtures/pdf-document";
 import { signedBdocFixture, zipFixture } from "./helpers/archive";
 import { runBadges } from "./helpers/badge-harness";
 import { runEngine } from "./helpers/engine-harness";
 
-const later = { taskType: "IntDocExamine", taskId: "later-task" };
 const attachmentPath =
   "/api/karg/public/v1/incoming/documents/document-1/attachmentFiles";
 const genericFile = {
@@ -69,9 +69,6 @@ function expectHalted(result: Awaited<ReturnType<typeof runEngine>>) {
   expect(result.requests.every((request) => request.method === "GET")).toBe(
     true,
   );
-  expect(
-    result.requests.some((request) => request.path.includes("later-task")),
-  ).toBe(false);
 }
 
 describe("captured AttachmentFileFullDto contentType", () => {
@@ -92,7 +89,6 @@ describe("captured AttachmentFileFullDto contentType", () => {
               },
             ],
           },
-          later,
         ],
       });
       expectHalted(result);
@@ -129,7 +125,6 @@ describe("captured AttachmentFileFullDto contentType", () => {
       const result = await runEngine({
         tasks: [
           { taskType: type, initialDownloaded: true, attachments: [original] },
-          later,
         ],
         responses: {
           ["GET " + attachments]: [reply(false), reply(false), reply(true)],
@@ -140,9 +135,6 @@ describe("captured AttachmentFileFullDto contentType", () => {
       expect(result.requests.every((request) => request.method === "GET")).toBe(
         true,
       );
-      expect(
-        result.requests.some((request) => request.path.includes("later-task")),
-      ).toBe(false);
     },
   );
 
@@ -164,7 +156,6 @@ describe("captured AttachmentFileFullDto contentType", () => {
               { fileId: "file-1", name: "document.bin", contentType },
             ],
           },
-          later,
         ],
       });
       expectHalted(result);
@@ -183,7 +174,6 @@ describe("captured AttachmentFileFullDto contentType", () => {
             { fileId: "file-1", contentType: "application/vnd.bdoc-1.0" },
           ],
         },
-        later,
       ],
     });
     expectHalted(result);
@@ -196,7 +186,7 @@ describe("captured AttachmentFileFullDto contentType", () => {
     { kind: "object", contentType: {} },
   ])("rejects a malformed MIME value: $kind", async ({ contentType }) => {
     const result = await runEngine({
-      tasks: [{ taskType: "ExamineDoc", files: [genericFile] }, later],
+      tasks: [{ taskType: "ExamineDoc", files: [genericFile] }],
       responses: {
         ["GET " + attachmentPath]: [
           { json: { attachmentFiles: [{ fileId: "file-1", contentType }] } },
@@ -214,7 +204,7 @@ describe("captured AttachmentFileFullDto contentType", () => {
   it("halts before saving bytes when the metadata MIME changes during download", async () => {
     const attachment = { fileId: "file-1", name: "document.bin" };
     const result = await runEngine({
-      tasks: [{ taskType: "ExamineDoc", files: [genericFile] }, later],
+      tasks: [{ taskType: "ExamineDoc", files: [genericFile] }],
       responses: {
         ["GET " + attachmentPath]: [
           { json: { attachmentFiles: [attachment] } },
@@ -240,13 +230,12 @@ describe("captured AttachmentFileFullDto contentType", () => {
           files: [
             {
               ...genericFile,
-              body: "%PDF-1.7\nfixture",
+              body: pdfDocument(),
               contentType: "application/pdf",
             },
           ],
           attachments: [{ fileId: "file-1", contentType: "application/zip" }],
         },
-        later,
       ],
     });
     expectHalted(result);
@@ -270,7 +259,7 @@ describe("captured AttachmentFileFullDto contentType", () => {
           ? await signedBdocFixture()
           : kind === "zip"
             ? zipFixture([{ name: "payload.txt", body: "payload" }])
-            : "%PDF-1.7\nfixture";
+            : pdfDocument();
       const result = await runEngine({
         tasks: [
           {

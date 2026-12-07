@@ -65,6 +65,31 @@ async function mount(strict = true, errors: string[] = []) {
 }
 
 describe("current audit: dashboard event and settings lifecycle (1, 6)", () => {
+  it("shows completion with errors when later notifications succeeded", async () => {
+    backend.send.mockImplementation(async (request: { type: string }) =>
+      request.type === "settings/get"
+        ? DEFAULT_SETTINGS
+        : status({
+            summary: {
+              outcome: "error",
+              completedWithErrors: true,
+              processedTasks: 2,
+              taskErrors: 1,
+              readMarkedTotal: 1,
+              haltedOnTask: null,
+            },
+            runError: "1 bildiriş oxundu; digər bildirişin faylı tapılmadı.",
+          }),
+    );
+    const host = await mount();
+    expect(host.querySelector(".status-card strong")?.textContent).toBe(
+      "Emal xətalarla tamamlandı",
+    );
+    expect(host.querySelector(".status-card p")?.textContent).toContain(
+      "1 bildiriş oxundu",
+    );
+  });
+
   it.each(["allTasks", "maxTasks", "interval"])(
     "preserves the dashboard while changing %s in StrictMode",
     async (control) => {

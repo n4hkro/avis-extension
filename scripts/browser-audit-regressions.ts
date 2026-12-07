@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { type BrowserContext, chromium, type Page } from "playwright-core";
 import type { EngineRun } from "../src/features/task-processing/engine-types.ts";
 import type { ExtensionReply, PortalStatus } from "../src/shared/protocol.ts";
+import { pdfDocument } from "../tests/fixtures/pdf-document.ts";
 import {
   signedBdocFixture,
   unicodePathExtra,
@@ -175,7 +176,7 @@ async function main() {
     fileId: "file-2",
     title: "Second notice",
   };
-  const pdf = new TextEncoder().encode("%PDF-1.7\nfixture");
+  const pdf = new TextEncoder().encode(pdfDocument());
   const unsigned = zipFixture([
     { name: "unsigned.pdf", body: "%PDF-1.7\nunsigned" },
   ]);
@@ -1565,11 +1566,43 @@ async function main() {
       assert(run);
       return run;
     };
+    const stopped = async () => {
+      try {
+        await portal.waitForFunction(
+          () =>
+            window.__AVIS_EXTENSION_STOP__ === true ||
+            // A fast stop can finish and clear the transient flag before
+            // Playwright polls; the completed run preserves the outcome.
+            (window.__AVIS_EXTENSION_RUNNING__ === false &&
+              window.__AVIS_V11_RUN__?.summary.outcome === "stopped"),
+        );
+      } catch (error) {
+        writeFileSync(
+          resolve(evidenceRoot, "browser-control-failure.json"),
+          JSON.stringify(
+            {
+              completedScenarioCount: results.length,
+              portal: await portal.evaluate(() => ({
+                running: window.__AVIS_EXTENSION_RUNNING__,
+                stop: window.__AVIS_EXTENSION_STOP__,
+                state: window.__AVIS_EXTENSION_STATE__,
+                summary: window.__AVIS_V11_RUN__?.summary,
+              })),
+              panel: await control.locator("body").textContent(),
+            },
+            null,
+            2,
+          ),
+        );
+        throw error;
+      }
+    };
     const instrument = (mode: "navigation" | "slow-status") =>
       worker.evaluate((mode) => {
         const globals = globalThis as AuditWorkerGlobal;
         const api = globals.browser?.runtime?.id ? globals.browser : chrome;
         const original = api.scripting.executeScript;
+        const originalSearch = api.downloads.search;
         const execute = original as unknown as (injection: {
           files?: string[];
           args?: unknown[];
@@ -1587,12 +1620,28 @@ async function main() {
           release: () => release(),
           restore: () => {
             api.scripting.executeScript = original;
+            api.downloads.search = originalSearch;
           },
           active: 0,
           peak: 0,
           completed: 0,
         };
         globals.__avisNativeAudit = state;
+        if (mode === "slow-status") {
+          // Keep the run in its bounded native-download wait, so this panel
+          // polling test is independent of the shorter HTTP timeout. Real
+          // disk completion is tested by the unmodified download scenarios.
+          const search = originalSearch as unknown as (
+            query: chrome.downloads.DownloadQuery,
+          ) => Promise<chrome.downloads.DownloadItem[]>;
+          api.downloads.search = (async (
+            query: chrome.downloads.DownloadQuery,
+          ) => {
+            const items = await search.call(api.downloads, query);
+            reached();
+            return items.map((item) => ({ ...item, state: "in_progress" }));
+          }) as typeof chrome.downloads.search;
+        }
         api.scripting.executeScript = (async (injection: {
           files?: string[];
           args?: unknown[];
@@ -1951,14 +2000,10 @@ async function main() {
         );
         assert.equal(await popup.locator("#start").isDisabled(), true);
         await popup.locator("#stop").click();
-        await portal.waitForFunction(
-          () => window.__AVIS_EXTENSION_STOP__ === true,
-        );
+        await stopped();
         await popup.close();
       }
-      await portal.waitForFunction(
-        () => window.__AVIS_EXTENSION_STOP__ === true,
-      );
+      await stopped();
       statusGate.resolve();
       const run: EngineRun = await completed();
       assert.equal(run.summary.outcome, "stopped");
@@ -1979,12 +2024,16 @@ async function main() {
       fileName: "notice.pdf",
       body: pdf,
     });
-    holdStatus = true;
-    statusGate = gate();
-    statusReached = gate();
-    assert.equal((await start()).ok, true);
-    await deadline(statusReached.promise);
     await instrument("slow-status");
+    assert.equal((await start()).ok, true);
+    await deadline(
+      worker.evaluate(async () => {
+        await (globalThis as AuditWorkerGlobal).__avisNativeAudit?.reached;
+        const state = (globalThis as AuditWorkerGlobal).__avisNativeAudit!;
+        state.completed = 0;
+        state.peak = state.active;
+      }),
+    );
     // Measure one mounted panel. Reloading after instrumentation can count an
     // old page's pending request alongside the replacement page's first poll.
     const observed = await worker.evaluate(async () => {
@@ -1997,12 +2046,11 @@ async function main() {
     assert(observed.completed >= 2, "Slow status polling must remain live");
     await control.locator(".button-stop:enabled").waitFor({ timeout: 7000 });
     assert.equal(observed.peak, 1);
+    await control.locator(".button-stop").click();
+    await stopped();
     await worker.evaluate(() => {
       (globalThis as AuditWorkerGlobal).__avisNativeAudit?.restore();
     });
-    await control.locator(".button-stop").click();
-    await portal.waitForFunction(() => window.__AVIS_EXTENSION_STOP__ === true);
-    statusGate.resolve();
     const slowRun = await completed();
     assert.equal(slowRun.summary.outcome, "stopped");
     results.push({

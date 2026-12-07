@@ -3,20 +3,23 @@ import { AVIS_ORIGIN } from "@/shared/portal";
 
 type DownloadApi = Pick<
   typeof browser.downloads,
-  "download" | "onCreated" | "onChanged" | "search"
+  "download" | "onCreated" | "onChanged" | "search" | "cancel"
 >;
 
-type Result = { id: number } | { error: string };
+type Result = { id: number; fileName?: string } | { error: string };
 interface Watch {
   tabId: number;
   documentId?: string;
   url: string;
   downloadId?: number;
+  requestedName?: string;
+  expectedSize?: number;
   result: Promise<Result>;
   resolve: (result: Result) => void;
   timer: ReturnType<typeof setTimeout>;
   pollTimer?: ReturnType<typeof setInterval>;
   checking?: boolean;
+  recheck?: boolean;
   settled: boolean;
 }
 
@@ -38,7 +41,9 @@ export class DownloadTracker {
             error: `Endirmə tamamlanmadı: ${delta.error?.current ?? "interrupted"}`,
           });
         } else if (delta.state?.current === "complete") {
-          this.finish(watch, { id: delta.id });
+          // A delta is not the final DownloadItem: filename/size may have
+          // changed. Query the browser before acknowledging completion.
+          this.check(watch, delta.id);
         }
       }
     });
@@ -49,11 +54,14 @@ export class DownloadTracker {
     url: string,
     fileName: string,
     documentId?: string,
+    expectedSize?: number,
   ): Promise<string> {
     // Register before calling the API: onCreated/onChanged can arrive before
     // downloads.download resolves, including an already completed Blob save.
     const ticket = this.prepare(tabId, url, documentId);
     const watch = this.owned(tabId, ticket, documentId);
+    watch.requestedName = fileName;
+    watch.expectedSize = expectedSize;
     try {
       const id = await this.api.download({
         url,
@@ -63,8 +71,13 @@ export class DownloadTracker {
       });
       if (!Number.isSafeInteger(id) || id < 0)
         throw new Error("Brauzer endirmə identifikatorunu qaytarmadı.");
-      if (this.watches.get(ticket) !== watch)
+      if (
+        this.watches.get(ticket) !== watch ||
+        (watch.settled && "error" in (await watch.result))
+      ) {
+        void this.api.cancel(id).catch(() => {});
         throw new Error("Endirmə müşahidəsi artıq aktiv deyil.");
+      }
       if (watch.downloadId !== undefined && watch.downloadId !== id)
         throw new Error("Endirmə identifikatorları uyğun deyil.");
       // Also bind by the API's ID if onCreated was missed or its URL changed.
@@ -128,7 +141,7 @@ export class DownloadTracker {
     tabId: number,
     ticket: string,
     documentId?: string,
-  ): Promise<{ id: number }> {
+  ): Promise<{ id: number; fileName?: string }> {
     const watch = this.owned(tabId, ticket, documentId);
     try {
       const result = await watch.result;
@@ -152,6 +165,16 @@ export class DownloadTracker {
       if (watch.tabId === tabId) this.cancel(tabId, ticket, watch.documentId);
   }
 
+  cancelUrl(tabId: number, url: string, documentId?: string): void {
+    for (const [ticket, watch] of this.watches)
+      if (
+        watch.tabId === tabId &&
+        watch.documentId === documentId &&
+        watch.url === url
+      )
+        this.cancel(tabId, ticket, documentId);
+  }
+
   private owned(tabId: number, ticket: string, documentId?: string): Watch {
     const watch = this.watches.get(ticket);
     if (!watch || watch.tabId !== tabId || watch.documentId !== documentId)
@@ -162,6 +185,8 @@ export class DownloadTracker {
   private finish(watch: Watch, result: Result): void {
     if (watch.settled) return;
     watch.settled = true;
+    if ("error" in result && watch.downloadId !== undefined)
+      void this.api.cancel(watch.downloadId).catch(() => {});
     clearTimeout(watch.timer);
     clearInterval(watch.pollTimer);
     watch.resolve(result);
@@ -198,15 +223,41 @@ export class DownloadTracker {
   }
 
   private check(watch: Watch, id: number): void {
-    if (watch.settled || watch.checking) return;
+    if (watch.settled) return;
+    if (watch.checking) {
+      watch.recheck = true;
+      return;
+    }
     watch.checking = true;
     void this.api
       .search({ id })
       .then(
         (items) => {
           const current = items[0];
-          if (current?.state === "complete") this.finish(watch, { id });
-          else if (!current || current.state === "interrupted")
+          if (current?.state === "complete") {
+            const fileName = current.filename?.split(/[\\/]/).at(-1);
+            const suffix = (name: string) =>
+              /\.[^.]+$/.exec(name)?.[0]?.toLowerCase() ?? "";
+            if (
+              watch.requestedName &&
+              (!fileName || suffix(fileName) !== suffix(watch.requestedName))
+            )
+              this.finish(watch, {
+                error:
+                  "Brauzer faylın sonluğunu dəyişdi və ya son fayl adını təsdiqləmədi.",
+              });
+            else if (
+              current.exists === false ||
+              (watch.expectedSize !== undefined &&
+                (current.fileSize !== watch.expectedSize ||
+                  current.bytesReceived !== watch.expectedSize))
+            )
+              this.finish(watch, {
+                error:
+                  "Brauzerdə saxlanan faylın ölçüsü/mövcudluğu təsdiqlənmədi.",
+              });
+            else this.finish(watch, { id, ...(fileName ? { fileName } : {}) });
+          } else if (!current || current.state === "interrupted")
             this.finish(watch, {
               error: `Endirmə tamamlanmadı: ${current?.error ?? "interrupted"}`,
             });
@@ -218,6 +269,10 @@ export class DownloadTracker {
       )
       .finally(() => {
         watch.checking = false;
+        if (watch.recheck) {
+          watch.recheck = false;
+          this.check(watch, id);
+        }
       });
   }
 }

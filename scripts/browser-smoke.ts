@@ -15,6 +15,8 @@ import type {
   ProcessingSettings,
   TaskType,
 } from "../src/features/task-processing/settings.ts";
+import { htmlLetter } from "../tests/fixtures/html-letter.ts";
+import { pdfDocument } from "../tests/fixtures/pdf-document.ts";
 
 function gate() {
   let resolveGate!: () => void;
@@ -109,6 +111,18 @@ async function main() {
   const blocked: string[] = [];
   let heldFile: string | null = tasks[0]?.fileId ?? null;
   let heldMutation: string | null = null;
+  let htmlAttachment = false;
+  let formatAttachment: {
+    suffix: string;
+    contentType: string;
+    body: string | Buffer;
+  } | null = null;
+  let failedFile: string | null = null;
+  const htmlBody = htmlLetter.replace(
+    "</body>",
+    '<script>throw new Error("Attachment must not execute");</script>' +
+      '<img src="https://attachment.invalid/probe.png"></body>',
+  );
   let fileReached = gate();
   let fileGate = gate();
   let mutationReached = gate();
@@ -228,7 +242,10 @@ async function main() {
           const files = [
             {
               fileId: task.fileId,
-              name: task.fileId + ".pdf",
+              name:
+                task.fileId +
+                (formatAttachment?.suffix ??
+                  (htmlAttachment ? ".htm" : ".pdf")),
               main: true,
               attachmentType: "MAIN_SIGN",
             },
@@ -247,10 +264,32 @@ async function main() {
             fileReached.resolve();
             await fileGate.promise;
           }
+          if (failedFile === task.fileId)
+            return route.fulfill({ status: 404, body: "File unavailable" });
           if (task.taskType !== "AdminDocReview") downloaded.add(task.taskId);
+          if (formatAttachment)
+            return route.fulfill({
+              contentType: formatAttachment.contentType,
+              headers: {
+                "content-disposition": `attachment; filename="${task.fileId}${formatAttachment.suffix}"`,
+                "content-length": String(
+                  Buffer.byteLength(formatAttachment.body),
+                ),
+              },
+              body: formatAttachment.body,
+            });
+          if (htmlAttachment)
+            return route.fulfill({
+              contentType: "text/html",
+              headers: {
+                "content-disposition": `attachment;filename=${task.fileId}.htm;filename*=UTF-8''${task.fileId}.htm`,
+                "content-length": String(Buffer.byteLength(htmlBody)),
+              },
+              body: htmlBody,
+            });
           return route.fulfill({
             contentType: "application/pdf",
-            body: "%PDF-1.7\nBrowser download fixture " + task.fileId,
+            body: pdfDocument(task.fileId),
           });
         }
         if (
@@ -402,7 +441,7 @@ async function main() {
         assert.equal(basename(saved.filename), file.fileName);
         assert.equal(
           readFileSync(saved.filename, "utf8"),
-          "%PDF-1.7\nBrowser download fixture " + file.fileId,
+          pdfDocument(file.fileId ?? ""),
         );
       }
     assert.equal(
@@ -437,6 +476,143 @@ async function main() {
       }, row(task));
       return task;
     };
+    const htmlTask = await reset("ExamineDoc");
+    heldFile = null;
+    htmlAttachment = true;
+    await popup.locator("#start").click();
+    await portal.waitForFunction(
+      () => window.__AVIS_V11_RUN__?.summary.outcome === "success",
+      undefined,
+      { timeout: 15_000 },
+    );
+    const htmlRun = (await portal.evaluate(
+      () => window.__AVIS_V11_RUN__,
+    )) as EngineRun;
+    assert.equal(htmlRun.summary.filesDownloadedCompleted, 1);
+    assert.equal(htmlRun.summary.examineDocReadMarked, 1);
+    assert.equal(htmlRun.results[0]?.files[0]?.verification?.type, "HTML");
+    const htmlSaved = (await browserDownloads()).find(
+      (item) => item.id === htmlRun.results[0]?.files[0]?.downloadId,
+    );
+    assert(htmlSaved);
+    assert.equal(htmlSaved.state, "complete");
+    assert.equal(basename(htmlSaved.filename), htmlTask.fileId + ".htm");
+    assert.equal(readFileSync(htmlSaved.filename, "utf8"), htmlBody);
+    assert.deepEqual(
+      requests.filter((request) => request.method !== "GET"),
+      [
+        {
+          method: "POST",
+          path:
+            "/api/karg/public/v1/incoming/tasks/exec/" +
+            htmlTask.taskId +
+            "/markAsRead",
+        },
+      ],
+    );
+    await popup.waitForFunction(
+      () => !(document.querySelector("#start") as HTMLButtonElement).disabled,
+    );
+    htmlAttachment = false;
+    const formatRuns: EngineRun[] = [];
+    for (const fixture of [
+      {
+        suffix: ".json",
+        contentType: "application/json",
+        body: '\uFEFF{"error":"documented example","label":"Ərizə"}',
+      },
+      {
+        suffix: ".htm",
+        contentType: "text/html",
+        body: Buffer.from("\uFEFF" + htmlBody, "utf16le"),
+      },
+      { suffix: ".csv", contentType: "text/csv", body: "PK,AZ\r\n1,2" },
+      {
+        suffix: ".xls",
+        contentType: "text/html",
+        body: '<html xmlns:x="urn:schemas-microsoft-com:office:excel"><body><table><tr><td>1</td></tr></table></body></html>',
+      },
+    ]) {
+      const formatTask = await reset("ExamineDoc");
+      heldFile = null;
+      formatAttachment = fixture;
+      await popup.locator("#start").click();
+      await portal.waitForFunction(
+        () => window.__AVIS_V11_RUN__?.summary.outcome === "success",
+        undefined,
+        { timeout: 15_000 },
+      );
+      const run = (await portal.evaluate(
+        () => window.__AVIS_V11_RUN__,
+      )) as EngineRun;
+      assert.equal(run.summary.filesDownloadedCompleted, 1);
+      assert.equal(run.summary.examineDocReadMarked, 1);
+      const saved = (await browserDownloads()).find(
+        (item) => item.id === run.results[0]?.files[0]?.downloadId,
+      );
+      assert(saved);
+      assert.equal(saved.state, "complete");
+      assert(
+        basename(saved.filename).endsWith(fixture.suffix),
+        `Unexpected saved name ${basename(saved.filename)} for ${fixture.suffix}`,
+      );
+      assert.deepEqual(readFileSync(saved.filename), Buffer.from(fixture.body));
+      assert.deepEqual(
+        requests.filter((request) => request.method !== "GET"),
+        [
+          {
+            method: "POST",
+            path:
+              "/api/karg/public/v1/incoming/tasks/exec/" +
+              formatTask.taskId +
+              "/markAsRead",
+          },
+        ],
+      );
+      formatRuns.push(run);
+      await popup.waitForFunction(
+        () => !(document.querySelector("#start") as HTMLButtonElement).disabled,
+      );
+    }
+    formatAttachment = null;
+    const failedTask = await reset("ExamineDoc");
+    const followingTask = tasks.find(
+      (task) => task.taskType === "IntDocExamine",
+    )!;
+    await portal.evaluate((html) => {
+      document.querySelector("tbody")!.innerHTML = html;
+    }, row(failedTask) + row(followingTask));
+    failedFile = failedTask.fileId;
+    await popup.locator("#start").click();
+    await portal.waitForFunction(
+      () => window.__AVIS_V11_RUN__?.summary.completedWithErrors === true,
+      undefined,
+      { timeout: 15_000 },
+    );
+    const continuedRun = (await portal.evaluate(
+      () => window.__AVIS_V11_RUN__,
+    )) as EngineRun;
+    assert.equal(continuedRun.summary.processedTasks, 2);
+    assert.equal(continuedRun.summary.readMarkedTotal, 1);
+    assert.equal(continuedRun.summary.taskErrors, 1);
+    assert.equal(continuedRun.summary.haltedOnTask, null);
+    assert.deepEqual(
+      continuedRun.results.map((task) => task.status),
+      ["DOWNLOAD_INCOMPLETE", "READ_MARKED"],
+    );
+    assert(
+      requests
+        .filter((request) => request.method !== "GET")
+        .every((request) => request.path.includes(followingTask.taskId)),
+    );
+    await popup
+      .locator(".status.error")
+      .filter({ hasText: "Emal xətalarla tamamlandı" })
+      .waitFor();
+    await popup.waitForFunction(
+      () => !(document.querySelector("#start") as HTMLButtonElement).disabled,
+    );
+    failedFile = null;
     const outgoing = await reset("OutDocExamine");
     heldFile = null;
     await popup.locator("#start").click();
@@ -625,6 +801,13 @@ async function main() {
       completedBrowserDownloads: normalRun.summary.filesDownloadedCompleted,
       pageDownloadClicksBlocked: true,
       nativeDownloadContentsVerified: true,
+      htmlAttachmentSavedWithoutExecution: true,
+      examineDocHtmlReadConfirmed: true,
+      jsonDocumentSavedUnchanged: true,
+      utf16HtmlSavedWithoutExecution: true,
+      pkTextSavedWithoutArchiveError: true,
+      officeHtmlExportSavedUnchanged: true,
+      failedNotificationDoesNotBlockNext: true,
       configuredTaskLimitApplied: true,
       serverReadConfirmed: true,
       internalServerReadConfirmed: true,
@@ -648,6 +831,9 @@ async function main() {
             "Real scripting, storage, messaging and downloads; test copy grants AVIS host access in place of the toolbar activeTab gesture.",
           portalNetwork: "Every AVIS request fulfilled in memory.",
           normalRun,
+          htmlRun,
+          formatRuns,
+          continuedRun,
           outgoingRun,
           cancelledRun: cancelled,
           browserErrors,

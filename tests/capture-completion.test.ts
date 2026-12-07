@@ -6,16 +6,12 @@ const actions = "/api/karg/public/v1/examineDoc/task-1/actions";
 const attachments =
   "/api/karg/public/v1/incoming/documents/document-1/attachmentFiles";
 const read = "/api/karg/public/v1/incoming/tasks/exec/task-1/markAsRead";
-const later = { taskType: "IntDocExamine", taskId: "later-task" };
 
 function expectNoRead(result: Awaited<ReturnType<typeof runEngine>>) {
   expect(result.report?.summary.outcome).toBe("error");
   expect(result.requests.some((request) => request.method !== "GET")).toBe(
     false,
   );
-  expect(
-    result.requests.some((request) => request.path.includes("later-task")),
-  ).toBe(false);
 }
 
 describe("task row owns descendant DOM identities", () => {
@@ -96,7 +92,7 @@ describe("unambiguous portal JSON", () => {
     },
   ])("rejects duplicate $name fields", async ({ path, body }) => {
     const result = await runEngine({
-      tasks: [{ taskType: "ExamineDoc" }, later],
+      tasks: [{ taskType: "ExamineDoc" }],
       responses: {
         ["GET " + path]: [{ body, contentType: "application/json" }],
       },
@@ -108,7 +104,7 @@ describe("unambiguous portal JSON", () => {
 
   it("does not accept a mutation whose duplicate key hides a business error", async () => {
     const result = await runEngine({
-      tasks: [{ taskType: "ExamineDoc" }, later],
+      tasks: [{ taskType: "ExamineDoc" }],
       responses: {
         ["POST " + read]: [
           {
@@ -124,9 +120,6 @@ describe("unambiguous portal JSON", () => {
     expect(
       result.requests.filter((request) => request.path === read),
     ).toHaveLength(1);
-    expect(
-      result.requests.some((request) => request.path.includes("later-task")),
-    ).toBe(false);
   });
 
   it("allows repeated field names in separate objects and delimiters in strings", async () => {
@@ -213,7 +206,6 @@ describe("file bytes cannot masquerade as a successful download", () => {
             taskType: "ExamineDoc",
             files: [{ id: "file-1", name: "document.bin", body, contentType }],
           },
-          later,
         ],
       });
       expectNoRead(result);

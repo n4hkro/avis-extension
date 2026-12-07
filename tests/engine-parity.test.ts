@@ -302,7 +302,6 @@ describe("read-action prerequisites and safe stop", () => {
             { fileId: "file-1", name: "notice.pdf", attachmentType: "EXTRA" },
           ],
         },
-        nextTask,
       ],
     });
     expect(result.report?.results[0]?.status).toBe(
@@ -311,9 +310,6 @@ describe("read-action prerequisites and safe stop", () => {
     expect(
       result.requests.filter((request) => request.method !== "GET"),
     ).toEqual([]);
-    expect(
-      result.requests.some((request) => request.path.includes("later-task")),
-    ).toBe(false);
   });
 
   it("uses the resolved taskNumber and skips an already-confirmed download mutation", async () => {
@@ -354,7 +350,7 @@ describe("read-action prerequisites and safe stop", () => {
     "does not mark %s read without downloaded=true",
     async (taskType) => {
       const result = await execute({
-        tasks: [{ taskType, neverConfirmDownloaded: true }, nextTask],
+        tasks: [{ taskType, neverConfirmDownloaded: true }],
       });
       expect(result.report?.results[0]?.status).toBe(
         "SERVER_DOWNLOAD_UNCONFIRMED",
@@ -365,24 +361,18 @@ describe("read-action prerequisites and safe stop", () => {
           /markAsRead|review\/complete/.test(request.path),
         ),
       ).toBe(false);
-      expect(
-        result.requests.some((request) => request.path.includes("later-task")),
-      ).toBe(false);
     },
   );
 
-  it("waits for isRead=true after ExamineDoc POST and halts if it never appears", async () => {
+  it("reports an unconfirmed read when isRead=true never appears after ExamineDoc POST", async () => {
     const result = await execute({
-      tasks: [{ taskType: "ExamineDoc", neverConfirmRead: true }, nextTask],
+      tasks: [{ taskType: "ExamineDoc", neverConfirmRead: true }],
     });
     expect(result.report?.results[0]?.status).toBe("SERVER_READ_UNCONFIRMED");
     expect(result.report?.results[0]?.readConfirmation?.attempts).toBe(8);
     expect(
       result.requests.filter((request) => request.method === "POST"),
     ).toHaveLength(1);
-    expect(
-      result.requests.some((request) => request.path.includes("later-task")),
-    ).toBe(false);
   });
 
   it("skips tasks the server already reports as read", async () => {
@@ -438,7 +428,11 @@ describe("read-action prerequisites and safe stop", () => {
         "GET /api/karg/public/v1/incoming/tasks/exec/task-1/readTaskInfo",
     });
     expect(result.report?.summary.haltedOnTask?.status).toBe("STOPPED_BY_USER");
-    expect(result.report?.summary.processedTasks).toBe(0);
+    // Stop interrupts the pending status body and retains that result.
+    expect(result.report?.results.map((task) => task.status)).toEqual([
+      "STOPPED_BY_USER",
+    ]);
+    expect(result.downloads).toEqual([]);
     expect(result.requests).toHaveLength(1);
   });
 
@@ -494,22 +488,16 @@ describe("attachment selection, integrity and error parity", () => {
     },
     { attachment: { name: "missing.pdf" }, count: "missingFileId" },
   ] as const)(
-    "reports $count and halts the queue",
+    "reports $count and leaves the failed notification unread",
     async ({ attachment, count }) => {
       const result = await execute({
-        tasks: [
-          { taskType: "ExamineDoc", attachments: [attachment] },
-          nextTask,
-        ],
+        tasks: [{ taskType: "ExamineDoc", attachments: [attachment] }],
       });
       expect(result.report?.results[0]?.status).toBe("DOWNLOAD_INCOMPLETE");
       expect(result.report?.summary[count]).toBe(1);
       expect(result.requests.some((request) => request.method !== "GET")).toBe(
         false,
       );
-      expect(
-        result.requests.some((request) => request.path.includes("later-task")),
-      ).toBe(false);
     },
   );
 
@@ -573,10 +561,7 @@ describe("attachment selection, integrity and error parity", () => {
     "retains failure handling for $name / $error",
     async ({ error, ...file }) => {
       const result = await execute({
-        tasks: [
-          { taskType: "ExamineDoc", files: [{ id: "file-1", ...file }] },
-          nextTask,
-        ],
+        tasks: [{ taskType: "ExamineDoc", files: [{ id: "file-1", ...file }] }],
       });
       expect(result.report?.results[0]?.files[0]?.error).toContain(error);
       expect(result.report?.results[0]?.status).toBe("DOWNLOAD_INCOMPLETE");

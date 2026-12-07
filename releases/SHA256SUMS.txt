@@ -28,3 +28,11 @@ d0ac1fc0aefa40da5bd24f72eebe83adfc2ce0df264d53f09e648340062f5de8  avis-assistant
 b862d8f88d7e514d76bb8ae2338ffe52bd374e61fc06f4c4f97e788427ee9242  avis-assistant-2.2.11-firefox-mv2.zip
 a0be69580ff43b3e78b2490e612462dabec3ed257aa97bd12a20dabd424c062f  avis-assistant-2.2.12-chrome-mv3.zip
 f648cf8ff9d4e8a98b10bdf7ad00835d87cd3a8fc273a5e9699dd8eef76a233b  avis-assistant-2.2.12-firefox-mv2.zip
+cfa7d8946dbd2e494e5e63fd9af48ab96b513922138cc325a775ee7c0b9adb0e  avis-assistant-2.2.13-chrome-mv3.zip
+58ad07ddb87dbddbe5f0ec98f48851c9933531a4f36a0ab4a26f68175fa6c826  avis-assistant-2.2.13-firefox-mv2.zip
+3af519b8382bba2cabdfaaf39ecb8a44c50147d1402060629b8b4e28b0262962  avis-assistant-2.2.14-chrome-mv3.zip
+881ab76725ef1455a01e420e368b39b4f8fb353f477574bff691c009a381499d  avis-assistant-2.2.14-firefox-mv2.zip
+2d6e46e35a7da8abc9e72a12bea5b0b421fc2c9a535535b89ffb387a12137dc2  avis-assistant-2.2.15-chrome-mv3.zip
+7d815c85a8859f477284d069a074119fde09abe1a9b8948aa0219383fa30d521  avis-assistant-2.2.15-firefox-mv2.zip
+c33599713fd83d897b1f105e288127129ceaec98837bb32e06aeda136e31275d  avis-assistant-2.2.16-chrome-mv3.zip
+08083de207081de5613bdf8b4b446b4a67219cae44a668005840ea25a7ab72e4  avis-assistant-2.2.16-firefox-mv2.zip

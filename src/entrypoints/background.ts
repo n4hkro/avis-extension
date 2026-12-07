@@ -38,6 +38,10 @@ async function handleMessage(
   ) {
     try {
       const request = downloadRequest.data;
+      if (request.type === "download/cancel-url") {
+        downloads.cancelUrl(sender.tab.id, request.url, sender.documentId);
+        return { ok: true, data: null };
+      }
       if (request.type === "download/start")
         return {
           ok: true,
@@ -47,6 +51,7 @@ async function handleMessage(
               request.url,
               request.fileName,
               sender.documentId,
+              request.expectedSize,
             ),
           },
         };
@@ -105,6 +110,7 @@ async function handleMessage(
         return { ok: true, data: { started: true } };
       case "portal/stop":
         await requestSafeStop(request.targetTabId);
+        downloads.cancelTab(request.targetTabId);
         return { ok: true, data: { requested: true } };
     }
   } catch (error) {

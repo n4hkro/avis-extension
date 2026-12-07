@@ -11,6 +11,7 @@ import type {
   PreflightReport,
   UnknownTaskGroup,
 } from "../../src/features/task-processing/engine-types";
+import { pdfDocument } from "../fixtures/pdf-document";
 import { entrypointCode, upstreamCode } from "./source";
 
 export interface FixtureResponse {
@@ -209,7 +210,7 @@ function prepareTasks(fixtures: TaskFixture[]): RuntimeTask[] {
       {
         id: "file-" + (index + 1),
         name: "notice.pdf",
-        body: "%PDF-1.7\nfixture",
+        body: pdfDocument(),
       },
     ];
     const attachments =
@@ -457,7 +458,7 @@ export async function runEngine(
             envelope.request?.type === "download/prepare" ||
             envelope.request?.type === "download/start"
               ? { ticket: "00000000-0000-4000-8000-000000000001" }
-              : { id: downloads.length },
+              : { id: downloads.length, fileName: downloads.at(-1)?.name },
         };
     queueMicrotask(() =>
       window.dispatchEvent(
@@ -643,7 +644,7 @@ export async function runEngine(
         }
         return {
           status: file.status,
-          body: file.body ?? "%PDF-1.7\nfixture",
+          body: file.body ?? pdfDocument(),
           contentType: file.contentType ?? "application/octet-stream",
           reportedBlobSize: file.reportedBlobSize,
           headers: file.headers,

@@ -12,7 +12,6 @@ const attachments =
 const read = "/api/karg/public/v1/incoming/tasks/exec/task-1/markAsRead";
 const currentKey = "ExamineDoc#document-1#task-1#NEW";
 const staleKey = "ExamineDoc#stale-document#stale-task#NEW";
-const later = { taskType: "ExamineDoc", taskId: "later-task" };
 
 describe("captured table identity contract", () => {
   it.each(["props", "fiber", "child"])(
@@ -172,7 +171,7 @@ describe("complete portal response bodies", () => {
     { path: attachments, json: { attachmentFiles: [] } },
   ])("rejects a mismatched JSON Content-Length at $path", async (reply) => {
     const result = await runEngine({
-      tasks: [{ taskType: "ExamineDoc" }, later],
+      tasks: [{ taskType: "ExamineDoc" }],
       responses: {
         ["GET " + reply.path]: [
           { json: reply.json, headers: { "content-length": "10000" } },
@@ -184,9 +183,6 @@ describe("complete portal response bodies", () => {
     expect(result.requests.some((request) => request.method !== "GET")).toBe(
       false,
     );
-    expect(
-      result.requests.some((request) => /later-task/.test(request.path)),
-    ).toBe(false);
   });
 
   it.each<FixtureResponse>([
@@ -197,7 +193,7 @@ describe("complete portal response bodies", () => {
     "rejects an incomplete mutation reply without retrying it: %j",
     async (reply) => {
       const result = await runEngine({
-        tasks: [{ taskType: "ExamineDoc" }, later],
+        tasks: [{ taskType: "ExamineDoc" }],
         responses: { ["POST " + read]: [reply] },
       });
       expect(result.report?.results[0]?.status).toBe("TASK_ERROR");
@@ -205,9 +201,6 @@ describe("complete portal response bodies", () => {
       expect(
         result.requests.filter((request) => request.path === read),
       ).toHaveLength(1);
-      expect(
-        result.requests.some((request) => /later-task/.test(request.path)),
-      ).toBe(false);
     },
   );
 
@@ -274,7 +267,7 @@ describe("complete portal response bodies", () => {
     "rejects a non-JSON media type containing JSON text: %s",
     async (contentType) => {
       const result = await runEngine({
-        tasks: [{ taskType: "ExamineDoc" }, later],
+        tasks: [{ taskType: "ExamineDoc" }],
         responses: {
           ["GET " + actions]: [{ json: { examine: true }, contentType }],
         },
@@ -335,7 +328,7 @@ describe("complete portal response bodies", () => {
     "rejects source-defined business error fields without a generic error wrapper: %j",
     async (json) => {
       const result = await runEngine({
-        tasks: [{ taskType: "ExamineDoc" }, later],
+        tasks: [{ taskType: "ExamineDoc" }],
         responses: { ["POST " + read]: [{ json }] },
       });
       expect(result.report?.results[0]?.status).toBe("TASK_ERROR");
@@ -345,9 +338,6 @@ describe("complete portal response bodies", () => {
       expect(
         result.requests.filter((request) => request.path === read),
       ).toHaveLength(1);
-      expect(
-        result.requests.some((request) => /later-task/.test(request.path)),
-      ).toBe(false);
     },
   );
 });

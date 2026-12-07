@@ -101,7 +101,7 @@ describe.each(contracts)("capture consistency: $type", (contract) => {
           break;
       }
       const result = await runEngine({
-        tasks: [{ taskType: contract.type, attachments: original }, later],
+        tasks: [{ taskType: contract.type, attachments: original }],
         responses: {
           ["GET " + contract.attachments]: [
             list(contract.type, original),
@@ -114,7 +114,6 @@ describe.each(contracts)("capture consistency: $type", (contract) => {
       expect(result.report?.results[0]?.status).toBe("ATTACHMENTS_CHANGED");
       expect(result.report?.summary.outcome).toBe("error");
       expect(hasMutation(result.requests)).toBe(false);
-      expect(hasLater(result.requests)).toBe(false);
     },
   );
 
@@ -144,7 +143,7 @@ describe.each(contracts)("capture consistency: $type", (contract) => {
 
   it("fails closed if the final attachment list cannot be loaded", async () => {
     const result = await runEngine({
-      tasks: [{ taskType: contract.type, attachments: original }, later],
+      tasks: [{ taskType: contract.type, attachments: original }],
       responses: {
         ["GET " + contract.attachments]: [
           list(contract.type, original),
@@ -157,7 +156,6 @@ describe.each(contracts)("capture consistency: $type", (contract) => {
     expect(result.downloads).toHaveLength(1);
     expect(result.report?.results[0]?.error).toContain("HTTP 503");
     expect(hasMutation(result.requests)).toBe(false);
-    expect(hasLater(result.requests)).toBe(false);
   });
 
   it("honors stop during the last attachment check", async () => {
@@ -173,7 +171,7 @@ describe.each(contracts)("capture consistency: $type", (contract) => {
 
   it("checks a supplied top-level task number as well as nested identities", async () => {
     const result = await runEngine({
-      tasks: [{ taskType: contract.type }, later],
+      tasks: [{ taskType: contract.type }],
       responses: {
         ["GET " + contract.status]: [
           {
@@ -189,7 +187,6 @@ describe.each(contracts)("capture consistency: $type", (contract) => {
     expect(result.downloads).toEqual([]);
     expect(result.report?.results[0]?.error).toContain("taskNumber");
     expect(hasMutation(result.requests)).toBe(false);
-    expect(hasLater(result.requests)).toBe(false);
   });
 
   it.each<FixtureResponse>([
@@ -200,7 +197,7 @@ describe.each(contracts)("capture consistency: $type", (contract) => {
     { json: { validationException: { code: "invalid" } } },
   ])("does not accept an invalid HTTP 200 mutation body: %j", async (reply) => {
     const result = await runEngine({
-      tasks: [{ taskType: contract.type, initialDownloaded: true }, later],
+      tasks: [{ taskType: contract.type, initialDownloaded: true }],
       responses: { [contract.read]: [reply] },
     });
     expect(result.report?.results[0]?.status).toBe("TASK_ERROR");
@@ -210,7 +207,6 @@ describe.each(contracts)("capture consistency: $type", (contract) => {
         (request) => request.method + " " + request.path === contract.read,
       ),
     ).toHaveLength(1);
-    expect(hasLater(result.requests)).toBe(false);
   });
 });
 
@@ -278,7 +274,7 @@ describe("capture consistency: mutation confirmation", () => {
   it("rechecks the ORDER manifest after its downloaded PUT and before complete", async () => {
     const contract = contracts[0]!;
     const result = await runEngine({
-      tasks: [{ taskType: contract.type, attachments: original }, later],
+      tasks: [{ taskType: contract.type, attachments: original }],
       responses: {
         ["GET " + contract.attachments]: [
           list(contract.type, original),
@@ -294,14 +290,13 @@ describe("capture consistency: mutation confirmation", () => {
         .filter((request) => request.method !== "GET")
         .map((request) => request.path),
     ).toEqual(["/api/order/public/v1/tasks/review/downloaded/number-task-1"]);
-    expect(hasLater(result.requests)).toBe(false);
   });
 
   it.each(contracts.slice(1))(
     "preserves an accepted $type mutation when its confirmation fails",
     async (contract) => {
       const result = await runEngine({
-        tasks: [{ taskType: contract.type }, later],
+        tasks: [{ taskType: contract.type }],
         preparePage: respondAfterRequest(
           contract.read,
           "GET " + contract.status,
@@ -321,7 +316,6 @@ describe("capture consistency: mutation confirmation", () => {
           (request) => request.method + " " + request.path === contract.read,
         ),
       ).toHaveLength(1);
-      expect(hasLater(result.requests)).toBe(false);
     },
   );
 

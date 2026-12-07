@@ -3,7 +3,6 @@ import { respondAfterRequest, runEngine } from "./helpers/engine-harness";
 
 const examineStatus =
   "GET /api/karg/public/v1/incoming/tasks/exec/task-1/readTaskInfo";
-const later = { taskType: "IntDocExamine", taskId: "later-task" };
 
 describe("continuous audit: privacy and mutation prerequisites", () => {
   it("accepts numeric zero file IDs and consistent download aliases", async () => {
@@ -50,7 +49,6 @@ describe("continuous audit: privacy and mutation prerequisites", () => {
               ? [privateCopy, publicCopy]
               : [publicCopy, privateCopy],
           },
-          later,
         ],
       });
       expect(result.downloads).toEqual([]);
@@ -68,7 +66,7 @@ describe("continuous audit: privacy and mutation prerequisites", () => {
 
   it("rechecks the downloaded prerequisite in the final pre-mutation status", async () => {
     const result = await runEngine({
-      tasks: [{ taskType: "ExamineDoc" }, later],
+      tasks: [{ taskType: "ExamineDoc" }],
       preparePage: respondAfterRequest(
         "GET /api/karg/public/v1/examineDoc/task-1/actions",
         examineStatus,
@@ -79,9 +77,7 @@ describe("continuous audit: privacy and mutation prerequisites", () => {
     expect(result.requests.some((request) => request.method === "POST")).toBe(
       false,
     );
-    expect(
-      result.requests.some((request) => request.path.includes("later-task")),
-    ).toBe(false);
+
     expect(result.report?.results[0]?.status).toBe(
       "SERVER_DOWNLOAD_UNCONFIRMED",
     );
@@ -94,7 +90,7 @@ describe("continuous audit: privacy and mutation prerequisites", () => {
     "rejects contradictory or malformed status aliases before downloading: %j",
     async (json) => {
       const result = await runEngine({
-        tasks: [{ taskType: "ExamineDoc" }, later],
+        tasks: [{ taskType: "ExamineDoc" }],
         responses: { [examineStatus]: [{ json }] },
       });
       expect(result.downloads).toEqual([]);
@@ -115,7 +111,7 @@ describe("continuous audit: privacy and mutation prerequisites", () => {
     "rejects malformed or conflicting attachment identity metadata: %j",
     async (attachment) => {
       const result = await runEngine({
-        tasks: [{ taskType: "ExamineDoc" }, later],
+        tasks: [{ taskType: "ExamineDoc" }],
         responses: {
           "GET /api/karg/public/v1/incoming/documents/document-1/attachmentFiles":
             [{ json: { attachmentFiles: [attachment] } }],
@@ -133,7 +129,7 @@ describe("continuous audit: privacy and mutation prerequisites", () => {
 
   it("does not complete a different Admin task number introduced by refreshed metadata", async () => {
     const result = await runEngine({
-      tasks: [{ taskType: "AdminDocReview" }, later],
+      tasks: [{ taskType: "AdminDocReview" }],
       responses: {
         "GET /api/task-management/public/v1/task/task-1": [
           { json: { task: { taskNumber: "number-task-1", status: "NEW" } } },
@@ -166,7 +162,7 @@ describe("continuous audit: privacy and mutation prerequisites", () => {
   it("does not complete AdminDocReview when downloaded is revoked before the mutation", async () => {
     const path = "GET /api/order/public/v1/tasks/exec/review/number-task-1";
     const result = await runEngine({
-      tasks: [{ taskType: "AdminDocReview" }, later],
+      tasks: [{ taskType: "AdminDocReview" }],
       preparePage: respondAfterRequest(
         "GET /api/order/public/v1/tasks/adminDocReview/number-task-1/actions",
         path,
@@ -178,9 +174,7 @@ describe("continuous audit: privacy and mutation prerequisites", () => {
         request.path.includes("/review/complete/"),
       ),
     ).toBe(false);
-    expect(
-      result.requests.some((request) => request.path.includes("later-task")),
-    ).toBe(false);
+
     expect(result.report?.summary.outcome).toBe("error");
   });
 });

@@ -27,6 +27,7 @@ const fixture = vi.hoisted(() => {
     storage: { local: { get: async () => ({}), set: async () => {} } },
     tabs: { onRemoved: { addListener: vi.fn() } },
     downloads: {
+      cancel: vi.fn(async () => {}),
       download: vi.fn(async () => 7),
       onCreated: {
         addListener: (
@@ -34,7 +35,9 @@ const fixture = vi.hoisted(() => {
         ) => created.push(listener),
       },
       onChanged: { addListener: () => {} },
-      search: vi.fn(async () => [{ id: 7, state: "complete" }]),
+      search: vi.fn(async () => [
+        { id: 7, state: "complete", filename: "C:\\Downloads\\notice.pdf" },
+      ]),
     },
   };
   return { listeners, clicks, created, api };

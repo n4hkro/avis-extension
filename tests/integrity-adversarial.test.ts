@@ -8,22 +8,16 @@ import {
 import { runEngine } from "./helpers/engine-harness";
 import { engineFunctions } from "./helpers/source";
 
-const later = { taskType: "IntDocExamine", taskId: "later-task" };
 const runArchive = (body: Uint8Array<ArrayBuffer>, name = "audit.zip") =>
   runEngine({
-    tasks: [
-      { taskType: "ExamineDoc", files: [{ id: "file-1", name, body }] },
-      later,
-    ],
+    tasks: [{ taskType: "ExamineDoc", files: [{ id: "file-1", name, body }] }],
   });
 function expectBlocked(result: Awaited<ReturnType<typeof runEngine>>) {
   expect(result.downloads).toEqual([]);
   expect(result.requests.some((request) => request.method !== "GET")).toBe(
     false,
   );
-  expect(
-    result.requests.some((request) => request.path.includes("later-task")),
-  ).toBe(false);
+
   expect(result.report?.summary.outcome).toBe("error");
 }
 

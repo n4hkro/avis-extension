@@ -1,8 +1,14 @@
-# Hazır extension paketləri — 2.2.16
+# Hazır extension paketləri — 2.2.17
 
-- [Chrome MV3](avis-assistant-2.2.16-chrome-mv3.zip)
-- [Firefox MV2](avis-assistant-2.2.16-firefox-mv2.zip)
+- [Chrome MV3](avis-assistant-2.2.17-chrome-mv3.zip)
+- [Firefox MV2](avis-assistant-2.2.17-firefox-mv2.zip)
 - [SHA-256 fayl cəmləri](SHA256SUMS.txt)
+
+**2.2.17** JSON/HTML server xəta cavablarının sənəd kimi saxlanmasını və bəzi XML/mətn/JSON sessiya xətalarından sonra növbənin davam etməsini düzəldir. ANSI RTF/Word baytları qorunur, RTF qrupları, escape və binary sərhədləri yoxlanır. Hər bildirişin bütün qoşmaları və server təsdiqləri tamamlanmadan oxunma əməliyyatı göndərilmir. [Tapıntılar, yekun yoxlamalar və məhdudiyyətlər](../ATTACHMENT-REAUDIT-2.2.17.md).
+
+2.2.17 yoxlamaları: **1 140 keçən test / 34 keçən + 1 ötürülmüş test faylı**, TypeScript/lint, Chrome/Firefox build, əsas Chromium smoke, **119 regression**, dashboard və **52 qoşma axını**. **138 təsdiqlənmiş + 1 sonluğu dəyişmiş disk faylı**, o cümlədən arxivlərin 16 orijinal cavabı yoxlanıb. Hər ZIP-in 12 üzvü build ilə eynidir; əvvəlki 38 paket dəyişməyib. 47 şəxsi sənəd/metadata/token nümunəsi paketlərdə tapılmayıb. Canlı AVIS və native Firefox sınağı aparılmayıb.
+
+Cari yeniləmə: Chrome ZIP-ini ayrıca qovluğa çıxarıb **Load unpacked** ilə seçin, yaxud mövcud extension qovluğunu yeni fayllarla yeniləyib **Reload** edin. Kartda **2.2.17** göründüyünü yoxlayın və AVIS tabını yeniləyin. Firefox-da çıxarılmış `manifest.json` faylını **about:debugging → This Firefox → Load Temporary Add-on** ilə seçin; paket mağaza imzası daşımır və müvəqqəti yükləmə restart-dan sonra təkrarlanmalıdır. Aşağıdakı versiya qeydləri tarixidir.
 
 **2.2.16** sadə mətn və namespace-li XML/SOAP xəta cavablarını, korlanmış mətn kodlamasını, natamam binar faylları və uyğunsuz Office paketlərini əlavə yoxlayır. Endirmənin son adı/ölçüsü brauzerdən təsdiqlənir; Stop və sessiya itkisi aktiv endirməni də ləğv edir. Mövcud qoşma, CRC/digest/imza və server oxunma yoxlamaları qorunub. [Müstəqil təhlil, sınaqlar və məhdudiyyətlər](../ATTACHMENT-REAUDIT-2.2.16.md).
 
@@ -32,7 +38,7 @@ Hər bildirişin endirmə və oxunma axını ayrıca tamamlanır. Birində xəta
 
 Chrome ZIP-ini endirib ayrıca qovluğa çıxarın. `chrome://extensions` səhifəsində **Developer mode** aktiv edin, **Load unpacked** düyməsinə basın və çıxardığınız `manifest.json` faylının yerləşdiyi qovluğu seçin. AVIS-in tapşırıqlar səhifəsini açıb extension ikonuna basın.
 
-Mövcud quraşdırmanı yeniləmək üçün yeni ZIP-in məzmununu əvvəl yüklədiyiniz extension qovluğuna köçürün, `chrome://extensions` səhifəsində həmin extension üçün **Reload** edin və AVIS tabını yeniləyin. Mənbədən `.output/chrome-mv3` qovluğunu yükləmisinizsə, yenilənmiş build artıq həmin qovluqdadır; **Reload** və AVIS səhifəsinin yenilənməsi kifayətdir. Kartda versiyanın **2.2.16** olduğunu yoxlayın.
+Mövcud quraşdırmanı yeniləmək üçün yeni ZIP-in məzmununu əvvəl yüklədiyiniz extension qovluğuna köçürün, `chrome://extensions` səhifəsində həmin extension üçün **Reload** edin və AVIS tabını yeniləyin. Mənbədən `.output/chrome-mv3` qovluğunu yükləmisinizsə, yenilənmiş build artıq həmin qovluqdadır; **Reload** və AVIS səhifəsinin yenilənməsi kifayətdir. Kartda versiyanın **2.2.17** olduğunu yoxlayın.
 
 2.2.10 hər fayl sorğusundan, retry-dən və diskə saxlamadan əvvəl aktual task statusu və kimliyini yoxlayır. Məşğul task, kimlik dəyişikliyi və status xətası növbəni dayandırır; paralel oxunmuş task əlavə fayl saxlamadan və mutation göndərmədən ötürülür. Qoşma/action-dakı məşğul status, ziddiyyətli DOM/React status açarları və birdən çox görünən tbody nəzərə alınır. Mənbələr və yekun yoxlamalar [2.2.10 təhlilində](../AVIS-CAPTURE-OPERATION-REVIEW.md) saxlanılır.
 
@@ -66,4 +72,4 @@ Paketlər yoxlanmış production build-lərdən hazırlanıb; testlərə aid hos
 
 2.2.8 üzrə əvvəlki arxiv yoxlama qeydi `test-results/avis-2.2.8-release-validation.json` daxilində saxlanılır. Cari və tarixi paketlərin SHA-256 cəmləri yuxarıdakı fayldadır; capture materialları və tokenlər paketlərə daxil deyil.
 
-Ətraflı istifadə qaydaları və cari hədlər [README-də](../README.md), dəyişikliklərin sübut xəritəsi [capture hesabatında](../AVIS-CAPTURE-ANALYSIS.md), [təkrar təhlildə](../AVIS-CAPTURE-REVALIDATION.md) və [2.2.4 dərin təhlildə](../AVIS-CAPTURE-DEEP-REVIEW.md), əvvəlki auditin nəticələri [yekun audit hesabatında](../DEEP-AUDIT-2026-12-04.md) saxlanılır. Köhnə 2.1.1–2.2.14 paketləri tarixi arxiv kimi bu qovluqda qalır.
+Ətraflı istifadə qaydaları və cari hədlər [README-də](../README.md), dəyişikliklərin sübut xəritəsi [capture hesabatında](../AVIS-CAPTURE-ANALYSIS.md), [təkrar təhlildə](../AVIS-CAPTURE-REVALIDATION.md) və [2.2.4 dərin təhlildə](../AVIS-CAPTURE-DEEP-REVIEW.md), əvvəlki auditin nəticələri [yekun audit hesabatında](../DEEP-AUDIT-2026-12-04.md) saxlanılır. Köhnə 2.1.1–2.2.16 paketləri tarixi arxiv kimi bu qovluqda qalır.

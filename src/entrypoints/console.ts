@@ -358,6 +358,11 @@ export default defineUnlistedScript(() => {
             throw sessionChanged(
               "AVİS sessiyası təsdiqlənmədi (HTTP 401); portala yenidən daxil olun.",
             );
+          // A 403 can mean a task permission failure or an expired login.
+          // Its body is never a successful document/control response; only
+          // explicit authentication evidence turns it into a global stop.
+          if (response.status === 403)
+            await inspectUnexpectedPortalBody(response);
         } catch (error) {
           void response.body?.cancel().catch(() => {});
           throw error;
@@ -716,7 +721,15 @@ export default defineUnlistedScript(() => {
         ).trim();
         if (text) {
           if (!isJsonContentType(contentType)) {
+            plainResponseError(text);
             markupResponseError(text);
+            let unexpected: unknown;
+            try {
+              unexpected = JSON.parse(text);
+            } catch {
+              // The caller still rejects non-JSON operation responses.
+            }
+            attachmentResponseError(unexpected);
             fail(
               `${label} [${path}]: əməliyyat JSON əvəzinə naməlum cavab qaytardı.`,
             );
@@ -2567,8 +2580,14 @@ export default defineUnlistedScript(() => {
         return mode === "content" ? prefix : "";
       }
 
-      function attachmentResponseError(data: unknown): string | null {
+      function attachmentResponseError(
+        data: unknown,
+        depth = 0,
+      ): string | null {
+        if (depth > 8)
+          return "Server xəta cavabının iç-içə quruluşu yoxlama həddini keçir.";
         const items = Array.isArray(data) ? data : [data];
+        let rejection: string | null = null;
         for (const item of items) {
           if (!item || typeof item !== "object" || Array.isArray(item))
             continue;
@@ -2597,21 +2616,47 @@ export default defineUnlistedScript(() => {
             "validationException",
             "validationExceptions",
           ].some((key) => hasApiError({ [key]: value[key] }));
+          const errorEnvelope = Object.keys(value).every((key) =>
+            [
+              "error",
+              "errors",
+              "message",
+              "title",
+              "detail",
+              "type",
+              "instance",
+              "success",
+              "status",
+              "statusCode",
+              "code",
+              "timestamp",
+              "path",
+              "requestId",
+              "traceId",
+            ].includes(key),
+          );
+          // Inspect nested errors only in an error envelope. A report can
+          // legitimately embed example responses alongside its own data.
+          if (errorEnvelope) {
+            for (const message of [
+              value.error,
+              value.message,
+              value.title,
+              value.detail,
+              value.code,
+            ])
+              if (typeof message === "string") {
+                const error = plainResponseError(message);
+                if (error) rejection = error;
+              }
+            for (const nested of [value.error, value.errors]) {
+              if (!nested || typeof nested !== "object") continue;
+              const error = attachmentResponseError(nested, depth + 1);
+              if (error) rejection = error;
+            }
+          }
           const bareError =
-            Object.keys(value).every((key) =>
-              [
-                "error",
-                "errors",
-                "message",
-                "status",
-                "statusCode",
-                "code",
-                "timestamp",
-                "path",
-                "requestId",
-                "traceId",
-              ].includes(key),
-            ) &&
+            errorEnvelope &&
             [value.error, value.message].some(
               (message) =>
                 typeof message === "string" &&
@@ -2623,7 +2668,7 @@ export default defineUnlistedScript(() => {
             (status && hasMessage) ||
             portalError ||
             bareError ||
-            (value.success === false && hasMessage)
+            (value.success === false && (hasMessage || hasApiError(value)))
           ) {
             if (
               status === 401 ||
@@ -2639,10 +2684,11 @@ export default defineUnlistedScript(() => {
               throw sessionChanged(
                 "Fayl əvəzinə girişin itirildiyini bildirən server cavabı alındı (401).",
               );
-            return "Fayl əvəzinə strukturlaşdırılmış server xəta cavabı alındı.";
+            rejection =
+              "Fayl əvəzinə strukturlaşdırılmış server xəta cavabı alındı.";
           }
         }
-        return null;
+        return rejection;
       }
 
       async function inspectUnexpectedPortalBody(
@@ -2653,6 +2699,7 @@ export default defineUnlistedScript(() => {
           response.headers.get("content-type") || "",
         ]);
         const text = new TextDecoder(encoding).decode(bytes);
+        plainResponseError(text);
         markupResponseError(text);
         let data: unknown;
         try {
@@ -2669,13 +2716,14 @@ export default defineUnlistedScript(() => {
         const template = document.createElement("template");
         template.innerHTML = text;
         const content = template.content;
+        const root = content.firstElementChild;
         const headings = [...content.querySelectorAll("title,h1,h2")].map(
           (node) => (node.textContent || "").replace(/\s+/g, " ").trim(),
         );
         if (
           content.querySelector('form input[type="password" i]') ||
           headings.some((heading) =>
-            /^(?:401\s*[-:]?\s*)?(?:login|log in|sign in|session expired|unauthorized|authentication required|giriş|daxil ol)(?:\s*[-|–].*)?$/i.test(
+            /^(?:(?:http(?: error)?\s*)?401\s*[-:]?\s*)?(?:login|log in|sign in|session expired|unauthorized|authentication required|giriş|daxil ol)(?:\s*[-|–].*)?$/i.test(
               heading,
             ),
           )
@@ -2683,6 +2731,14 @@ export default defineUnlistedScript(() => {
           throw sessionChanged(
             "Fayl əvəzinə giriş/sessiya səhifəsi alındı; portala yenidən daxil olun.",
           );
+        const bodyError =
+          !root ||
+          /^(?:p|div|span|h[1-6]|pre|main|section|article|body)$/i.test(
+            root.localName,
+          )
+            ? plainResponseError(content.textContent || "")
+            : null;
+        if (bodyError) return bodyError;
         if (
           headings.some((heading) =>
             /^(?:(?:error|http(?: error)?)\s*[: -]?\s*[45]\d\d\b.*|(?:[45]\d\d\s*[-:]?\s*)?(?:internal server error|bad gateway|service unavailable|gateway time[- ]?out|access denied|forbidden|(?:file |page )?not found|bad request|request timeout)(?:\s*[-|:].*)?)$/i.test(
@@ -2691,7 +2747,6 @@ export default defineUnlistedScript(() => {
           )
         )
           return "Fayl əvəzinə serverin HTML xəta səhifəsi alındı.";
-        const root = content.firstElementChild;
         // XML names are case sensitive and can have namespace prefixes. An
         // HTML tree loses that information; inspect the inert XML tree too.
         if (text.trimStart().startsWith("<")) {
@@ -2712,8 +2767,28 @@ export default defineUnlistedScript(() => {
               (soap.has(xmlRoot.namespaceURI || "") &&
                 [...xml.getElementsByTagNameNS(xmlRoot.namespaceURI, "Fault")]
                   .length > 0))
-          )
+          ) {
+            // Only inspect fields inside a recognized Error/Fault envelope.
+            // An ordinary XML document may contain a Code or Message field.
+            const messages = [...xml.getElementsByTagName("*")]
+              .filter((node) =>
+                /^(?:message|faultstring|text|reason)$/i.test(node.localName),
+              )
+              .map((node) => (node.textContent || "").trim());
+            for (const message of messages) plainResponseError(message);
+            if (
+              messages.length > 0 &&
+              [...xml.getElementsByTagName("*")].some(
+                (node) =>
+                  /^(?:code|status|statuscode)$/i.test(node.localName) &&
+                  node.textContent?.trim() === "401",
+              )
+            )
+              throw sessionChanged(
+                "Fayl əvəzinə girişin itirildiyini bildirən XML cavabı alındı (401).",
+              );
             return "Fayl əvəzinə serverin XML/SOAP xəta cavabı alındı.";
+          }
         }
         if (
           root &&
@@ -2727,7 +2802,7 @@ export default defineUnlistedScript(() => {
       function plainResponseError(text: string): string | null {
         const value = text.trim();
         if (
-          /^(?:(?:http\s*)?401\s*[-:]?\s*)?(?:unauthorized|session expired|authentication required)[.!]?$/i.test(
+          /^(?:(?:http(?: error)?\s*)?401(?:\s*[-:]\s*|\s+))?(?:unauthorized|session[_ -]?expired|authentication[_ -]?required|invalid[_ -]?token|expired[_ -]?token|token[_ -]?expired)[.!]?$/i.test(
             value,
           )
         )
@@ -3138,6 +3213,67 @@ export default defineUnlistedScript(() => {
         };
       }
 
+      async function inspectRtf(blob: Blob): Promise<Engine.FileVerification> {
+        if (blob.size > CONFIG.MAX_JSON_SIZE_BYTES)
+          fail("RTF struktur yoxlama limitini keçir.");
+        // RTF is a byte syntax: ANSI characters and binary spans are not UTF-8.
+        // A single-byte decoder preserves offsets without changing saved bytes.
+        const data = new TextDecoder("windows-1252").decode(
+          await blob.arrayBuffer(),
+        );
+        const invalid = () =>
+          fail(
+            "RTF faylı natamamdır və ya qrup/escape/binary strukturu düzgün deyil.",
+          );
+        if (!/^\s*\{\\rtf[1-9]\d*(?=[\\\s{}])/.test(data)) invalid();
+        let depth = 0;
+        let closed = false;
+        for (let p = data.indexOf("{"); p < data.length; ) {
+          const character = data[p++]!;
+          if (character === "{") depth++;
+          else if (character === "}") {
+            if (--depth < 0) invalid();
+            if (depth === 0) {
+              if (!/^[\x00\t\r\n ]*$/.test(data.slice(p))) invalid();
+              closed = true;
+              break;
+            }
+          } else if (character === "\\") {
+            if (p >= data.length) invalid();
+            if (data[p] === "'") {
+              if (!/^[0-9a-f]{2}$/i.test(data.slice(p + 1, p + 3))) invalid();
+              p += 3;
+            } else if (/[a-z]/i.test(data[p]!)) {
+              const start = p;
+              while (p < data.length && /[a-z]/i.test(data[p]!)) p++;
+              const word = data.slice(start, p);
+              if (word.length > 32) invalid();
+              const numberStart = p;
+              if (data[p] === "-") p++;
+              while (p < data.length && /[0-9]/.test(data[p]!)) p++;
+              const parameter = data.slice(numberStart, p);
+              if (data[p] === " ") p++;
+              if (word === "bin") {
+                const count = Number(parameter);
+                if (
+                  !/^\d+$/.test(parameter) ||
+                  !Number.isSafeInteger(count) ||
+                  count > data.length - p
+                )
+                  invalid();
+                p += count;
+              }
+            } else p++; // Escaped braces/backslashes and other control symbols.
+          }
+        }
+        if (!closed || depth !== 0) invalid();
+        return {
+          valid: CONFIG.ALLOW_UNVERIFIED_BINARY_DOWNLOAD ? null : false,
+          type: "RTF",
+          note: "RTF qrup, escape və binary sərhədləri yoxlanılıb; sənəd renderi və daxil edilmiş obyektlər yoxlanılmayıb.",
+        };
+      }
+
       async function inspectFile(
         blob: Blob,
         fileName: string,
@@ -3187,7 +3323,13 @@ export default defineUnlistedScript(() => {
             ),
           );
 
-        const expectsBinaryFormat = expectsBdoc || expectsPdf || expectsZip;
+        const expectsRtf =
+          expectedNames.some((name) => /\.rtf$/i.test(name)) ||
+          mimeTypes.some((type) =>
+            /^(?:application\/(?:x-)?rtf|text\/rtf)$/.test(type),
+          );
+        const expectsBinaryFormat =
+          expectsBdoc || expectsPdf || expectsZip || expectsRtf;
         const firstBytes = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
         const binaryPrefix =
           /^(?:%PDF-|PK[\x03\x05\x07]|Rar!|7z\xbc\xaf|\x89PNG|\xff\xd8\xff|GIF8|II[\x2a\x2b]\x00|MM\x00[\x2a\x2b]|\xd0\xcf\x11\xe0)/.test(
@@ -3198,6 +3340,12 @@ export default defineUnlistedScript(() => {
           ...relatedContentTypes,
         ]);
         const prefix = await attachmentTextPrefix(blob, encoding);
+        const rtfDocument =
+          /^\{\\rtf[1-9]\d*(?=[\\\s{}])/.test(prefix) &&
+          !documents.json &&
+          !documents.xml &&
+          !documents.html &&
+          !documents.text;
         let isHtml =
           /^(?:<!doctype\s+html\b|<(?:html|head|body|title|meta|link|style|script|div|span|p|h[1-6]|table|thead|tbody|tr|td|th|section|article|main|header|footer|form|input|button|a|img|ul|ol|li|pre|br|hr|b|strong|em|iframe|frameset|center|font|small|big|i|u|s|label|select|textarea|fieldset|legend|dl|dt|dd|blockquote|address|nav|aside|figure|details|summary)(?=[\s/>]))/i.test(
             prefix,
@@ -3208,12 +3356,13 @@ export default defineUnlistedScript(() => {
         let json: unknown;
         const looksStructured = /^[<{[]/.test(prefix);
         if (
-          documents.html ||
-          documents.xml ||
-          documents.json ||
-          documents.text ||
-          (/^text\//i.test(blob.type) && !binaryPrefix) ||
-          looksStructured
+          !rtfDocument &&
+          (documents.html ||
+            documents.xml ||
+            documents.json ||
+            documents.text ||
+            (/^text\//i.test(blob.type) && !binaryPrefix) ||
+            looksStructured)
         ) {
           if (blob.size > CONFIG.MAX_JSON_SIZE_BYTES)
             return {
@@ -3248,8 +3397,21 @@ export default defineUnlistedScript(() => {
         }
         // A generic binary MIME is also used by proxies for small plain errors.
         // Match the entire body, never a phrase embedded in a real document.
-        if (blob.size <= 4096 && !text) {
-          const error = plainResponseError(prefix);
+        if (
+          !text &&
+          !binaryPrefix &&
+          !rtfDocument &&
+          blob.size <= CONFIG.MAX_JSON_SIZE_BYTES
+        ) {
+          let plain: string | undefined;
+          try {
+            plain = new TextDecoder(encoding, { fatal: true }).decode(
+              await blob.arrayBuffer(),
+            );
+          } catch {
+            // Unknown binary formats need not be decodable as text.
+          }
+          const error = plain === undefined ? null : plainResponseError(plain);
           if (error) return { valid: false, type: "API_ERROR", error };
         }
 
@@ -3355,6 +3517,17 @@ export default defineUnlistedScript(() => {
             type: "BINARY",
             error: "Word/Excel/MSG qoşmasının format imzası tapılmadı.",
           };
+
+        if (rtfDocument || expectsRtf) {
+          if (!rtfDocument || expectsBdoc || expectsPdf || expectsZip)
+            return {
+              valid: false,
+              type: "RTF",
+              error:
+                "RTF qoşmasının məzmunu və ya format məlumatları uyğun deyil.",
+            };
+          return inspectRtf(blob);
+        }
 
         // Only independently fetched attachment metadata grants a text-file
         // exception. HTTP MIME and Content-Disposition alone cannot grant it.

@@ -30,12 +30,15 @@ interface Task {
   files: File[];
   failure?:
     | "metadata"
+    | "metadata-after-save"
     | "read"
     | "download"
     | "http401"
     | "stop"
     | "session"
     | "deny";
+  statusReply?: { status?: number; contentType: string; body: string };
+  readReply?: { status?: number; contentType: string; body: string };
   fetched: Set<string>;
   downloaded: boolean;
   read: boolean;
@@ -203,6 +206,7 @@ async function main() {
       if (path.endsWith("/actions"))
         return json({ reviewComplete: true, examine: true, read: true });
       if (path === statusPath(task)) {
+        if (task.statusReply) return route.fulfill(task.statusReply);
         if (task.read) task.readConfirmed = true;
         const done = task.failure === "download" ? false : task.downloaded;
         return json({
@@ -226,7 +230,11 @@ async function main() {
               },
             ],
         );
-        const changed = task.failure === "metadata" && task.fetched.size;
+        const changed =
+          (task.failure === "metadata" && task.fetched.size > 0) ||
+          (task.failure === "metadata-after-save" &&
+            (await native()).filter((d) => d.state === "complete").length >
+              completedBeforeRun);
         const data = attachments.map((a) =>
           changed ? { ...a, fileHash: "changed-after-file-fetch" } : a,
         );
@@ -275,6 +283,7 @@ async function main() {
         events.push(`${task.id}:native-complete-before-mutation`);
         if (path === readPath(task)) {
           assert(task.downloaded);
+          if (task.readReply) return route.fulfill(task.readReply);
           if (task.failure !== "read") task.read = true;
         } else task.downloaded = true;
         return route.fulfill({
@@ -462,12 +471,18 @@ async function main() {
         [good("multi-" + type), good("next-" + type)],
         ["READ_MARKED", "READ_MARKED"],
       );
-      for (const failure of ["metadata", "download", "read", "deny"] as const) {
+      for (const failure of [
+        "metadata",
+        "metadata-after-save",
+        "download",
+        "read",
+        "deny",
+      ] as const) {
         const bad = good("bad-" + type);
         bad.failure = failure;
         const next = good("later-" + type);
         const status =
-          failure === "metadata"
+          failure === "metadata" || failure === "metadata-after-save"
             ? "ATTACHMENTS_CHANGED"
             : failure === "read"
               ? "SERVER_READ_UNCONFIRMED"
@@ -479,8 +494,97 @@ async function main() {
           [bad, next],
           [status, "READ_MARKED"],
         );
+        if (failure === "metadata-after-save")
+          assert.equal(
+            events.some(
+              (e) => e === `${bad.id}:native-complete-before-mutation`,
+            ),
+            false,
+          );
       }
     }
+    for (const type of types) {
+      const expiredXml =
+        '<e:Error xmlns:e="urn:storage"><e:Code>401</e:Code><e:Message>Unauthorized</e:Message></e:Error>';
+      const interrupted = makeTask(`xml-auth-${type}`, type, [
+        file("expired-xml", "letter.xml", expiredXml, "application/xml"),
+      ]);
+      const untouched = makeTask(`untouched-${type}`, "ExamineDoc", [
+        file("untouched-file", "later.txt", "Document"),
+      ]);
+      await run(
+        `${type} XML login response stops queue`,
+        [interrupted, untouched],
+        ["TASK_ERROR"],
+      );
+      assert(events.every((e) => !e.startsWith(`${untouched.id}:`)));
+      assert.equal(mutations, 0);
+    }
+    for (const phase of ["status", "read"] as const) {
+      for (const reply of [
+        { contentType: "text/plain", body: "Session expired" },
+        {
+          status: 403,
+          contentType: "application/json",
+          body: '{"error":"invalid_token"}',
+        },
+      ]) {
+        const interrupted = makeTask(`auth-${phase}`, "ExamineDoc", [
+          file("auth-file", "notice.txt", "A complete notice"),
+        ]);
+        if (phase === "status") interrupted.statusReply = reply;
+        else interrupted.readReply = reply;
+        await run(
+          `${phase} rejects login response ${reply.contentType}`,
+          [
+            interrupted,
+            makeTask("untouched-auth", "ExamineDoc", [
+              file("untouched-file", "later.txt", "Document"),
+            ]),
+          ],
+          ["TASK_ERROR"],
+        );
+        assert(events.every((e) => !e.startsWith("untouched-auth:")));
+        assert.equal(mutations, phase === "read" ? 1 : 0);
+      }
+    }
+    await run(
+      "nested JSON and heading-free HTML errors continue",
+      [
+        makeTask("nested-error", "ExamineDoc", [
+          file(
+            "nested-json",
+            "response.json",
+            '{"error":{"status":503,"message":"Service unavailable"}}',
+            "application/json",
+          ),
+        ]),
+        makeTask("body-error", "IntDocExamine", [
+          file("body-html", "letter.htm", "<p>Bad Gateway</p>", "text/html"),
+        ]),
+        makeTask("padded-error", "OutDocExamine", [
+          file(
+            "padded",
+            "response.bin",
+            " ".repeat(9000) + "Service unavailable",
+          ),
+        ]),
+        makeTask("document-example", "ExamineDoc", [
+          file(
+            "example",
+            "example.json",
+            '{"error":{"status":503,"message":"Service unavailable"},"description":"Documented response"}',
+            "application/json",
+          ),
+        ]),
+      ],
+      [
+        "DOWNLOAD_INCOMPLETE",
+        "DOWNLOAD_INCOMPLETE",
+        "DOWNLOAD_INCOMPLETE",
+        "READ_MARKED",
+      ],
+    );
     for (const failure of ["http401", "stop", "session"] as const) {
       const interrupted = makeTask(
         "interrupted",
@@ -533,6 +637,24 @@ async function main() {
           readFileSync(resolve("tests/fixtures/formats", name)),
         ),
       );
+      files.push(
+        file(
+          "ansi-rtf",
+          "letter.doc",
+          Buffer.concat([
+            Buffer.from("{\\rtf1\\ansi\\ansicpg1252 Caf", "ascii"),
+            Buffer.from([0xe9]),
+            Buffer.from("}", "ascii"),
+          ]),
+          "application/msword",
+        ),
+        file(
+          "binary-rtf",
+          "letter.rtf",
+          "{\\rtf1\\ansi {\\*\\fixture\\bin4 {}\\x}Visible text}",
+          "application/rtf",
+        ),
+      );
       await run(
         `${type} real synthetic binary formats`,
         [makeTask(`formats-${type}`, type, files)],
@@ -546,6 +668,18 @@ async function main() {
           ]),
           makeTask(`after-truncated-${type}`, type, [
             file("good", "notes.txt", "A complete document"),
+          ]),
+        ],
+        ["DOWNLOAD_INCOMPLETE", "READ_MARKED"],
+      );
+      await run(
+        `${type} malformed RTF continues`,
+        [
+          makeTask(`bad-rtf-${type}`, type, [
+            file("bad-rtf", "letter.rtf", "{\\rtf1\\ansi Truncated"),
+          ]),
+          makeTask(`after-rtf-${type}`, type, [
+            file("good-rtf", "letter.rtf", "{\\rtf1 A complete document}"),
           ]),
         ],
         ["DOWNLOAD_INCOMPLETE", "READ_MARKED"],

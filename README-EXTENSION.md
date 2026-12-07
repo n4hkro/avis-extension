@@ -1,4 +1,6 @@
-# AVIS/KARG Browser Extension 2.2.16
+# AVIS/KARG Browser Extension 2.2.17
+
+**2.2.17** iç-içə JSON/HTML server xətalarının sənəd kimi saxlanmasını və bəzi sessiya xətalarından sonra növbənin davam etməsini düzəldir. Adi HTTP 403 icazə rəddi yalnız həmin bildirişə aiddir; açıq `invalid_token` bütün emalı dayandırır. ANSI RTF/Word dəstəyi və RTF struktur yoxlaması əlavə edilib. [Tapıntılar, yoxlamalar və paketlər](ATTACHMENT-REAUDIT-2.2.17.md).
 
 **2.2.16** sadə mətn və namespace-li XML/SOAP xəta cavablarını, korlanmış mətn kodlamasını, natamam binar faylları və uyğunsuz Office paketlərini əlavə yoxlayır. Endirmənin son adı/ölçüsü brauzerdən təsdiqlənir; Stop və sessiya itkisi aktiv endirməni də ləğv edir. Mövcud qoşma, CRC/digest/imza və server oxunma yoxlamaları qorunub. [Müstəqil təhlil, sınaqlar və məhdudiyyətlər](ATTACHMENT-REAUDIT-2.2.16.md).
 

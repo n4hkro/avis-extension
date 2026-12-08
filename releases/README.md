@@ -1,14 +1,19 @@
-# Hazır extension paketləri — 2.2.18
+# Hazır Chrome extension paketi — 2.2.19
 
-- [Chrome MV3](avis-assistant-2.2.18-chrome-mv3.zip)
-- [Firefox MV2](avis-assistant-2.2.18-firefox-mv2.zip)
-- [SHA-256 fayl cəmləri](SHA256SUMS.txt)
+- [Chrome MV3 2.2.19](avis-assistant-2.2.19-chrome-mv3.zip)
+- [SHA-256 cəmləri](SHA256SUMS.txt)
 
-**2.2.18** yanlış JSON MIME, BOM-lu/BOM-suz UTF-16 və HTTP 5xx altında gələn açıq sessiya xətalarını qlobal dayandırır. HTML üslub/meta elementləri server xəta mətnini gizlətmir; adi XML sənədinin başlıq/form sahələri login sayılmır. JSON xəta massivinin mətnləri və XML token kodları ayrıca yoxlanır. [Tam təhlil, sınaqlar və məhdudiyyətlər](../ATTACHMENT-REAUDIT-2.2.18.md).
+**Bu versiyadan etibarən yalnız Chrome MV3 hazırlanır.** Firefox build/paketləməsi istifadəçinin göstərişi ilə dayandırılıb. npm əmri silinib, WXT başqa brauzer/manifest hədəfini build başlamadan rədd edir, paketləmə skripti yalnız Chrome çıxışını oxuyur. Aşağıdakı köhnə qeydlər və Firefox ZIP-ləri tarixi sübutdur.
 
-Yekun yoxlamalar: **1 177 test**, TypeScript/lint, Chrome/Firefox production build, Chromium smoke, **119 regression**, dashboard və **77 qoşma axını**. **152 təsdiqlənmiş + 1 sonluğu dəyişmiş disk faylı**, o cümlədən 16 orijinal arxiv cavabı yoxlanıb. Hər paketdəki 12 üzv build ilə bayt-bayt eynidir; əvvəlki 40 paket dəyişməyib. Şəxsi sənədlər və giriş məlumatları paketlərə daxil deyil. Köhnə, mövcud olmayan capture korpusuna bağlı 0-testli fayl ötürülüb. Canlı AVIS və native Firefox sınağı aparılmayıb.
+**2.2.19** JSON string və iç-içə xəta massivlərini, mətnlə başlayan HTML xəta fraqmentlərini, xüsusi HTML elementlərində gizlənən xəta/sessiya mətnini əlavə yoxlayır. BOM-suz UTF-16 baytları yanlış charset başlığı altında da tanınır və dəyişmədən saxlanır. [Audit, sübutlar və məhdudiyyətlər](../ATTACHMENT-REAUDIT-2.2.19.md).
 
-Cari yeniləmə: Chrome ZIP-ini ayrıca qovluğa çıxarıb **Load unpacked** ilə seçin, yaxud mövcud extension qovluğunu yeni fayllarla yeniləyib **Reload** edin. Kartda **2.2.18** göründüyünü yoxlayın və AVIS tabını yeniləyin. Firefox-da çıxarılmış `manifest.json` faylını **about:debugging → This Firefox → Load Temporary Add-on** ilə seçin; paket mağaza imzası daşımır və müvəqqəti yükləmə restart-dan sonra təkrarlanmalıdır. Aşağıdakı versiya qeydləri tarixidir.
+Yekun yoxlama: **1 207 test**, TypeScript/Biome, Chrome production build, Chromium smoke, **119 regression**, dashboard və **93 qoşma axını** keçib. **166 təsdiqlənmiş + 1 sonluğu dəyişdirilmiş disk faylı**, o cümlədən 16 orijinal arxiv cavabı yoxlanıb. ZIP-in 12 üzvü build ilə eynidir; əvvəlki 42 paket dəyişməyib. Şəxsi sənədlər və giriş məlumatları paketə daxil edilməyib. Canlı AVIS istifadə olunmayıb. Əvvəlki köhnə capture korpusuna bağlı əlavə faylda 0 test var; yeni raw replay-lər aktivdir.
+
+Yeniləmə: ZIP-i çıxarın, mövcud extension qovluğunu yeni fayllarla yeniləyib `chrome://extensions` → **Reload** edin. Başqa qovluq seçirsinizsə **Load unpacked** istifadə edin və köhnə nüsxəni söndürün. Kartda **2.2.19** göründüyünü yoxlayın, AVIS tabını yeniləyin.
+
+## Əvvəlki buraxılışlar — tarixi qeydlər
+
+2.2.18: TypeScript/lint, 1 177 test, Chrome/Firefox build, Chromium smoke, 119 regression, dashboard və 77 qoşma axını keçmişdi. [Həmin audit](../ATTACHMENT-REAUDIT-2.2.18.md). Bu təlimatlar cari buraxılışa Firefox hədəfi əlavə etmir.
 
 **2.2.17** JSON/HTML server xəta cavablarının sənəd kimi saxlanmasını və bəzi XML/mətn/JSON sessiya xətalarından sonra növbənin davam etməsini düzəldir. ANSI RTF/Word baytları qorunur, RTF qrupları, escape və binary sərhədləri yoxlanır. Hər bildirişin bütün qoşmaları və server təsdiqləri tamamlanmadan oxunma əməliyyatı göndərilmir. [Tapıntılar, yekun yoxlamalar və məhdudiyyətlər](../ATTACHMENT-REAUDIT-2.2.17.md).
 

@@ -2516,6 +2516,29 @@ export default defineUnlistedScript(() => {
         if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
         if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)
           return "utf-8";
+        // Paired ASCII/NUL bytes are stronger evidence than a proxy's charset.
+        // Require two complete code units; a short/unknown binary prefix must
+        // not accidentally select UTF-16. Original download bytes stay intact.
+        const ascii = (byte: number | undefined) =>
+          byte !== undefined &&
+          (byte === 9 ||
+            byte === 10 ||
+            byte === 13 ||
+            (byte >= 32 && byte <= 126));
+        if (
+          bytes[0] === 0 &&
+          ascii(bytes[1]) &&
+          bytes[2] === 0 &&
+          ascii(bytes[3])
+        )
+          return "utf-16be";
+        if (
+          ascii(bytes[0]) &&
+          bytes[1] === 0 &&
+          ascii(bytes[2]) &&
+          bytes[3] === 0
+        )
+          return "utf-16le";
         for (const type of types) {
           const charset = /;\s*charset\s*=\s*(?:"([^"]+)"|([^;\s]+))/i.exec(
             type,
@@ -2529,11 +2552,6 @@ export default defineUnlistedScript(() => {
             }
           }
         }
-        // Legacy XML/HTML exports can omit a BOM and still use UTF-16.
-        if (bytes[0] === 0 && bytes[1] !== 0 && bytes[2] === 0)
-          return "utf-16be";
-        if (bytes[0] !== 0 && bytes[1] === 0 && bytes[3] === 0)
-          return "utf-16le";
         return "utf-8";
       }
 
@@ -2594,6 +2612,11 @@ export default defineUnlistedScript(() => {
         const items = Array.isArray(data) ? data : [data];
         let rejection: string | null = null;
         for (const item of items) {
+          if (depth > 0 && Array.isArray(item)) {
+            const error = attachmentResponseError(item, depth + 1);
+            if (error) rejection = error;
+            continue;
+          }
           // Strings nested under error/errors still carry explicit failures.
           // Ordinary document arrays and strings are not error envelopes.
           if (depth > 0 && typeof item === "string") {
@@ -2714,16 +2737,30 @@ export default defineUnlistedScript(() => {
       }
 
       function inspectPortalRejection(text: string): void {
-        plainResponseError(text);
+        textResponseError(text);
+      }
+
+      function textResponseError(
+        text: string,
+        declaredHtml = false,
+      ): string | null {
         let data: unknown;
         try {
           data = JSON.parse(text);
         } catch {
-          /* Still rejected by the caller. */
+          /* Text and markup documents need not be JSON. */
         }
-        if (data === undefined) markupResponseError(text);
-        if (typeof data === "string") plainResponseError(data);
-        attachmentResponseError(data);
+        const error =
+          (typeof data === "string" ? plainResponseError(data) : null) ||
+          attachmentResponseError(data) ||
+          plainResponseError(text);
+        // Markup embedded in valid JSON remains document data. Generic binary
+        // MIME still needs this check when its complete body is decodable text:
+        // a gateway may put prose before its HTML error heading.
+        if (error) return error;
+        if (data === undefined && /<[a-z!?][\s\S]*>/i.test(text))
+          return markupResponseError(text, declaredHtml);
+        return null;
       }
 
       function markupResponseError(
@@ -2803,7 +2840,7 @@ export default defineUnlistedScript(() => {
         ))
           node.remove();
         const bodyError =
-          !root || htmlElement.test(root.localName)
+          declaredHtml || !root || htmlElement.test(root.localName)
             ? plainResponseError(
                 (content.textContent || "").replace(/\s+/g, " "),
               )
@@ -3380,7 +3417,6 @@ export default defineUnlistedScript(() => {
           (documents.html && /<[a-z][\w:-]*(?=[\s/>])/i.test(prefix));
 
         let text: string | undefined;
-        let json: unknown;
         const looksStructured = /^[<{[]/.test(prefix);
         if (
           !rtfDocument &&
@@ -3408,21 +3444,12 @@ export default defineUnlistedScript(() => {
               error: "Mətn qoşmasının kodlaması düzgün deyil.",
             };
           }
-          let error: string | null = null;
           if (documents.html && /<[a-z][\w:-]*(?=[\s/>])/i.test(text))
             isHtml = true;
-          try {
-            json = JSON.parse(text);
-          } catch {
-            /* Checked below for declared JSON. */
-          }
-          error = attachmentResponseError(json) || plainResponseError(text);
-          // Markup inside a JSON string is document data, not a login page.
-          if (!error && json === undefined && /<[a-z!?][\s\S]*>/i.test(text))
-            error = markupResponseError(
-              text,
-              documents.html || (documents.officeHtml && isHtml),
-            );
+          const error = textResponseError(
+            text,
+            documents.html || (documents.officeHtml && isHtml),
+          );
           if (error) return { valid: false, type: "API_ERROR", error };
         }
         // A generic binary MIME is also used by proxies for small plain errors.
@@ -3441,7 +3468,7 @@ export default defineUnlistedScript(() => {
           } catch {
             // Unknown binary formats need not be decodable as text.
           }
-          const error = plain === undefined ? null : plainResponseError(plain);
+          const error = plain === undefined ? null : textResponseError(plain);
           if (error) return { valid: false, type: "API_ERROR", error };
         }
 

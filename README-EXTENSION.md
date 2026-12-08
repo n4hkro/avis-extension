@@ -1,4 +1,8 @@
-# AVIS/KARG Browser Extension 2.2.18
+# AVIS/KARG Browser Extension 2.2.19
+
+**2.2.19-dan etibarən yalnız Chrome MV3 build və paketi hazırlanır.** Firefox build/paketləməsi dayandırılıb; köhnə hesabat və ZIP-lər tarixi sübutdur. Birbaşa WXT vasitəsilə başqa brauzer/manifest hədəfi də bloklanır.
+
+**2.2.19** mətnlə başlayan HTML xəta fraqmentlərini, JSON string və iç-içə xəta massivlərini, xüsusi HTML elementlərindəki sessiya rəddini əlavə yoxlayır. BOM-suz UTF-16 baytları yanlış charset başlığı altında da tanınır; orijinal sənəd baytları saxlanır. [Müstəqil audit və məhdudiyyətlər](ATTACHMENT-REAUDIT-2.2.19.md).
 
 **2.2.18** yanlış JSON MIME/kodlaması və HTTP 5xx altında gələn açıq sessiya xətalarını da qlobal dayandırır. HTML üslub/meta elementləri server xəta mətnini gizlətmir; adi XML sənədlərinin `title`/`form` sahələri login sayılmır. Şəkildəki ExamineDoc HTML faylı arxivdən orijinal baytlarla yenidən yoxlanıb. [Tapıntılar, sınaqlar və sərhədlər](ATTACHMENT-REAUDIT-2.2.18.md).
 
@@ -48,7 +52,7 @@ Chrome-da `chrome://extensions` səhifəsində Developer mode aktiv edib `.outpu
 - Boş qoşma siyahısı, zəruri status xətası və server təsdiqinin olmaması ayrıca xəta kimi göstərilir.
 - İcazələr: `activeTab`, `scripting`, `storage`, `downloads`. `downloads` faylı endirmək və tamamlanmanı təsdiqləmək üçündür; geniş host icazəsi yoxdur.
 
-Firefox build: `npm run build:firefox`. Tam yoxlama: `npm run verify`.
+Chrome build: `npm run build`. Tam yoxlama: `npm run verify`. Paket: `python scripts/package-release.py`.
 
 İmzalama, approval, qeydiyyat və yönləndirmə əməliyyatları başladılmır. BDOC üzrə yalnız dəstəklənən imza/digest uyğunluğu yoxlanır; sertifikat trust chain və revocation təsdiqi aparılmır. Bütün formatlar üçün tam sənəd validatoru yoxdur.
 

@@ -99,7 +99,7 @@ Unit tests validate independent expected outcomes for engine, panel, download tr
 
 Local capture replay covers all 20 status snapshots separately. Nineteen have matching document attachment lists and complete captured file bodies, including their HTTP headers. INTERNAL H00291 has no matching document manifest; its status is validated without borrowing another document's files. Later server transitions remain modeled. Capture data and tokens are not packaged with the extension.
 
-The Chromium smoke and audit regression scripts load a real extension, exercise native scripting/messaging/storage/downloads, edit production React controls, verify rejected file scenarios, test simultaneous starts, and stop running queues after SPA navigation from both panels. They use a copy with AVIS host access solely to substitute for a toolbar activeTab gesture. All AVIS routes are mocked; production output has no host permission. Firefox builds and callback-versus-Promise API-model tests run locally; a native Firefox browser is not part of the test harness.
+The Chromium smoke and audit regression scripts load a real extension, exercise native scripting/messaging/storage/downloads, edit production React controls, verify rejected file scenarios, test simultaneous starts, and stop running queues after SPA navigation from both panels. They use a copy with AVIS host access solely to substitute for a toolbar activeTab gesture. All AVIS routes are mocked; production output has no host permission. Releases from 2.2.19 target Chrome MV3 only; WXT rejects other targets and the packaging script excludes Firefox. Legacy Promise API-model tests remain as regression coverage; historical Firefox artifacts are not rebuilt.
 
 
 ## Attachment re-audit 2.2.16

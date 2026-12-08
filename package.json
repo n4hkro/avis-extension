@@ -1,6 +1,6 @@
 {
   "name": "avis-assistant",
-  "version": "2.2.18",
+  "version": "2.2.19",
   "private": true,
   "type": "module",
   "engines": {
@@ -10,7 +10,6 @@
     "postinstall": "wxt prepare",
     "dev": "wxt",
     "build": "wxt build",
-    "build:firefox": "wxt build -b firefox",
     "zip": "wxt zip",
     "lint": "biome check src tests scripts wxt.config.ts vitest.config.ts",
     "format": "biome format --write src tests scripts wxt.config.ts vitest.config.ts",

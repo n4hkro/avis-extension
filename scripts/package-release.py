@@ -1,4 +1,4 @@
-"""Package only production builds; verify every member and preserve old releases."""
+"""Package Chrome MV3 only; verify every member and preserve old releases."""
 import argparse
 import hashlib
 import json
@@ -43,12 +43,13 @@ def main():
                     if isinstance(value, str) and len(value) > 8:
                         private.add(value.encode("utf-8"))
     packages = []
-    for target in ("chrome-mv3", "firefox-mv2"):
+    for target in ("chrome-mv3",):
         build = root / ".output" / target
         files = {p.relative_to(build).as_posix(): p.read_bytes() for p in sorted(build.rglob("*")) if p.is_file()}
         manifest = json.loads(files["manifest.json"])
         assert manifest["version"] == version
-        assert manifest["manifest_version"] == (3 if target.startswith("chrome") else 2)
+        assert manifest["manifest_version"] == 3
+        assert not manifest.get("browser_specific_settings")
         assert not manifest.get("host_permissions")
         assert set(manifest["permissions"]) == {"activeTab", "scripting", "storage", "downloads"}
         for name, data in files.items():

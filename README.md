@@ -1,4 +1,8 @@
-# AVIS/KARG Attachment Assistant 2.2.18
+# AVIS/KARG Attachment Assistant 2.2.19
+
+**2.2.19-dan etibarən yalnız Chrome MV3 build və paketi hazırlanır.** Firefox build/paketləməsi dayandırılıb; köhnə hesabat və ZIP-lər tarixi sübutdur. Birbaşa WXT vasitəsilə başqa brauzer/manifest hədəfi də bloklanır.
+
+**2.2.19** mətnlə başlayan HTML xəta fraqmentlərini, JSON string və iç-içə xəta massivlərini, xüsusi HTML elementlərindəki sessiya rəddini əlavə yoxlayır. BOM-suz UTF-16 baytları yanlış charset başlığı altında da tanınır; orijinal sənəd baytları saxlanır. [Müstəqil audit və məhdudiyyətlər](ATTACHMENT-REAUDIT-2.2.19.md).
 
 **2.2.18** yanlış JSON MIME/kodlaması və HTTP 5xx altında gizlənən açıq sessiya xətalarında bütün emalı dayandırır. Üslub/meta elementləri HTML xəta mətnini gizlətmir; XML sənədindəki adi `title`/`form` sahələri giriş səhifəsi sayılmır. JSON xəta massivindəki mətn və XML `ExpiredToken` kodu nəzərə alınır. Şəkildəki ExamineDoc HTML qoşması daxil olmaqla iki arxivin orijinal faylları yenidən yoxlanıb. [Düzəlişlər, sınaqlar, paketlər və sərhədlər](ATTACHMENT-REAUDIT-2.2.18.md).
 
@@ -54,7 +58,7 @@ Davam edən auditin üç mərhələsi və kəsilmədən sonrakı yekun düzəli�
 
 ## Quraşdırma
 
-Hazır Chrome və Firefox paketləri [releases/](releases/README.md) daxilindədir. Chrome ZIP-ini çıxarıb aşağıdakı **Load unpacked** addımında həmin qovluğu seçin.
+Hazır Chrome paketi [releases/](releases/README.md) daxilindədir. Chrome ZIP-ini çıxarıb aşağıdakı **Load unpacked** addımında həmin qovluğu seçin.
 
 Mənbədən build üçün Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` tələb olunur. Lockfile asılılıqların dəqiq versiyalarını saxlayır.
 
@@ -71,7 +75,6 @@ npm run build
 
 Yeniləmədən sonra extension-u reload edin və AVIS səhifəsini yeniləyin. Yeni `downloads` icazəsi endirmənin brauzer tərəfindən tamamlandığını yoxlamaq üçün tələb olunur. Production build-də host icazələri yoxdur; səhifəyə giriş `activeTab` ilə verilir.
 
-Firefox üçün `npm run build:firefox` işlədin. Çıxış `.output/firefox-mv2` daxilindədir; background MV2 `browserAction` API-sini dəstəkləyir. Firefox runtime uyğunluğu unit API modeli ilə yoxlanılır; ayrıca Firefox brauzer sınağı suite-ə daxil deyil.
 
 ## Emal qaydaları
 
@@ -130,7 +133,6 @@ Format təsnifatı tam orijinal ada və fayl baytlarına əsaslanır; saxlanacaq
 ```powershell
 npx playwright-core install chromium
 npm run verify
-npm run build:firefox
 ```
 
 `verify`: strict TypeScript, Biome, Vitest, Chrome build və native Chromium sınaqları. `test:browser` əsas smoke, `browser-audit-regressions.ts`, `browser-dashboard.ts` və `browser-attachments.ts` işlədir: panel input-ları, paralel start, gizli/qarışıq sətirlər, təhlükəli faylların rəddi, real download completion, SPA-dan sonra stop, ayar/status xətaları, klaviatura, responsive görünüş və kontrast yoxlanılır. AVIS sorğuları yaddaşda qarşılanır; canlı hesab istifadə edilmir. Browser sınağı toolbar `activeTab` jestini əvəz etmək üçün yalnız ayrıca test build-inə AVIS host icazəsi verir. Nəticələr `test-results/browser-report.json`, `test-results/browser-audit-regressions.json` və `test-results/dashboard-audit/report.json` altındadır. Əvvəlki `test-results/current-audit/` defect probe-ları tarixi sübutdur; düzgün davranışı tələb edən cari regression suite `tests/` daxilindədir.

@@ -551,6 +551,18 @@ async function main() {
           contentType: "application/xml",
           body: '<e:Error xmlns:e="urn:storage"><e:Code>ExpiredToken</e:Code></e:Error>',
         },
+        {
+          contentType: "application/json; charset=utf-8",
+          body: Buffer.from('{"error":"invalid_token"}', "utf16le"),
+        },
+        {
+          contentType: "application/json; charset=utf-8",
+          body: Buffer.from('{"error":"invalid_token"}', "utf16le").swap16(),
+        },
+        {
+          contentType: "application/json",
+          body: '{"errors":[["invalid_token"]]}',
+        },
       ].entries()) {
         const interrupted = makeTask(`auth-${phase}`, "ExamineDoc", [
           file("auth-file", "notice.txt", "A complete notice"),
@@ -571,6 +583,141 @@ async function main() {
         assert.equal(mutations, phase === "read" ? 1 : 0);
       }
     }
+    for (const type of types) {
+      await run(
+        `${type} JSON string session loss stops queue`,
+        [
+          makeTask("scalar-auth", type, [
+            file(
+              "scalar-login",
+              "response.json",
+              '"Session expired"',
+              "application/json",
+            ),
+            file("untouched-attachment", "untouched.txt", "Untouched document"),
+          ]),
+          makeTask("untouched-next", type, [
+            file("next", "next.txt", "Next document"),
+          ]),
+        ],
+        ["TASK_ERROR"],
+      );
+      assert(events.every((e) => !e.startsWith("untouched-next:")));
+      assert.equal(mutations, 0);
+    }
+    for (const failed of [
+      file(
+        "prefix-auth",
+        "response.bin",
+        "Proxy response: <h1>Unauthorized</h1>",
+      ),
+      file(
+        "custom-auth",
+        "response.htm",
+        "<app-root><p>Session expired</p></app-root>",
+        "text/html",
+      ),
+      file(
+        "nested-auth",
+        "response.json",
+        '{"errors":[["invalid_token"]]}',
+        "application/json",
+      ),
+      file(
+        "encoding-auth",
+        "response.txt",
+        Buffer.from("Session expired", "utf16le"),
+        "text/plain; charset=utf-8",
+      ),
+    ]) {
+      await run(
+        `${failed.id} stops queue`,
+        [
+          makeTask("concealed-auth", "ExamineDoc", [failed]),
+          makeTask("untouched-next", "ExamineDoc", [
+            file("next", "next.txt", "Next document"),
+          ]),
+        ],
+        ["TASK_ERROR"],
+      );
+      assert(events.every((e) => !e.startsWith("untouched-next:")));
+      assert.equal(mutations, 0);
+    }
+    const failures = [
+      file(
+        "prefix-error",
+        "response.bin",
+        "Proxy response: <h1>503 Service Unavailable</h1>",
+      ),
+      file("scalar-json", "response.json", '"Bad Gateway"', "application/json"),
+      file("scalar-bin", "response.bin", '"Service unavailable"'),
+      file(
+        "nested-array",
+        "response.json",
+        '{"errors":[["Bad Gateway"]]}',
+        "application/json",
+      ),
+      file(
+        "custom-error",
+        "response.htm",
+        "<app-root><p>Bad Gateway</p></app-root>",
+        "text/html",
+      ),
+    ];
+    await run(
+      "concealed server errors continue with retained successful attachments",
+      [
+        ...failures.map((failed, index) =>
+          makeTask(`error-${index}`, "ExamineDoc", [
+            failed,
+            file(`kept-${index}`, "kept.txt", "Complete retained document"),
+          ]),
+        ),
+        makeTask("after-errors", "ExamineDoc", [
+          file("after-errors-file", "next.txt", "Next document"),
+        ]),
+      ],
+      [...failures.map(() => "DOWNLOAD_INCOMPLETE"), "READ_MARKED"],
+    );
+    assert.equal(mutations, 1);
+    await run(
+      "BOM-less UTF-16 bytes override misleading charset without changing files",
+      [
+        makeTask("utf16-documents", "ExamineDoc", [
+          file(
+            "utf16le-html",
+            "letter.htm",
+            Buffer.from("<h1>Ərizə</h1><p>Mətn</p>", "utf16le"),
+            "text/html; charset=utf-8",
+          ),
+          file(
+            "utf16be-html",
+            "letter.htm",
+            Buffer.from("<h1>Ərizə</h1><p>Mətn</p>", "utf16le").swap16(),
+            "text/html; charset=utf-8",
+          ),
+          file(
+            "utf16le-json",
+            "record.json",
+            Buffer.from('{"mətn":"Ərizə"}', "utf16le"),
+            "application/json; charset=utf-8",
+          ),
+          file(
+            "utf16be-json",
+            "record.json",
+            Buffer.from('{"mətn":"Ərizə"}', "utf16le").swap16(),
+            "application/json; charset=utf-8",
+          ),
+          file(
+            "custom-document",
+            "letter.htm",
+            "<app-root><p>Bad Gateway is a documented response.</p></app-root>",
+            "text/html",
+          ),
+        ]),
+      ],
+      ["READ_MARKED"],
+    );
     await run(
       "nested JSON and heading-free HTML errors continue",
       [

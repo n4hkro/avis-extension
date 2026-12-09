@@ -95,6 +95,8 @@ const readPath = (task: Task) =>
   task.type === "AdminDocReview"
     ? `/api/order/public/v1/tasks/review/complete/${task.id}`
     : statusPath(task).replace(/\/readTaskInfo$/, "") + "/markAsRead";
+const xhtml = (heading: string, body: string) =>
+  `<x:html xmlns:x="http://www.w3.org/1999/xhtml"><x:head><x:title>${heading}</x:title></x:head><x:body>${body}</x:body></x:html>`;
 
 async function main() {
   const scratchRoot = resolve(".migration");
@@ -563,6 +565,17 @@ async function main() {
           contentType: "application/json",
           body: '{"errors":[["invalid_token"]]}',
         },
+        {
+          contentType: "application/json",
+          body: '{"error":"invalid_token","error_description":"The access token expired"}',
+        },
+        {
+          contentType: "text/plain; charset=utf-8",
+          body: Buffer.from(
+            "\uFEFFAuthentication\t\trequired",
+            "utf16le",
+          ).swap16(),
+        },
       ].entries()) {
         const interrupted = makeTask(`auth-${phase}`, "ExamineDoc", [
           file("auth-file", "notice.txt", "A complete notice"),
@@ -801,6 +814,101 @@ async function main() {
       "workbook.xls",
       "empty.7z",
     ];
+    const longAttribute = "x".repeat(10000);
+    for (const type of types) {
+      const failedId = `formatted-error-${type}`;
+      await run(
+        `${type} described and formatted errors keep successes and continue`,
+        [
+          makeTask(failedId, type, [
+            file(
+              "described-error",
+              "reply.json",
+              '{"error":"server_error","error_description":"Storage unavailable"}',
+              "application/json",
+            ),
+            file(
+              "wrapped-error",
+              "reply.txt",
+              Buffer.from("\uFEFFService\r\nunavailable", "utf16le"),
+              "text/plain",
+            ),
+            file(
+              "block-error",
+              "reply.htm",
+              "<p>Bad</p><p>Gateway</p>",
+              "text/html",
+            ),
+            file(
+              "break-error",
+              "reply.htm",
+              "<div>Service<br>unavailable</div>",
+              "text/html",
+            ),
+            file("retained", "retained.csv", "item,amount\nA,5\n", "text/csv"),
+          ]),
+          makeTask(`after-formatted-${type}`, type, [
+            file(
+              "late-word",
+              "late.doc",
+              `<html data-padding="${longAttribute}" xmlns:w="urn:schemas-microsoft-com:office:word"><body><p>Letter</p></body></html>`,
+              "application/msword",
+            ),
+            file(
+              "late-excel",
+              "late.xls",
+              `<Workbook data-padding="${longAttribute}" xmlns="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet/></Workbook>`,
+              "application/vnd.ms-excel",
+            ),
+            file(
+              "late-xhtml",
+              "late.xml",
+              `<html data-padding="${longAttribute}" xmlns="http://www.w3.org/1999/xhtml"><body><p>Letter</p></body></html>`,
+              "text/html",
+            ),
+            file(
+              "word-html",
+              "word-html.doc",
+              '<!doctype html><html xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"></head><body><p>Ərizə&nbsp;mətni<br>İkinci sətir</p></body></html>',
+              "application/msword",
+            ),
+            file(
+              "document-example",
+              "example.json",
+              '{"error":"invalid_token","error_description":"Example","description":"Documented response"}',
+              "application/json",
+            ),
+          ]),
+        ],
+        ["DOWNLOAD_INCOMPLETE", "READ_MARKED"],
+      );
+      assert(
+        events
+          .filter((e) => e.startsWith(failedId + ":"))
+          .every((e) => !e.includes(":POST:") && !e.includes(":PUT:")),
+      );
+      await run(
+        `${type} described token rejection stops all attachments and tasks`,
+        [
+          makeTask(`described-auth-${type}`, type, [
+            file(
+              "described-auth",
+              "reply.json",
+              '{"error":"invalid_token","error_description":"The access token expired"}',
+              "application/json",
+            ),
+            file("untouched-file", "untouched.txt", "Untouched document"),
+          ]),
+          makeTask("untouched-next", type, [
+            file("next", "next.txt", "Next document"),
+          ]),
+        ],
+        ["TASK_ERROR"],
+      );
+      assert(events.every((e) => !e.startsWith("untouched-next:")));
+      assert.equal(tasks[0]!.fetched.has("untouched-file"), false);
+      assert.equal(mutations, 0);
+    }
     for (const type of types) {
       await run(
         `${type} styled error keeps other attachments and continues`,
@@ -905,6 +1013,137 @@ async function main() {
       ],
       ["DOWNLOAD_INCOMPLETE", "DOWNLOAD_INCOMPLETE", "READ_MARKED"],
     );
+    for (const type of types) {
+      await run(
+        `${type} scalar errors and namespaced XHTML errors retain later files`,
+        [
+          makeTask("scalar-errors", type, [
+            file(
+              "scalar-errors-file",
+              "error.json",
+              '{"errors":"Bad Gateway"}',
+              "application/json",
+            ),
+            file("kept-scalar", "kept.csv", "item,amount\nA,1\n", "text/csv"),
+          ]),
+          makeTask("xhtml-error", type, [
+            file(
+              "xhtml-error-file",
+              "error.xhtml",
+              xhtml(
+                "503 Service Unavailable",
+                "<x:p>Proxy failure. Try again later.</x:p>",
+              ),
+              "application/xhtml+xml",
+            ),
+            file("kept-xhtml", "kept.txt", "Complete retained attachment"),
+          ]),
+          makeTask("xhtml-good", type, [
+            file(
+              "prefixed-xml-file",
+              "prefixed.xml",
+              xhtml("Ərizə", "<x:p>Sənəd mətni</x:p>"),
+              "text/html",
+            ),
+            file(
+              "xhtml-good-file",
+              "letter.xhtml",
+              xhtml(
+                "Ərizə",
+                '<x:p>Sənəd mətni</x:p><x:script>document.documentElement.dataset.xhtmlExecuted="true"</x:script><x:img src="https://fixture.invalid/must-not-load.png"/>',
+              ),
+              "application/xhtml+xml",
+            ),
+            file(
+              "good-scalar",
+              "example.json",
+              '{"errors":"invalid_token","description":"Documented example"}',
+              "application/json",
+            ),
+          ]),
+        ],
+        ["DOWNLOAD_INCOMPLETE", "DOWNLOAD_INCOMPLETE", "READ_MARKED"],
+      );
+      assert.equal(mutations, type === "AdminDocReview" ? 2 : 1);
+      assert.equal(
+        await portal.evaluate(
+          () => document.documentElement.dataset.xhtmlExecuted,
+        ),
+        undefined,
+      );
+      for (const [label, failed] of [
+        [
+          "scalar errors",
+          file(
+            "scalar-auth",
+            "reply.json",
+            '{"errors":"invalid_token"}',
+            "application/json",
+          ),
+        ],
+        [
+          "XHTML heading",
+          file(
+            "xhtml-auth",
+            "reply.xhtml",
+            xhtml("Sign in", "<x:p>Please authenticate.</x:p>"),
+            "application/xhtml+xml",
+          ),
+        ],
+        [
+          "XHTML form",
+          file(
+            "xhtml-form",
+            "reply.xhtml",
+            '<x:form xmlns:x="http://www.w3.org/1999/xhtml"><x:input type="password"/></x:form>',
+            "application/xhtml+xml",
+          ),
+        ],
+      ] as const) {
+        await run(
+          `${type} ${label} authentication halts all processing`,
+          [
+            makeTask("auth", type, [
+              failed,
+              file("untouched-file", "untouched.txt", "Unrequested attachment"),
+            ]),
+            makeTask("untouched", type, [
+              file("next-unrequested", "next.txt", "Unrequested document"),
+            ]),
+          ],
+          ["TASK_ERROR"],
+        );
+        assert.equal(mutations, 0);
+        assert(events.every((event) => !event.startsWith("untouched:")));
+        assert.equal(tasks[0]!.fetched.size, 1);
+      }
+    }
+    for (const responseAt of ["statusReply", "readReply"] as const) {
+      for (const reply of [
+        { contentType: "application/json", body: '{"errors":"invalid_token"}' },
+        {
+          contentType: "application/xhtml+xml",
+          body: xhtml("Sign in", "<x:p>Please authenticate.</x:p>"),
+        },
+      ]) {
+        const rejected = makeTask("auth-control", "ExamineDoc", [
+          file("control-file", "control.txt", "Complete document"),
+        ]);
+        rejected[responseAt] = reply;
+        await run(
+          `${responseAt} ${reply.contentType} authentication halts the queue`,
+          [
+            rejected,
+            makeTask("untouched", "ExamineDoc", [
+              file("next-control", "next.txt", "Unrequested document"),
+            ]),
+          ],
+          ["TASK_ERROR"],
+        );
+        assert.equal(mutations, responseAt === "readReply" ? 1 : 0);
+        assert(events.every((event) => !event.startsWith("untouched:")));
+      }
+    }
     const rename = await worker.evaluateHandle(() => {
       const listener = (
         _item: chrome.downloads.DownloadItem,

@@ -2667,6 +2667,8 @@ export default defineUnlistedScript(() => {
               "path",
               "requestId",
               "traceId",
+              "error_description",
+              "error_uri",
             ].includes(key),
           );
           // Inspect nested errors only in an error envelope. A report can
@@ -2674,6 +2676,7 @@ export default defineUnlistedScript(() => {
           if (errorEnvelope) {
             for (const message of [
               value.error,
+              value.errors,
               value.message,
               value.title,
               value.detail,
@@ -2689,6 +2692,18 @@ export default defineUnlistedScript(() => {
               if (error) rejection = error;
             }
           }
+          // A described error is still an error envelope. Do not let auxiliary
+          // fields disable authentication checks or turn it into a JSON file.
+          // Additional document fields deliberately keep examples as data.
+          const describedError =
+            errorEnvelope &&
+            typeof value.error === "string" &&
+            value.error.trim() !== "" &&
+            [value.error_description, value.error_uri].some(
+              (value) => typeof value === "string" && value.trim() !== "",
+            );
+          if (describedError && typeof value.error_description === "string")
+            plainResponseError(value.error_description);
           const bareError =
             errorEnvelope &&
             [value.error, value.message].some(
@@ -2702,6 +2717,7 @@ export default defineUnlistedScript(() => {
             (status && hasMessage) ||
             portalError ||
             bareError ||
+            describedError ||
             (value.success === false && (hasMessage || hasApiError(value)))
           ) {
             if (
@@ -2767,6 +2783,8 @@ export default defineUnlistedScript(() => {
         text: string,
         declaredHtml = false,
       ): string | null {
+        const xhtmlNamespace = "http://www.w3.org/1999/xhtml";
+        let xhtml: Element | undefined;
         const htmlElement =
           /^(?:html|head|body|title|meta|link|style|script|div|span|p|h[1-6]|table|thead|tbody|tr|td|th|section|article|main|header|footer|form|input|button|a|img|ul|ol|li|pre|br|hr|b|strong|em|iframe|frameset|center|font|small|big|i|u|s|label|select|textarea|fieldset|legend|dl|dt|dd|blockquote|address|nav|aside|figure|details|summary)$/i;
         // XML document fields must not be interpreted as HTML headings/forms.
@@ -2811,19 +2829,50 @@ export default defineUnlistedScript(() => {
             }
             if (!declaredHtml && !htmlElement.test(xmlRoot.localName))
               return null;
+            if (
+              xmlRoot.namespaceURI === xhtmlNamespace &&
+              htmlElement.test(xmlRoot.localName)
+            )
+              xhtml = xmlRoot;
           }
         }
         // Template contents are inert, including images, scripts and frames.
         // Never attach this tree to the live page or parse as an active document.
         const template = document.createElement("template");
-        template.innerHTML = text;
+        if (xhtml) template.content.append(xhtml);
+        else template.innerHTML = text;
+        // XHTML prefixes are arbitrary. Inspect the parsed namespace/localName
+        // instead of letting the HTML parser turn x:title into an unknown tag.
+        // Ordinary XML records retain their own semantics, including title/form.
         const content = template.content;
         const root = content.firstElementChild;
-        const headings = [...content.querySelectorAll("title,h1,h2")].map(
-          (node) => (node.textContent || "").replace(/\s+/g, " ").trim(),
+        const elements = (names: string) => {
+          const selected = new Set(names.split(","));
+          return [...content.querySelectorAll("*")].filter(
+            (node) =>
+              selected.has(node.localName.toLowerCase()) &&
+              (!xhtml || node.namespaceURI === xhtmlNamespace),
+          );
+        };
+        const headings = elements("title,h1,h2").map((node) =>
+          (node.textContent || "").replace(/\s+/g, " ").trim(),
         );
         if (
-          content.querySelector('form input[type="password" i]') ||
+          elements("input").some((input) => {
+            if (input.getAttribute("type")?.toLowerCase() !== "password")
+              return false;
+            for (
+              let parent = input.parentElement;
+              parent;
+              parent = parent.parentElement
+            )
+              if (
+                parent.localName.toLowerCase() === "form" &&
+                (!xhtml || parent.namespaceURI === xhtmlNamespace)
+              )
+                return true;
+            return false;
+          }) ||
           headings.some((heading) =>
             /^(?:(?:http(?: error)?\s*)?401\s*[-:]?\s*)?(?:login|log in|sign in|session expired|unauthorized|authentication required|giriş|daxil ol)(?:\s*[-|–].*)?$/i.test(
               heading,
@@ -2835,15 +2884,22 @@ export default defineUnlistedScript(() => {
           );
         // Presentation code and head text must not conceal a bare error body.
         // This only changes the inert inspection tree, never the saved bytes.
-        for (const node of content.querySelectorAll(
-          "script,style,template,title",
-        ))
+        for (const node of elements("script,style,template,title"))
           node.remove();
+        const joinedText = content.textContent || "";
+        // textContent concatenates <p>Bad</p><p>Gateway</p> and ignores <br>.
+        // Inspect block separators as whitespace as well as the joined form;
+        // inline formatting can split a word without introducing a space.
+        for (const node of elements(
+          "br,hr,p,div,section,article,main,header,footer,li,dt,dd,tr,td,th,pre,blockquote,h1,h2,h3,h4,h5,h6",
+        )) {
+          node.before(" ");
+          node.after(" ");
+        }
         const bodyError =
           declaredHtml || !root || htmlElement.test(root.localName)
-            ? plainResponseError(
-                (content.textContent || "").replace(/\s+/g, " "),
-              )
+            ? plainResponseError(joinedText) ||
+              plainResponseError(content.textContent || "")
             : null;
         if (bodyError) return bodyError;
         if (
@@ -2864,7 +2920,7 @@ export default defineUnlistedScript(() => {
       }
 
       function plainResponseError(text: string): string | null {
-        const value = text.trim();
+        const value = text.replace(/\s+/g, " ").trim();
         if (
           /^(?:(?:http(?: error)?\s*)?401(?:\s*[-:]\s*|\s+))?(?:unauthorized|session[_ -]?expired|authentication[_ -]?required|invalid[_ -]?token|expired[_ -]?token|token[_ -]?expired)[.!]?$/i.test(
             value,
@@ -3557,11 +3613,14 @@ export default defineUnlistedScript(() => {
           (byte, i) => firstBytes[i] === byte,
         );
         if (compoundOffice) binaryKind = "CFB";
+        // Namespace declarations can occur after a long root attribute. Use
+        // the fully decoded, size-bounded text, not the sniffing prefix. Word
+        // HTML also declares the word namespace: its void tags/entities must
+        // stay on the HTML path instead of being parsed as XML.
         const officeXml =
           !!text &&
-          /urn:schemas-microsoft-com:office:(?:spreadsheet|word)\b/i.test(
-            prefix,
-          );
+          !isHtml &&
+          /urn:schemas-microsoft-com:office:(?:spreadsheet|word)\b/i.test(text);
         if (
           legacyOffice &&
           !compoundOffice &&
@@ -3627,13 +3686,7 @@ export default defineUnlistedScript(() => {
         }
 
         if (documents.xml || officeXml) {
-          if (
-            expectsBinaryFormat ||
-            (isHtmlContentType(blob.type) &&
-              !/\bxmlns\s*=\s*["']http:\/\/www\.w3\.org\/1999\/xhtml["']/i.test(
-                prefix,
-              ))
-          )
+          if (expectsBinaryFormat)
             return {
               valid: false,
               type: "XML",
@@ -3657,6 +3710,15 @@ export default defineUnlistedScript(() => {
               type: "XML",
               error: "XML qoşmasının sintaksisi düzgün deyil.",
             };
+          if (
+            isHtmlContentType(blob.type) &&
+            xml.documentElement.namespaceURI !== "http://www.w3.org/1999/xhtml"
+          )
+            return {
+              valid: false,
+              type: "XML",
+              error: "XML qoşmasının format məlumatları uyğun deyil.",
+            };
           return {
             valid: true,
             type: "XML",
@@ -3671,11 +3733,11 @@ export default defineUnlistedScript(() => {
             (documents.xml &&
               (!isHtmlContentType(blob.type) ||
                 /\bxmlns\s*=\s*["']http:\/\/www\.w3\.org\/1999\/xhtml["']/i.test(
-                  prefix,
+                  text!,
                 ))) ||
             (documents.officeHtml &&
               /urn:schemas-microsoft-com:office:(?:office|word|excel)\b/i.test(
-                prefix,
+                text!,
               ));
           if (expectsBinaryFormat || !declaredHtml)
             return {

@@ -109,3 +109,13 @@ Plain error bodies and namespace-aware XML/SOAP faults are rejected before docum
 Native download completion is re-read through `downloads.search`: final basename suffix, byte count, file size and deletion state must agree. Reports store `actualFileName` (basename only). Failure, cancellation and timeout call `downloads.cancel`; cancellation by an owned Blob URL covers interruption before the start ticket is returned. Each ticket/URL remains bound to the originating tab and document. An onChanged event received during an in-flight search schedules a fresh search.
 
 The capture extractor independently compares HAR bytes with raw archive members and records SHA-256/HTTP lengths. The browser suite replays only those bytes and safe headers with synthetic session/status data, checks native disk files, forces filename suffix changes, and tests continuation for all four supported task types. See ATTACHMENT-REAUDIT-2.2.16.md for limits and results.
+
+## Attachment re-audit 2.2.20
+
+JSON error envelopes include `error_description` and `error_uri`. Explicit authentication errors latch the global session failure; other error envelopes fail only the affected attachment/task. Ordinary document fields and explanatory prose remain data. Text error matching collapses whitespace only for inspection; inert HTML inspection checks both joined text and block/line separators. Original bytes are never rewritten.
+
+Office/XHTML format declarations use the complete text within the existing 32 MiB budget. Word HTML carrying the Word namespace stays on the HTML path, so HTML void elements and entities are not subjected to XML syntax rules. ZIP, CRC, digest/signature, HTTP length, metadata revalidation, native completion and server confirmation checks are unchanged. The final-review regression suite and native browser additions cover the changes; see ATTACHMENT-REAUDIT-2.2.20.md.
+
+## Attachment re-audit 2.2.21
+
+The scalar `errors` field is inspected like the scalar `error` field inside recognized JSON error envelopes. An ordinary document with explanatory fields remains data. For valid XHTML, error/login inspection uses the parsed namespace and local element names; prefixes cannot hide titles, password forms, or block separators. The parsed root is adopted into an inert template fragment and is never connected to the live page. Foreign XML fields retain their own semantics. XML documents delivered as HTML must have an actual XHTML root namespace, including prefixed roots; a namespace string in a comment is insufficient. Original response bytes are preserved. See ATTACHMENT-REAUDIT-2.2.21.md for reproductions, real capture replay, native download checks and limits.

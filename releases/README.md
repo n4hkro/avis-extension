@@ -1,17 +1,21 @@
-# Hazır Chrome extension paketi — 2.2.19
+# Hazır Chrome extension paketi — 2.2.21
 
-- [Chrome MV3 2.2.19](avis-assistant-2.2.19-chrome-mv3.zip)
+- [Chrome MV3 2.2.21](avis-assistant-2.2.21-chrome-mv3.zip)
 - [SHA-256 cəmləri](SHA256SUMS.txt)
 
-**Bu versiyadan etibarən yalnız Chrome MV3 hazırlanır.** Firefox build/paketləməsi istifadəçinin göstərişi ilə dayandırılıb. npm əmri silinib, WXT başqa brauzer/manifest hədəfini build başlamadan rədd edir, paketləmə skripti yalnız Chrome çıxışını oxuyur. Aşağıdakı köhnə qeydlər və Firefox ZIP-ləri tarixi sübutdur.
+**2.2.19-dan etibarən yalnız Chrome MV3 hazırlanır.** Firefox build/paketləməsi istifadəçinin göstərişi ilə dayandırılıb. npm əmri silinib, WXT başqa brauzer/manifest hədəfini build başlamadan rədd edir, paketləmə skripti yalnız Chrome çıxışını oxuyur. Aşağıdakı köhnə qeydlər və Firefox ZIP-ləri tarixi sübutdur.
 
-**2.2.19** JSON string və iç-içə xəta massivlərini, mətnlə başlayan HTML xəta fraqmentlərini, xüsusi HTML elementlərində gizlənən xəta/sessiya mətnini əlavə yoxlayır. BOM-suz UTF-16 baytları yanlış charset başlığı altında da tanınır və dəyişmədən saxlanır. [Audit, sübutlar və məhdudiyyətlər](../ATTACHMENT-REAUDIT-2.2.19.md).
+**2.2.21** mətn tipli `errors` sahəsini və prefiksli XHTML giriş/xəta səhifələrini tanıyır; **2.2.20** əlavə təsvirli JSON xəta cavablarını, sətirlərə və HTML bloklarına bölünmüş xəta mətnlərini tanıyır; açıq sessiya itkisi bütün növbəni dayandırır. Həqiqi Word HTML və gec namespace-li Office/XHTML sənədləri düzgün yoxlanır. [Audit, sübutlar və məhdudiyyətlər](../ATTACHMENT-REAUDIT-2.2.21.md).
 
-Yekun yoxlama: **1 207 test**, TypeScript/Biome, Chrome production build, Chromium smoke, **119 regression**, dashboard və **93 qoşma axını** keçib. **166 təsdiqlənmiş + 1 sonluğu dəyişdirilmiş disk faylı**, o cümlədən 16 orijinal arxiv cavabı yoxlanıb. ZIP-in 12 üzvü build ilə eynidir; əvvəlki 42 paket dəyişməyib. Şəxsi sənədlər və giriş məlumatları paketə daxil edilməyib. Canlı AVIS istifadə olunmayıb. Əvvəlki köhnə capture korpusuna bağlı əlavə faylda 0 test var; yeni raw replay-lər aktivdir.
+Yekun yoxlama: **`npm run verify` keçib — 1 268 test**, TypeScript/Biome, Chrome build, Chromium smoke/audit/dashboard və attachment ssenariləri. **214 disk faylı**, o cümlədən 16 orijinal arxiv cavabı yoxlanıb. ZIP-in **12 üzvü build ilə eynidir**, əvvəlki **44 paket** dəyişməyib. Şəxsi sənədlər və giriş məlumatları paketə daxil edilməyib. Canlı AVIS istifadə olunmayıb. Yeni raw replay-lər aktiv olub.
 
-Yeniləmə: ZIP-i çıxarın, mövcud extension qovluğunu yeni fayllarla yeniləyib `chrome://extensions` → **Reload** edin. Başqa qovluq seçirsinizsə **Load unpacked** istifadə edin və köhnə nüsxəni söndürün. Kartda **2.2.19** göründüyünü yoxlayın, AVIS tabını yeniləyin.
+Paket: **191 453 bayt**; SHA-256: `be57859d651e606caeca4e787cc1bc9589488795441288407433052fd5aa6d2d`.
+
+Yeniləmə: ZIP-i çıxarın, mövcud extension qovluğunu yeni fayllarla yeniləyib `chrome://extensions` → **Reload** edin. Başqa qovluq seçirsinizsə **Load unpacked** istifadə edin və köhnə nüsxəni söndürün. Kartda **2.2.21** göründüyünü yoxlayın, AVIS tabını yeniləyin.
 
 ## Əvvəlki buraxılışlar — tarixi qeydlər
+
+2.2.19: 1 207 test, TypeScript/Biome, Chrome production build, Chromium smoke, 119 regression, dashboard və 93 qoşma axını keçmişdi. 166 təsdiqlənmiş + 1 sonluğu dəyişdirilmiş disk faylı, o cümlədən 16 orijinal arxiv cavabı yoxlanmışdı. [Həmin audit](../ATTACHMENT-REAUDIT-2.2.19.md).
 
 2.2.18: TypeScript/lint, 1 177 test, Chrome/Firefox build, Chromium smoke, 119 regression, dashboard və 77 qoşma axını keçmişdi. [Həmin audit](../ATTACHMENT-REAUDIT-2.2.18.md). Bu təlimatlar cari buraxılışa Firefox hədəfi əlavə etmir.
 

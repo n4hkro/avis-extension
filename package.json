@@ -1,6 +1,6 @@
 {
   "name": "avis-assistant",
-  "version": "2.2.19",
+  "version": "2.2.21",
   "private": true,
   "type": "module",
   "engines": {

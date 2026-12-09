@@ -12,6 +12,7 @@ declare global {
   interface Window {
     __AVIS_EXTENSION_CONFIG__?: EngineLaunchOptions;
     __AVIS_EXTENSION_DOCUMENT__?: string;
+    __AVIS_EXTENSION_RUN__?: string;
     __AVIS_EXTENSION_LAUNCH__?: (
       options?: EngineLaunchOptions,
     ) => Promise<EngineLaunchResult>;

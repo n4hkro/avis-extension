@@ -109,7 +109,11 @@ async function handleMessage(
         await startProcessing(request.targetTabId, request.settings);
         return { ok: true, data: { started: true } };
       case "portal/stop":
-        await requestSafeStop(request.targetTabId);
+        await requestSafeStop(
+          request.targetTabId,
+          request.documentKey,
+          request.runKey,
+        );
         downloads.cancelTab(request.targetTabId);
         return { ok: true, data: { requested: true } };
     }

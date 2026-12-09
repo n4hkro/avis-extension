@@ -1,17 +1,17 @@
-# Hazır Chrome extension paketi — 2.2.21
+# Hazır Chrome extension paketi — 2.2.22
 
-- [Chrome MV3 2.2.21](avis-assistant-2.2.21-chrome-mv3.zip)
+- [Chrome MV3 2.2.22](avis-assistant-2.2.22-chrome-mv3.zip)
 - [SHA-256 cəmləri](SHA256SUMS.txt)
 
 **2.2.19-dan etibarən yalnız Chrome MV3 hazırlanır.** Firefox build/paketləməsi istifadəçinin göstərişi ilə dayandırılıb. npm əmri silinib, WXT başqa brauzer/manifest hədəfini build başlamadan rədd edir, paketləmə skripti yalnız Chrome çıxışını oxuyur. Aşağıdakı köhnə qeydlər və Firefox ZIP-ləri tarixi sübutdur.
 
-**2.2.21** mətn tipli `errors` sahəsini və prefiksli XHTML giriş/xəta səhifələrini tanıyır; **2.2.20** əlavə təsvirli JSON xəta cavablarını, sətirlərə və HTML bloklarına bölünmüş xəta mətnlərini tanıyır; açıq sessiya itkisi bütün növbəni dayandırır. Həqiqi Word HTML və gec namespace-li Office/XHTML sənədləri düzgün yoxlanır. [Audit, sübutlar və məhdudiyyətlər](../ATTACHMENT-REAUDIT-2.2.21.md).
+**2.2.22** portal stop sorğularında sənəd/run identikliyini və runtime mesaj cavablarını sərtləşdirir; download bridge malformed cavabları endirmə kimi qəbul etmir. Əvvəlki attachment format və sessiya təhlükəsizliyi yoxlamaları qorunur. [Audit, sübutlar və məhdudiyyətlər](../ATTACHMENT-REAUDIT-2.2.22.md).
 
-Yekun yoxlama: **`npm run verify` keçib — 1 268 test**, TypeScript/Biome, Chrome build, Chromium smoke/audit/dashboard və attachment ssenariləri. **214 disk faylı**, o cümlədən 16 orijinal arxiv cavabı yoxlanıb. ZIP-in **12 üzvü build ilə eynidir**, əvvəlki **44 paket** dəyişməyib. Şəxsi sənədlər və giriş məlumatları paketə daxil edilməyib. Canlı AVIS istifadə olunmayıb. Yeni raw replay-lər aktiv olub.
+Yekun yoxlama: **`npm run verify` keçib — 1 253 test; 2 test ötürülüb**, TypeScript/Biome, Chrome build, Chromium smoke/audit/dashboard və attachment ssenariləri. **119 audit regression ssenarisi** və native attachment stop axını keçib. ZIP-in **12 üzvü build ilə eynidir**, əvvəlki **45 paket** dəyişməyib. Şəxsi sənədlər və giriş məlumatları paketə daxil edilməyib. Canlı AVIS istifadə olunmayıb.
 
-Paket: **191 453 bayt**; SHA-256: `be57859d651e606caeca4e787cc1bc9589488795441288407433052fd5aa6d2d`.
+Paket: **193 248 bayt**; SHA-256: `4d5ce08ff7c4c9a7ebdf2c5904dd0dd9a799eca1392428d3d1da099e72144f1a`.
 
-Yeniləmə: ZIP-i çıxarın, mövcud extension qovluğunu yeni fayllarla yeniləyib `chrome://extensions` → **Reload** edin. Başqa qovluq seçirsinizsə **Load unpacked** istifadə edin və köhnə nüsxəni söndürün. Kartda **2.2.21** göründüyünü yoxlayın, AVIS tabını yeniləyin.
+Yeniləmə: ZIP-i çıxarın, mövcud extension qovluğunu yeni fayllarla yeniləyib `chrome://extensions` → **Reload** edin. Başqa qovluq seçirsinizsə **Load unpacked** istifadə edin və köhnə nüsxəni söndürün. Kartda **2.2.22** göründüyünü yoxlayın, AVIS tabını yeniləyin.
 
 ## Əvvəlki buraxılışlar — tarixi qeydlər
 

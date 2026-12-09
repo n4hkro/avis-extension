@@ -5,6 +5,7 @@ import {
 } from "@/features/task-processing/settings";
 
 const TabIdSchema = z.number().int().positive();
+const IdentityKeySchema = z.string().uuid();
 const DownloadNameSchema = z
   .string()
   .min(1)
@@ -76,6 +77,8 @@ export const ExtensionRequestSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("portal/stop"),
       targetTabId: TabIdSchema,
+      documentKey: IdentityKeySchema,
+      runKey: IdentityKeySchema,
     })
     .strict(),
 ]);
@@ -85,6 +88,7 @@ export type ExtensionRequest = z.infer<typeof ExtensionRequestSchema>;
 export interface PortalStatus {
   documentKey?: string;
   documentId?: string;
+  runKey?: string;
   targetTabId: number;
   pageUrl: string | null;
   isAvisPage: boolean;
@@ -110,6 +114,11 @@ export type ExtensionReply<T> =
   | { ok: false; error: string };
 
 export const ExtensionReplySchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), data: z.unknown() }).strict(),
+  z.object({ ok: z.literal(false), error: z.string() }).strict(),
+]);
+
+export const DownloadReplySchema = z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true), data: z.unknown() }).strict(),
   z.object({ ok: z.literal(false), error: z.string() }).strict(),
 ]);

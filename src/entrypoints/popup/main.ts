@@ -161,14 +161,32 @@ async function startProcessing() {
 }
 
 async function stopProcessing() {
-  if (targetTabId === null) return;
+  if (
+    targetTabId === null ||
+    !status?.running ||
+    !status.documentKey ||
+    !status.runKey
+  ) {
+    notice = {
+      message:
+        "Cari emal üçün səhifə identikliyi təsdiqlənmədi; yeniləyib yenidən cəhd edin.",
+      type: "error",
+    };
+    renderStatus();
+    return;
+  }
   ++statusRequest;
   refreshing = false;
   notice = null;
   stopping = true;
   renderControls();
   try {
-    await sendRequest({ type: "portal/stop", targetTabId });
+    await sendRequest({
+      type: "portal/stop",
+      targetTabId,
+      documentKey: status.documentKey,
+      runKey: status.runKey,
+    });
     await refreshStatus(true);
   } catch (error) {
     notice = {

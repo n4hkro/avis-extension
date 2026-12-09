@@ -351,13 +351,31 @@ async function main() {
         for (let i = 0; i < 50 && !interruptedFileReached; i++)
           await new Promise((resolve) => setTimeout(resolve, 50));
         assert(interruptedFileReached);
-        if (interruption === "stop")
-          await panel.evaluate(
-            (targetTabId) =>
-              chrome.runtime.sendMessage({ type: "portal/stop", targetTabId }),
-            targetTabId,
-          );
-        else await portal.evaluate(() => localStorage.removeItem("aztax-jwt"));
+        if (interruption === "stop") {
+          const stopReply = await panel.evaluate(async (targetTabId) => {
+            const status = (await chrome.runtime.sendMessage({
+              type: "portal/status",
+              targetTabId,
+            })) as {
+              ok?: boolean;
+              data?: { documentKey?: string; runKey?: string };
+            };
+            if (
+              status.ok !== true ||
+              typeof status.data?.documentKey !== "string" ||
+              typeof status.data?.runKey !== "string"
+            )
+              throw new Error("Portal stop identikliyi təsdiqlənmədi.");
+            return chrome.runtime.sendMessage({
+              type: "portal/stop",
+              targetTabId,
+              documentKey: status.data.documentKey,
+              runKey: status.data.runKey,
+            });
+          }, targetTabId);
+          assert((stopReply as { ok?: boolean }).ok === true);
+        } else
+          await portal.evaluate(() => localStorage.removeItem("aztax-jwt"));
       }
       await portal.waitForFunction(
         () =>

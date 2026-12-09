@@ -21,6 +21,8 @@ function status(overrides: Partial<PortalStatus> = {}): PortalStatus {
     error: null,
     runError: null,
     stopRequested: false,
+    documentKey: "00000000-0000-4000-8000-000000000041",
+    runKey: "00000000-0000-4000-8000-000000000042",
     ...overrides,
   };
 }
@@ -173,6 +175,27 @@ describe("current audit: dashboard event and settings lifecycle (1, 6)", () => {
     expect(
       (host.querySelector(".button-stop") as HTMLButtonElement).disabled,
     ).toBe(false);
+  });
+  it("sends the current document and run identity when stopping", async () => {
+    backend.send.mockImplementation(async (request: { type: string }) =>
+      request.type === "settings/get"
+        ? DEFAULT_SETTINGS
+        : request.type === "portal/status"
+          ? status({ running: true })
+          : { requested: true },
+    );
+    const host = await mount();
+    await act(async () =>
+      (host.querySelector(".button-stop") as HTMLButtonElement).click(),
+    );
+    expect(backend.send.mock.calls).toContainEqual([
+      {
+        type: "portal/stop",
+        targetTabId: 41,
+        documentKey: "00000000-0000-4000-8000-000000000041",
+        runKey: "00000000-0000-4000-8000-000000000042",
+      },
+    ]);
   });
   it("does not expose editable defaults while settings are still pending", async () => {
     vi.useFakeTimers();

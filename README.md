@@ -1,6 +1,6 @@
-# AVIS/KARG Attachment Assistant 2.2.21
+# AVIS/KARG Attachment Assistant 2.2.22
 
-**2.2.21** JSON-un mətn tipli `errors` sahəsindəki açıq xəta/sessiya cavablarını və prefiksli XHTML giriş/xəta səhifələrini tanıyır. XHTML formatı həqiqi XML namespace-i ilə yoxlanır; prefiksli sənədlər dəstəklənir, şərhdəki namespace mətni sübut sayılmır. Əvvəlki 2.2.20 düzəlişləri və bütövlük yoxlamaları qorunur. [Yeni audit, yoxlamalar və məhdudiyyətlər](ATTACHMENT-REAUDIT-2.2.21.md).
+**2.2.22** portal stop sorğularında sənəd/run identikliyini və runtime mesaj cavablarını sərtləşdirir; download bridge malformed cavabları endirmə kimi qəbul etmir. Əvvəlki attachment format və sessiya təhlükəsizliyi yoxlamaları qorunur. [Yeni audit, yoxlamalar və məhdudiyyətlər](ATTACHMENT-REAUDIT-2.2.22.md).
 
 **2.2.19-dan etibarən yalnız Chrome MV3 build və paketi hazırlanır.** Firefox build/paketləməsi dayandırılıb; köhnə hesabat və ZIP-lər tarixi sübutdur. Birbaşa WXT vasitəsilə başqa brauzer/manifest hədəfi də bloklanır.
 

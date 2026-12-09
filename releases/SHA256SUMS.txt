@@ -43,3 +43,4 @@ a98b363aa7134574ca5cfe9d14d83818cd01555d8705eff1923b6ec338fdea42  avis-assistant
 b57f01cdede2954b00a1951d7a87f42a517b98a92f228bf48221651c59ec1807  avis-assistant-2.2.19-chrome-mv3.zip
 0f5a037b2b26433d4a156a002dfc7d1ba1114f301de5ce8f3fde9a81f687ec6f  avis-assistant-2.2.20-chrome-mv3.zip
 be57859d651e606caeca4e787cc1bc9589488795441288407433052fd5aa6d2d  avis-assistant-2.2.21-chrome-mv3.zip
+4d5ce08ff7c4c9a7ebdf2c5904dd0dd9a799eca1392428d3d1da099e72144f1a  avis-assistant-2.2.22-chrome-mv3.zip

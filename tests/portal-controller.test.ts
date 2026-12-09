@@ -22,6 +22,7 @@ interface Page {
   __AVIS_EXTENSION_CONFIG__?: EngineLaunchOptions;
   __AVIS_TASKTYPE_BADGES_V1__: { scan(): void };
   __AVIS_EXTENSION_DOCUMENT__?: string;
+  __AVIS_EXTENSION_RUN__?: string;
   __AVIS_EXTENSION_LAUNCH__?: (
     config?: EngineLaunchOptions,
   ) => Promise<{ started: boolean; error?: string }>;
@@ -42,6 +43,8 @@ function pageFor(tabId = 41): Page {
       url: "https://avis2.taxes.gov.az/member/tasks",
       __AVIS_EXTENSION_RUNNING__: false,
       __AVIS_EXTENSION_STOP__: false,
+      __AVIS_EXTENSION_DOCUMENT__: "00000000-0000-4000-8000-000000000041",
+      __AVIS_EXTENSION_RUN__: "00000000-0000-4000-8000-000000000042",
       __AVIS_TASKTYPE_BADGES_V1__: { scan: vi.fn() },
     };
     pages.set(tabId, page);
@@ -214,12 +217,28 @@ describe("current audit: SPA run control (5)", () => {
       running: true,
       error: null,
     });
-    await requestSafeStop(41);
+    await requestSafeStop(
+      41,
+      page.__AVIS_EXTENSION_DOCUMENT__!,
+      page.__AVIS_EXTENSION_RUN__!,
+    );
     await expect(getPortalStatus(41)).resolves.toMatchObject({
       running: true,
       stopRequested: true,
     });
     expect(page.__AVIS_EXTENSION_STOP__).toBe(true);
+  });
+  it("rejects a stale run identity without touching the page", async () => {
+    const page = pageFor();
+    page.__AVIS_EXTENSION_RUNNING__ = true;
+    await expect(
+      requestSafeStop(
+        41,
+        page.__AVIS_EXTENSION_DOCUMENT__!,
+        "00000000-0000-4000-8000-000000000099",
+      ),
+    ).rejects.toThrow("emal kimliyi dəyişib");
+    expect(page.__AVIS_EXTENSION_STOP__).toBe(false);
   });
   it("still refuses to start a new run outside the tasks page", async () => {
     pageFor().url = "https://avis2.taxes.gov.az/member/home";

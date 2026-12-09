@@ -55,6 +55,8 @@ export async function runPopup(
   });
   const globals = dom.window as unknown as Record<string, unknown>;
   const page: Record<string, unknown> = {
+    __AVIS_EXTENSION_DOCUMENT__: "00000000-0000-4000-8000-000000000041",
+    __AVIS_EXTENSION_RUN__: "00000000-0000-4000-8000-000000000042",
     __AVIS_EXTENSION_RUNNING__: fixture.running ?? false,
     __AVIS_EXTENSION_STATE__: fixture.state ?? null,
     __AVIS_EXTENSION_STOP__: false,
@@ -91,6 +93,8 @@ export async function runPopup(
       hasSession,
       running: page.__AVIS_EXTENSION_RUNNING__ === true,
       stopRequested: page.__AVIS_EXTENSION_STOP__ === true,
+      documentKey: page.__AVIS_EXTENSION_DOCUMENT__ as string,
+      runKey: page.__AVIS_EXTENSION_RUN__ as string,
       summary: state?.summary ?? null,
       runError: state?.error ?? null,
       error:

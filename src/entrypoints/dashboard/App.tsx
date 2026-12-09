@@ -170,12 +170,27 @@ export function App() {
   }
 
   async function stopProcessing() {
-    if (targetTabId === null) return;
+    if (
+      targetTabId === null ||
+      !status?.running ||
+      !status.documentKey ||
+      !status.runKey
+    ) {
+      setNotice(
+        "Cari emal üçün səhifə identikliyi təsdiqlənmədi; yeniləyib yenidən cəhd edin.",
+      );
+      return;
+    }
     ++statusRequest.current;
     setStopping(true);
     setNotice(null);
     try {
-      await sendRequest({ type: "portal/stop", targetTabId });
+      await sendRequest({
+        type: "portal/stop",
+        targetTabId,
+        documentKey: status.documentKey,
+        runKey: status.runKey,
+      });
       setNotice(
         "Dayandırma istəyi göndərildi; cari sorğu bitəndən sonra yeni əməliyyat başlamayacaq.",
       );

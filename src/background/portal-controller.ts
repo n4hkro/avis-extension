@@ -11,6 +11,7 @@ const startingTabs = new Set<number>();
 
 interface PageProbe {
   documentKey: string;
+  runKey?: string;
   pageUrl: string;
   hasSession: boolean;
   running: boolean;
@@ -88,6 +89,7 @@ export async function getPortalStatus(
         window.__AVIS_TASKTYPE_BADGES_V1__?.scan?.();
         return {
           documentKey: window.__AVIS_EXTENSION_DOCUMENT__,
+          runKey: window.__AVIS_EXTENSION_RUN__,
           pageUrl: location.href,
           hasSession: /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/.test(
             localStorage.getItem("aztax-jwt") ?? "",
@@ -126,6 +128,7 @@ export async function getPortalStatus(
     return emptyStatus(targetTabId, probe.pageUrl, {
       documentKey: probe.documentKey,
       documentId: results[0]?.documentId,
+      runKey: probe.runKey,
       isAvisPage: true,
       isTasksPage,
       hasSession: probe.hasSession,
@@ -232,13 +235,38 @@ async function launchProcessing(
     throw new Error(launch?.error ?? "Mühərrikin başladılması təsdiqlənmədi.");
 }
 
-export async function requestSafeStop(targetTabId: number): Promise<void> {
+export async function requestSafeStop(
+  targetTabId: number,
+  expectedDocumentKey: string,
+  expectedRunKey: string,
+): Promise<void> {
+  const status = await getPortalStatus(targetTabId);
+  if (
+    !status.isAvisPage ||
+    !status.running ||
+    status.documentKey !== expectedDocumentKey ||
+    status.runKey !== expectedRunKey
+  )
+    throw new Error(
+      "AVIS tabı və emal kimliyi dəyişib; dayandırma göndərilmədi.",
+    );
+  const target = status.documentId
+    ? { tabId: targetTabId, documentIds: [status.documentId] }
+    : { tabId: targetTabId };
   await browser.scripting.executeScript({
-    target: { tabId: targetTabId },
+    target,
     world: "MAIN",
-    func: () => {
+    func: (documentKey: string, runKey: string) => {
+      if (
+        window.__AVIS_EXTENSION_DOCUMENT__ !== documentKey ||
+        window.__AVIS_EXTENSION_RUN__ !== runKey ||
+        window.__AVIS_EXTENSION_RUNNING__ !== true
+      )
+        return false;
       window.__AVIS_EXTENSION_STOP__ = true;
+      return true;
     },
+    args: [expectedDocumentKey, expectedRunKey],
   });
 }
 

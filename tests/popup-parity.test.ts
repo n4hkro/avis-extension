@@ -80,6 +80,8 @@ describe("popup processing controls", () => {
     expect(result.final.calls).toContainEqual({
       type: "portal/stop",
       targetTabId: 41,
+      documentKey: "00000000-0000-4000-8000-000000000041",
+      runKey: "00000000-0000-4000-8000-000000000042",
     });
     expect(result.final.page.stop).toBe(true);
   });
@@ -165,6 +167,8 @@ describe("popup processing controls", () => {
     expect(result.final.calls).toContainEqual({
       type: "portal/stop",
       targetTabId: 41,
+      documentKey: "00000000-0000-4000-8000-000000000041",
+      runKey: "00000000-0000-4000-8000-000000000042",
     });
     expect(result.final.page.stop).toBe(true);
     expect(result.final.buttons).toContainEqual({ id: "stop", disabled: true });

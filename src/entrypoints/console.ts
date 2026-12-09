@@ -11,6 +11,7 @@ export default defineUnlistedScript(() => {
       });
     }
     window.__AVIS_EXTENSION_CONFIG__ = options;
+    window.__AVIS_EXTENSION_RUN__ = crypto.randomUUID();
     let acknowledge!: (result: Engine.EngineLaunchResult) => void;
     const launched = new Promise<Engine.EngineLaunchResult>((resolve) => {
       acknowledge = resolve;
@@ -4013,18 +4014,36 @@ export default defineUnlistedScript(() => {
                 envelope.id !== id
               )
                 return;
-              const result = envelope.reply as
-                | {
-                    ok?: boolean;
-                    data?: Record<string, unknown>;
-                    error?: string;
-                  }
-                | undefined;
-              if (result?.ok) resolve(result.data ?? {});
-              else
-                reject(
-                  new Error(result?.error ?? "Brauzer endirməni təsdiqləmədi."),
-                );
+              const reply = envelope.reply;
+              const parsed =
+                reply && typeof reply === "object" && !Array.isArray(reply)
+                  ? (reply as Record<string, unknown>)
+                  : null;
+              const replyKeys = parsed ? Object.keys(parsed) : [];
+              if (
+                !parsed ||
+                (parsed.ok !== true && parsed.ok !== false) ||
+                (parsed.ok === true &&
+                  (replyKeys.length !== 2 || !replyKeys.includes("data"))) ||
+                (parsed.ok === false &&
+                  (replyKeys.length !== 2 ||
+                    !replyKeys.includes("error") ||
+                    typeof parsed.error !== "string"))
+              ) {
+                reject(new Error("Brauzer endirmə cavabını tanımadı."));
+                return;
+              }
+              if (parsed.ok === true) {
+                if (
+                  !parsed.data ||
+                  typeof parsed.data !== "object" ||
+                  Array.isArray(parsed.data)
+                ) {
+                  reject(new Error("Brauzer endirmə məlumatını tanımadı."));
+                  return;
+                }
+                resolve(parsed.data as Record<string, unknown>);
+              } else reject(new Error(parsed.error as string));
             };
             window.addEventListener("message", listener);
             window.postMessage(
@@ -6098,12 +6117,14 @@ export default defineUnlistedScript(() => {
       };
       window.__AVIS_EXTENSION_RUNNING__ = false;
       window.__AVIS_EXTENSION_STOP__ = false;
+      window.__AVIS_EXTENSION_RUN__ = undefined;
     })()
       .catch((error) => {
         const message = String((error as Error)?.message || error);
         acknowledge({ started: false, error: message });
         window.__AVIS_EXTENSION_RUNNING__ = false;
         window.__AVIS_EXTENSION_STOP__ = false;
+        window.__AVIS_EXTENSION_RUN__ = undefined;
         window.__AVIS_EXTENSION_STATE__ = {
           running: false,
           failedAt: new Date().toISOString(),

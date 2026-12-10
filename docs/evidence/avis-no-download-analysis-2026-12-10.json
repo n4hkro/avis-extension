@@ -1,0 +1,1289 @@
+{
+  "archive": "avis.zip",
+  "archiveSha256": "728588abf54154e46b3d9fa180a7e2bb46d4171fed70c4fcc962160d7e0f3284",
+  "archiveBytes": 646191101,
+  "crcVerifiedAllMembers": true,
+  "members": 3917,
+  "totalUncompressedBytes": 645044173,
+  "rootCounts": {
+    "inventory.json": 1,
+    "network.har": 1,
+    "archive.warc": 1,
+    "coverage.json": 1,
+    "artifacts.jsonl": 1,
+    "streams.jsonl": 1,
+    "README.txt": 1,
+    "site": 380,
+    "sources": 3024,
+    "runtime": 7,
+    "storage": 5,
+    "generated": 18,
+    "assets": 469,
+    "pages": 4,
+    "images": 3
+  },
+  "sourceFilesScanned": 2910,
+  "sourceMatches": [
+    {
+      "member": "sources/b5339bd069fd298a232b47fb6821dff7bca5ef2d11b601e19906837e55cc2457/21__karg.ts",
+      "sha256": "073636aef7127d0163bc1af11de9508dfbd61fba35d4c856be5c3748003327ac",
+      "lines": [
+        556,
+        2992
+      ]
+    },
+    {
+      "member": "sources/b5339bd069fd298a232b47fb6821dff7bca5ef2d11b601e19906837e55cc2457/38__internal.ts",
+      "sha256": "83953698f69dc7ccc8af0e250288ee65600a2f2a526a977b5518ffca6cca446c",
+      "lines": [
+        118,
+        1010,
+        3503
+      ]
+    },
+    {
+      "member": "sources/b5339bd069fd298a232b47fb6821dff7bca5ef2d11b601e19906837e55cc2457/44__order.ts",
+      "sha256": "fbff4d65b2daef4f5082c58cf99c84f97b85763863a61657e9ba402e68cf476f",
+      "lines": [
+        398,
+        399,
+        400,
+        403,
+        3661,
+        3662,
+        7135,
+        7561
+      ]
+    },
+    {
+      "member": "sources/b5339bd069fd298a232b47fb6821dff7bca5ef2d11b601e19906837e55cc2457/46__outgoing.ts",
+      "sha256": "f6e7adda58ad53f05bc54841aee0e25091c325dd3c76db23ce7517a080444dab",
+      "lines": [
+        481,
+        2392
+      ]
+    },
+    {
+      "member": "sources/b5339bd069fd298a232b47fb6821dff7bca5ef2d11b601e19906837e55cc2457/338__Upload.tsx",
+      "sha256": "2e17a520d1eacda8a1222948d05b0fa7b6580defe5d1efb045ab658028d47fcd",
+      "lines": [
+        167,
+        170
+      ]
+    },
+    {
+      "member": "sources/b5339bd069fd298a232b47fb6821dff7bca5ef2d11b601e19906837e55cc2457/404__useFileController.ts",
+      "sha256": "084ace45ff60d187e9dd698fdae79d9ba3f7b778a6a5e8d1a1899e8e463593c4",
+      "lines": [
+        3,
+        4,
+        5,
+        8,
+        9,
+        13,
+        14,
+        15,
+        16,
+        17,
+        20,
+        23,
+        24,
+        25,
+        26,
+        30
+      ]
+    },
+    {
+      "member": "sources/b5339bd069fd298a232b47fb6821dff7bca5ef2d11b601e19906837e55cc2457/429__index.ts",
+      "sha256": "dc87e2d275ac8179bf859e23b0807f936cb2becc25cf8a4b6893c83f268c7f23",
+      "lines": [
+        44,
+        137,
+        139,
+        142,
+        144,
+        147,
+        149
+      ]
+    },
+    {
+      "member": "sources/20153f020430107b8b8d5b79ba0412e6559081c2ecc9554a9964ef96cc341cef/119__useCheckIfDownloaded.ts",
+      "sha256": "590d8304208f525664d25f82ac3d1c219fc3329613758efa3450746087a7901f",
+      "lines": [
+        8,
+        13,
+        14,
+        15,
+        16,
+        20,
+        23,
+        56,
+        72,
+        75,
+        77,
+        81,
+        83,
+        86,
+        94,
+        97,
+        98,
+        100,
+        101,
+        104,
+        106,
+        110,
+        111,
+        112
+      ]
+    },
+    {
+      "member": "sources/1da1d53cc9423b12ed97eb62c1211a8c6e7c61c37472c14b14c6bb2d0807ed67/87__index.tsx",
+      "sha256": "d1357deeb18b38f0511af59bcbdf6c1ad54294c4154659c80bccec3cd728c877",
+      "lines": [
+        21,
+        38
+      ]
+    },
+    {
+      "member": "sources/1da1d53cc9423b12ed97eb62c1211a8c6e7c61c37472c14b14c6bb2d0807ed67/88__index.tsx",
+      "sha256": "a92109ef6a3dde1645b13d9d84d112db08507e23fde21a267a371e578548dde0",
+      "lines": [
+        16,
+        26
+      ]
+    },
+    {
+      "member": "sources/1da1d53cc9423b12ed97eb62c1211a8c6e7c61c37472c14b14c6bb2d0807ed67/89__useAdminDocExamine.tsx",
+      "sha256": "f94ce0826d7bcb30ecdd3b0a13e2019b2e22ca8c12a30261e74fd0032be08164",
+      "lines": [
+        11,
+        34,
+        89,
+        142,
+        174,
+        176,
+        178,
+        183,
+        186,
+        192,
+        202,
+        203,
+        210
+      ]
+    },
+    {
+      "member": "sources/0cd2176285a7d81377b0470ca4c219224a17aa21e0f7c8c58743cf244706b327/12__Read.tsx",
+      "sha256": "f919e091824077622af7c1986e668f2a71132afd81150a884ce51718fa527c01",
+      "lines": [
+        17,
+        23,
+        37,
+        58
+      ]
+    },
+    {
+      "member": "sources/0cd2176285a7d81377b0470ca4c219224a17aa21e0f7c8c58743cf244706b327/13__SendToRead.tsx",
+      "sha256": "4a7514227530484b0b8173adcd2b52533d4e232d5a65f4a11a25e0fc065e6c27",
+      "lines": [
+        31,
+        70
+      ]
+    },
+    {
+      "member": "sources/0cd2176285a7d81377b0470ca4c219224a17aa21e0f7c8c58743cf244706b327/15__useOutDocExamine.tsx",
+      "sha256": "ea5a4fa062f22786bc56e320475d966eb6371fd2247ae3fe97e314ab3c6f5d9a",
+      "lines": [
+        76,
+        151,
+        152,
+        153,
+        154,
+        157,
+        161,
+        167,
+        203,
+        206,
+        219,
+        220,
+        232,
+        238,
+        252
+      ]
+    },
+    {
+      "member": "sources/0cd2176285a7d81377b0470ca4c219224a17aa21e0f7c8c58743cf244706b327/38__index.tsx",
+      "sha256": "af03f295030a722d11d8c2131eb31f34edfd81e0f78bf83d9246733f2cd0f09e",
+      "lines": [
+        120,
+        126,
+        138,
+        141,
+        147,
+        149
+      ]
+    },
+    {
+      "member": "sources/7c415db7dd97a8c32caa3d65e8f55297a05664c306a4f395b1c26805c21d4af7/55__index.tsx",
+      "sha256": "7894f4477512e9502925727570de98845c08dd84de974b97b98c421a7c271b75",
+      "lines": [
+        25,
+        47
+      ]
+    },
+    {
+      "member": "sources/7c415db7dd97a8c32caa3d65e8f55297a05664c306a4f395b1c26805c21d4af7/59__useWarningModal.tsx",
+      "sha256": "2ecf98f9ac3855da845db216298ce854ed8bd0406bba953f4ee357e3fa0d2386",
+      "lines": [
+        6,
+        24,
+        25,
+        26,
+        27,
+        28,
+        36,
+        41,
+        45,
+        48,
+        52,
+        61,
+        62
+      ]
+    },
+    {
+      "member": "sources/d1ac34217eac02938ceb0d3fc9d69c81cf3e220611602a0c77786bf68ed1c96f/9__index.tsx",
+      "sha256": "4663f3cecf96ddbfa6ab3f21a6e93a39b8567721d925f164415e67ea6d6139cd",
+      "lines": [
+        10,
+        356,
+        360
+      ]
+    },
+    {
+      "member": "sources/d1ac34217eac02938ceb0d3fc9d69c81cf3e220611602a0c77786bf68ed1c96f/11__useExamineDoc.ts",
+      "sha256": "93e7f6f682463ba3ccf57762993195814420bf198e91197944a9d17d95f1fa9d",
+      "lines": [
+        26,
+        111,
+        112,
+        113,
+        114,
+        115,
+        121,
+        126,
+        130,
+        193,
+        194,
+        198,
+        201
+      ]
+    },
+    {
+      "member": "sources/d1ac34217eac02938ceb0d3fc9d69c81cf3e220611602a0c77786bf68ed1c96f/12__index.tsx",
+      "sha256": "b82cc0058d23641acd64b4c8e9291073af17a9d6a5254ddd19ed13cb20349954",
+      "lines": [
+        15,
+        39
+      ]
+    },
+    {
+      "member": "sources/9a9175c8f5345b352d08009176dfc8f535eb4ec1217f7641295fb7df3782e73c/23__index.tsx",
+      "sha256": "b7348ac37826b95b52427079c2ccb0322883a69ca6f8b84c9a122e43fd3c6b3a",
+      "lines": [
+        16,
+        31
+      ]
+    },
+    {
+      "member": "sources/9a9175c8f5345b352d08009176dfc8f535eb4ec1217f7641295fb7df3782e73c/24__index.tsx",
+      "sha256": "13fb2e5cf081fcbbe8779c47dfb55b5534e30e3482faa8c12fc1434aaf80df8b",
+      "lines": [
+        21,
+        34
+      ]
+    },
+    {
+      "member": "sources/9a9175c8f5345b352d08009176dfc8f535eb4ec1217f7641295fb7df3782e73c/26__useIntDocExamine.tsx",
+      "sha256": "bf453c125bc8aaaba12033bbd38e1bec81a530424e1a1c4718772360a9b45bee",
+      "lines": [
+        13,
+        37,
+        102,
+        132,
+        161,
+        162,
+        164,
+        170,
+        173,
+        180,
+        193,
+        194,
+        208
+      ]
+    },
+    {
+      "member": "sources/fd353ee6ae9141fc3aa5050bff556cd51d0479fa5eeca6b3c74f63bee3ccd586/49__models.ts",
+      "sha256": "fa0d96487126b457d03913dea4e80e4a630e239fc7bcc19f2194cb1fc64c865f",
+      "lines": [
+        223
+      ]
+    }
+  ],
+  "harEntries": 651,
+  "fileMethods": {
+    "GET": 14,
+    "HEAD": 5
+  },
+  "readMutations": [
+    {
+      "entry": 18,
+      "captureRef": "H00019",
+      "task": "T01",
+      "module": "outgoing",
+      "operation": "read",
+      "method": "POST",
+      "resource": "/api/outgoing/public/v1/tasks/acquaintance/{task}/markAsRead",
+      "httpStatus": 200,
+      "responseContentSize": 0,
+      "flags": {},
+      "emptyCommentDto": true
+    },
+    {
+      "entry": 30,
+      "captureRef": "H00031",
+      "task": "T02",
+      "module": "order",
+      "operation": "read",
+      "method": "PUT",
+      "resource": "/api/order/public/v1/tasks/review/complete/{task}",
+      "httpStatus": 200,
+      "responseContentSize": 0,
+      "flags": {},
+      "emptyCommentDto": true
+    },
+    {
+      "entry": 56,
+      "captureRef": "H00057",
+      "task": "T03",
+      "module": "karg",
+      "operation": "read",
+      "method": "POST",
+      "resource": "/api/karg/public/v1/incoming/tasks/exec/{task}/markAsRead",
+      "httpStatus": 200,
+      "responseContentSize": 0,
+      "flags": {},
+      "emptyCommentDto": true
+    },
+    {
+      "entry": 452,
+      "captureRef": "H00453",
+      "task": "T10",
+      "module": "outgoing",
+      "operation": "read",
+      "method": "POST",
+      "resource": "/api/outgoing/public/v1/tasks/acquaintance/{task}/markAsRead",
+      "httpStatus": 200,
+      "responseContentSize": 0,
+      "flags": {},
+      "emptyCommentDto": true
+    }
+  ],
+  "downloadAcknowledgements": [],
+  "headRequests": [
+    {
+      "entry": 14,
+      "captureRef": "H00015",
+      "operation": "file",
+      "task": null,
+      "file": "F01",
+      "method": "HEAD",
+      "httpStatus": 200,
+      "hasTaskHeader": false,
+      "bodySize": 126440,
+      "contentSize": 0
+    },
+    {
+      "entry": 15,
+      "captureRef": "H00016",
+      "operation": "file",
+      "task": null,
+      "file": "F02",
+      "method": "HEAD",
+      "httpStatus": 200,
+      "hasTaskHeader": false,
+      "bodySize": 68947,
+      "contentSize": 0
+    },
+    {
+      "entry": 295,
+      "captureRef": "H00296",
+      "operation": "file",
+      "task": null,
+      "file": "F12",
+      "method": "HEAD",
+      "httpStatus": 200,
+      "hasTaskHeader": false,
+      "bodySize": 205956,
+      "contentSize": 0
+    },
+    {
+      "entry": 307,
+      "captureRef": "H00308",
+      "operation": "file",
+      "task": null,
+      "file": "F12",
+      "method": "HEAD",
+      "httpStatus": 200,
+      "hasTaskHeader": false,
+      "bodySize": 205956,
+      "contentSize": 0
+    },
+    {
+      "entry": 449,
+      "captureRef": "H00450",
+      "operation": "file",
+      "task": null,
+      "file": "F12",
+      "method": "HEAD",
+      "httpStatus": 200,
+      "hasTaskHeader": false,
+      "bodySize": 205956,
+      "contentSize": 0
+    }
+  ],
+  "relevantEvents": [
+    {
+      "entry": 5,
+      "captureRef": "H00006",
+      "operation": "file",
+      "task": "T01",
+      "file": "F01",
+      "method": "GET",
+      "httpStatus": 200,
+      "hasTaskHeader": true,
+      "bodySize": 126440,
+      "contentSize": 126440
+    },
+    {
+      "entry": 8,
+      "captureRef": "H00009",
+      "operation": "file",
+      "task": "T01",
+      "file": "F02",
+      "method": "GET",
+      "httpStatus": 200,
+      "hasTaskHeader": true,
+      "bodySize": 68947,
+      "contentSize": 68947
+    },
+    {
+      "entry": 10,
+      "captureRef": "H00011",
+      "task": "T01",
+      "module": "outgoing",
+      "operation": "action",
+      "method": "GET",
+      "resource": "/api/outgoing/public/v1/outDocExamine/{task}/actions",
+      "httpStatus": 200,
+      "responseContentSize": 38,
+      "flags": {
+        "examine": true
+      }
+    },
+    {
+      "entry": 13,
+      "captureRef": "H00014",
+      "task": "T01",
+      "module": "outgoing",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/outgoing/public/v1/tasks/acquaintance/{task}",
+      "httpStatus": 200,
+      "responseContentSize": 3348,
+      "flags": {
+        "isDownloaded": true,
+        "isRead": false
+      }
+    },
+    {
+      "entry": 14,
+      "captureRef": "H00015",
+      "operation": "file",
+      "task": null,
+      "file": "F01",
+      "method": "HEAD",
+      "httpStatus": 200,
+      "hasTaskHeader": false,
+      "bodySize": 126440,
+      "contentSize": 0
+    },
+    {
+      "entry": 15,
+      "captureRef": "H00016",
+      "operation": "file",
+      "task": null,
+      "file": "F02",
+      "method": "HEAD",
+      "httpStatus": 200,
+      "hasTaskHeader": false,
+      "bodySize": 68947,
+      "contentSize": 0
+    },
+    {
+      "entry": 16,
+      "captureRef": "H00017",
+      "task": "T01",
+      "module": "outgoing",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/outgoing/public/v1/tasks/acquaintance/{task}",
+      "httpStatus": 200,
+      "responseContentSize": 3348,
+      "flags": {
+        "isDownloaded": true,
+        "isRead": false
+      }
+    },
+    {
+      "entry": 18,
+      "captureRef": "H00019",
+      "task": "T01",
+      "module": "outgoing",
+      "operation": "read",
+      "method": "POST",
+      "resource": "/api/outgoing/public/v1/tasks/acquaintance/{task}/markAsRead",
+      "httpStatus": 200,
+      "responseContentSize": 0,
+      "flags": {},
+      "emptyCommentDto": true
+    },
+    {
+      "entry": 24,
+      "captureRef": "H00025",
+      "operation": "file",
+      "task": "T02",
+      "file": "F03",
+      "method": "GET",
+      "httpStatus": 200,
+      "hasTaskHeader": true,
+      "bodySize": 68926,
+      "contentSize": 68926
+    },
+    {
+      "entry": 27,
+      "captureRef": "H00028",
+      "task": "T02",
+      "module": "order",
+      "operation": "action",
+      "method": "GET",
+      "resource": "/api/order/public/v1/tasks/adminDocReview/{task}/actions",
+      "httpStatus": 200,
+      "responseContentSize": 45,
+      "flags": {
+        "reviewComplete": true
+      }
+    },
+    {
+      "entry": 30,
+      "captureRef": "H00031",
+      "task": "T02",
+      "module": "order",
+      "operation": "read",
+      "method": "PUT",
+      "resource": "/api/order/public/v1/tasks/review/complete/{task}",
+      "httpStatus": 200,
+      "responseContentSize": 0,
+      "flags": {},
+      "emptyCommentDto": true
+    },
+    {
+      "entry": 36,
+      "captureRef": "H00037",
+      "operation": "file",
+      "task": "T03",
+      "file": "F04",
+      "method": "GET",
+      "httpStatus": 200,
+      "hasTaskHeader": true,
+      "bodySize": 547805,
+      "contentSize": 547805
+    },
+    {
+      "entry": 38,
+      "captureRef": "H00039",
+      "operation": "file",
+      "task": "T03",
+      "file": "F05",
+      "method": "GET",
+      "httpStatus": 200,
+      "hasTaskHeader": true,
+      "bodySize": 6633039,
+      "contentSize": 6633039
+    },
+    {
+      "entry": 40,
+      "captureRef": "H00041",
+      "task": "T03",
+      "module": "karg",
+      "operation": "action",
+      "method": "GET",
+      "resource": "/api/karg/public/v1/examineDoc/{task}/actions",
+      "httpStatus": 200,
+      "responseContentSize": 38,
+      "flags": {
+        "examine": true
+      }
+    },
+    {
+      "entry": 55,
+      "captureRef": "H00056",
+      "task": "T03",
+      "module": "karg",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/karg/public/v1/incoming/tasks/exec/{task}/readTaskInfo",
+      "httpStatus": 200,
+      "responseContentSize": 852,
+      "flags": {
+        "downloaded": true,
+        "isRead": false
+      }
+    },
+    {
+      "entry": 56,
+      "captureRef": "H00057",
+      "task": "T03",
+      "module": "karg",
+      "operation": "read",
+      "method": "POST",
+      "resource": "/api/karg/public/v1/incoming/tasks/exec/{task}/markAsRead",
+      "httpStatus": 200,
+      "responseContentSize": 0,
+      "flags": {},
+      "emptyCommentDto": true
+    },
+    {
+      "entry": 61,
+      "captureRef": "H00062",
+      "operation": "file",
+      "task": "T04",
+      "file": "F06",
+      "method": "GET",
+      "httpStatus": 200,
+      "hasTaskHeader": true,
+      "bodySize": 153555,
+      "contentSize": 153555
+    },
+    {
+      "entry": 63,
+      "captureRef": "H00064",
+      "operation": "file",
+      "task": "T04",
+      "file": "F07",
+      "method": "GET",
+      "httpStatus": 200,
+      "hasTaskHeader": true,
+      "bodySize": 303818,
+      "contentSize": 303818
+    },
+    {
+      "entry": 66,
+      "captureRef": "H00067",
+      "operation": "file",
+      "task": "T05",
+      "file": "F08",
+      "method": "GET",
+      "httpStatus": 200,
+      "hasTaskHeader": true,
+      "bodySize": 287962,
+      "contentSize": 287962
+    },
+    {
+      "entry": 68,
+      "captureRef": "H00069",
+      "task": "T05",
+      "module": "karg",
+      "operation": "action",
+      "method": "GET",
+      "resource": "/api/karg/public/v1/examineDoc/{task}/actions",
+      "httpStatus": 200,
+      "responseContentSize": 38,
+      "flags": {
+        "examine": true
+      }
+    },
+    {
+      "entry": 131,
+      "captureRef": "H00132",
+      "task": "T05",
+      "module": "karg",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/karg/public/v1/incoming/tasks/exec/{task}/readTaskInfo",
+      "httpStatus": 200,
+      "responseContentSize": 1370,
+      "flags": {
+        "downloaded": true,
+        "isRead": false
+      }
+    },
+    {
+      "entry": 135,
+      "captureRef": "H00136",
+      "operation": "file",
+      "task": "T06",
+      "file": "F09",
+      "method": "GET",
+      "httpStatus": 200,
+      "hasTaskHeader": true,
+      "bodySize": 20909,
+      "contentSize": 20909
+    },
+    {
+      "entry": 138,
+      "captureRef": "H00139",
+      "operation": "file",
+      "task": "T06",
+      "file": "F10",
+      "method": "GET",
+      "httpStatus": 200,
+      "hasTaskHeader": true,
+      "bodySize": 1162733,
+      "contentSize": 1162733
+    },
+    {
+      "entry": 141,
+      "captureRef": "H00142",
+      "operation": "file",
+      "task": "T06",
+      "file": "F11",
+      "method": "GET",
+      "httpStatus": 200,
+      "hasTaskHeader": true,
+      "bodySize": 196329,
+      "contentSize": 196329
+    },
+    {
+      "entry": 145,
+      "captureRef": "H00146",
+      "operation": "file",
+      "task": "T07",
+      "file": "F12",
+      "method": "GET",
+      "httpStatus": 200,
+      "hasTaskHeader": true,
+      "bodySize": 205956,
+      "contentSize": 205956
+    },
+    {
+      "entry": 151,
+      "captureRef": "H00152",
+      "task": "T05",
+      "module": "karg",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/karg/public/v1/incoming/tasks/exec/{task}/readTaskInfo",
+      "httpStatus": 200,
+      "responseContentSize": 1370,
+      "flags": {
+        "downloaded": true,
+        "isRead": false
+      }
+    },
+    {
+      "entry": 152,
+      "captureRef": "H00153",
+      "task": "T06",
+      "module": "internal",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/internal/public/v1/tasks/acquaintce/{task}",
+      "httpStatus": 200,
+      "responseContentSize": 161278,
+      "flags": {
+        "downloaded": true,
+        "isRead": false
+      }
+    },
+    {
+      "entry": 153,
+      "captureRef": "H00154",
+      "task": "T04",
+      "module": "order",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/order/public/v1/tasks/exec/review/{task}",
+      "httpStatus": 200,
+      "responseContentSize": 176,
+      "flags": {
+        "downloaded": true,
+        "familiarized": false
+      }
+    },
+    {
+      "entry": 154,
+      "captureRef": "H00155",
+      "task": "T08",
+      "module": "outgoing",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/outgoing/public/v1/tasks/acquaintance/{task}",
+      "httpStatus": 200,
+      "responseContentSize": 4781,
+      "flags": {
+        "isDownloaded": false,
+        "isRead": false
+      }
+    },
+    {
+      "entry": 155,
+      "captureRef": "H00156",
+      "task": "T05",
+      "module": "karg",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/karg/public/v1/incoming/tasks/exec/{task}/readTaskInfo",
+      "httpStatus": 200,
+      "responseContentSize": 1370,
+      "flags": {
+        "downloaded": true,
+        "isRead": false
+      }
+    },
+    {
+      "entry": 156,
+      "captureRef": "H00157",
+      "task": "T06",
+      "module": "internal",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/internal/public/v1/tasks/acquaintce/{task}",
+      "httpStatus": 200,
+      "responseContentSize": 161278,
+      "flags": {
+        "downloaded": true,
+        "isRead": false
+      }
+    },
+    {
+      "entry": 157,
+      "captureRef": "H00158",
+      "task": "T04",
+      "module": "order",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/order/public/v1/tasks/exec/review/{task}",
+      "httpStatus": 200,
+      "responseContentSize": 176,
+      "flags": {
+        "downloaded": true,
+        "familiarized": false
+      }
+    },
+    {
+      "entry": 158,
+      "captureRef": "H00159",
+      "task": "T08",
+      "module": "outgoing",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/outgoing/public/v1/tasks/acquaintance/{task}",
+      "httpStatus": 200,
+      "responseContentSize": 4781,
+      "flags": {
+        "isDownloaded": false,
+        "isRead": false
+      }
+    },
+    {
+      "entry": 290,
+      "captureRef": "H00291",
+      "task": "T09",
+      "module": "internal",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/internal/public/v1/tasks/acquaintce/{task}",
+      "httpStatus": 200,
+      "responseContentSize": 112547,
+      "flags": {
+        "downloaded": false,
+        "isRead": false
+      }
+    },
+    {
+      "entry": 291,
+      "captureRef": "H00292",
+      "task": "T10",
+      "module": "outgoing",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/outgoing/public/v1/tasks/acquaintance/{task}",
+      "httpStatus": 200,
+      "responseContentSize": 4781,
+      "flags": {
+        "isDownloaded": false,
+        "isRead": false
+      }
+    },
+    {
+      "entry": 294,
+      "captureRef": "H00295",
+      "task": "T08",
+      "module": "outgoing",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/outgoing/public/v1/tasks/acquaintance/{task}",
+      "httpStatus": 200,
+      "responseContentSize": 4781,
+      "flags": {
+        "isDownloaded": false,
+        "isRead": false
+      }
+    },
+    {
+      "entry": 295,
+      "captureRef": "H00296",
+      "operation": "file",
+      "task": null,
+      "file": "F12",
+      "method": "HEAD",
+      "httpStatus": 200,
+      "hasTaskHeader": false,
+      "bodySize": 205956,
+      "contentSize": 0
+    },
+    {
+      "entry": 296,
+      "captureRef": "H00297",
+      "task": "T08",
+      "module": "outgoing",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/outgoing/public/v1/tasks/acquaintance/{task}",
+      "httpStatus": 200,
+      "responseContentSize": 4781,
+      "flags": {
+        "isDownloaded": false,
+        "isRead": false
+      }
+    },
+    {
+      "entry": 302,
+      "captureRef": "H00303",
+      "operation": "file",
+      "task": "T10",
+      "file": "F12",
+      "method": "GET",
+      "httpStatus": 200,
+      "hasTaskHeader": true,
+      "bodySize": 205956,
+      "contentSize": 205956
+    },
+    {
+      "entry": 306,
+      "captureRef": "H00307",
+      "task": "T08",
+      "module": "outgoing",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/outgoing/public/v1/tasks/acquaintance/{task}",
+      "httpStatus": 200,
+      "responseContentSize": 4781,
+      "flags": {
+        "isDownloaded": false,
+        "isRead": false
+      }
+    },
+    {
+      "entry": 307,
+      "captureRef": "H00308",
+      "operation": "file",
+      "task": null,
+      "file": "F12",
+      "method": "HEAD",
+      "httpStatus": 200,
+      "hasTaskHeader": false,
+      "bodySize": 205956,
+      "contentSize": 0
+    },
+    {
+      "entry": 308,
+      "captureRef": "H00309",
+      "task": "T08",
+      "module": "outgoing",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/outgoing/public/v1/tasks/acquaintance/{task}",
+      "httpStatus": 200,
+      "responseContentSize": 4781,
+      "flags": {
+        "isDownloaded": false,
+        "isRead": false
+      }
+    },
+    {
+      "entry": 443,
+      "captureRef": "H00444",
+      "operation": "file",
+      "task": "T08",
+      "file": "F12",
+      "method": "GET",
+      "httpStatus": 200,
+      "hasTaskHeader": true,
+      "bodySize": 205956,
+      "contentSize": 205956
+    },
+    {
+      "entry": 448,
+      "captureRef": "H00449",
+      "task": "T10",
+      "module": "outgoing",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/outgoing/public/v1/tasks/acquaintance/{task}",
+      "httpStatus": 200,
+      "responseContentSize": 4961,
+      "flags": {
+        "isDownloaded": true,
+        "isRead": false
+      }
+    },
+    {
+      "entry": 449,
+      "captureRef": "H00450",
+      "operation": "file",
+      "task": null,
+      "file": "F12",
+      "method": "HEAD",
+      "httpStatus": 200,
+      "hasTaskHeader": false,
+      "bodySize": 205956,
+      "contentSize": 0
+    },
+    {
+      "entry": 450,
+      "captureRef": "H00451",
+      "task": "T10",
+      "module": "outgoing",
+      "operation": "status",
+      "method": "GET",
+      "resource": "/api/outgoing/public/v1/tasks/acquaintance/{task}",
+      "httpStatus": 200,
+      "responseContentSize": 4961,
+      "flags": {
+        "isDownloaded": true,
+        "isRead": false
+      }
+    },
+    {
+      "entry": 452,
+      "captureRef": "H00453",
+      "task": "T10",
+      "module": "outgoing",
+      "operation": "read",
+      "method": "POST",
+      "resource": "/api/outgoing/public/v1/tasks/acquaintance/{task}/markAsRead",
+      "httpStatus": 200,
+      "responseContentSize": 0,
+      "flags": {},
+      "emptyCommentDto": true
+    }
+  ],
+  "captureCoverage": {
+    "inventoryRecords": 19979,
+    "inventoryDownloadAckEvents": 0,
+    "recordedHttpExchanges": 640,
+    "responseBodyStates": {
+      "captured": 580,
+      "empty": 14,
+      "unavailable": 31,
+      "budget": 12,
+      "partial": 3
+    },
+    "losses": {
+      "renderer-resource-unavailable": 29,
+      "runtime-state-partial": 4,
+      "storage-budget": 104,
+      "source-map-unavailable": 1,
+      "native-resource-size": 1,
+      "cdp-response-stream-limit": 4,
+      "subtree-budget": 3,
+      "mutation-budget": 3,
+      "cdp-response-body-unavailable": 31,
+      "cdp-body-backpressure": 12,
+      "asset-budget": 2,
+      "cdp-request-unfinished": 3
+    },
+    "warcRecordCounts": {
+      "warcinfo": 1,
+      "request": 640,
+      "response": 640,
+      "resource": 335
+    },
+    "warcDownloadAckRequests": 0,
+    "warcRequestUrlsAbsentFromHar": 0,
+    "harUrlEntriesAbsentFromWarcRequests": 11,
+    "storageSnapshots": [
+      {
+        "member": "storage/c788b513ccab9098968f371e06a6b13d817f38ab3eef9f0d785e07d8bbb6ada4.json",
+        "complete": false,
+        "downloadCaches": [
+          {
+            "keyPattern": "downloaded-files-task-ids_<userFin>",
+            "entryComplete": true,
+            "taskCount": 4
+          },
+          {
+            "keyPattern": "downloaded-files-task-ids_<userFin>",
+            "entryComplete": true,
+            "taskCount": 3
+          }
+        ]
+      },
+      {
+        "member": "storage/1fe68cdc91d73db6c1a34a0bde1ebc63515afa20f35b30cdfb2a21f8146bac95.json",
+        "complete": false,
+        "downloadCaches": [
+          {
+            "keyPattern": "downloaded-files-task-ids_<userFin>",
+            "entryComplete": true,
+            "taskCount": 4
+          },
+          {
+            "keyPattern": "downloaded-files-task-ids_<userFin>",
+            "entryComplete": true,
+            "taskCount": 9
+          },
+          {
+            "keyPattern": "downloaded-files-task-ids_<userFin>",
+            "entryComplete": true,
+            "taskCount": 3
+          }
+        ]
+      }
+    ],
+    "runtimeSnapshots": [
+      {
+        "member": "runtime/state/d84f62edde48d170661111e6ffe600448607df79698ec37780ecc58d6c05709b.json",
+        "complete": false
+      },
+      {
+        "member": "runtime/state/c3bac0f97c4ca18745ee2ab13266f22aa9077ea5b5bce886b5171f5d0373256e.json",
+        "complete": false
+      },
+      {
+        "member": "runtime/state/b5f4a364ca75865c3196a12fa8c99d37066341afaa27d808fd07797a1e38f931.json",
+        "complete": false
+      }
+    ]
+  },
+  "scope": "Static frontend and recorded network evidence. No live requests or captured credentials replayed.",
+  "capturedFrontendExperiments": {
+    "scope": "Isolated execution of captured pure frontend controls with synthetic storage/status. No network, real session, file download or portal mutation.",
+    "cacheChecks": [
+      {
+        "type": "AdminDocReview",
+        "cacheContainsTask": false,
+        "modeledServerDownloaded": false,
+        "statusCalls": 1,
+        "readPanelOpened": false,
+        "errorPanelOpened": true
+      },
+      {
+        "type": "AdminDocReview",
+        "cacheContainsTask": true,
+        "modeledServerDownloaded": false,
+        "statusCalls": 0,
+        "readPanelOpened": true,
+        "errorPanelOpened": false
+      },
+      {
+        "type": "IntDocExamine",
+        "cacheContainsTask": false,
+        "modeledServerDownloaded": false,
+        "statusCalls": 1,
+        "readPanelOpened": false,
+        "errorPanelOpened": true
+      },
+      {
+        "type": "IntDocExamine",
+        "cacheContainsTask": true,
+        "modeledServerDownloaded": false,
+        "statusCalls": 0,
+        "readPanelOpened": true,
+        "errorPanelOpened": false
+      }
+    ],
+    "generatedFileRequests": {
+      "getFileHeadPublicV2File": {
+        "url": "/v2/file",
+        "method": "HEAD",
+        "params": {
+          "fileId": "synthetic-file"
+        }
+      },
+      "getFilePublicV2File": {
+        "url": "/v2/file",
+        "headers": {
+          "X-Task-Id": "synthetic-task"
+        },
+        "params": {
+          "fileId": "synthetic-file"
+        }
+      }
+    },
+    "generatedMutations": {
+      "order": {
+        "reviewTaskMainAttachmentDownloaded": {
+          "url": "/v1/tasks/review/downloaded/synthetic-task",
+          "method": "PUT"
+        },
+        "reviewComplete": {
+          "url": "/v1/tasks/review/complete/synthetic-task",
+          "method": "PUT",
+          "body": {
+            "comment": ""
+          }
+        }
+      },
+      "internal": {
+        "markAcquaintceTaskAsRead": {
+          "url": "/v1/tasks/acquaintce/synthetic-task/markAsRead",
+          "method": "POST",
+          "body": {
+            "comment": ""
+          }
+        }
+      },
+      "outgoing": {
+        "markAcquaintanceTaskAsRead": {
+          "url": "/v1/tasks/acquaintance/synthetic-task/markAsRead",
+          "method": "POST",
+          "body": {
+            "comment": ""
+          }
+        }
+      },
+      "karg": {
+        "apiKargPublicV1IncomingTasksExecTaskIdMarkAsReadPost": {
+          "url": "/v1/incoming/tasks/exec/synthetic-task/markAsRead",
+          "method": "POST",
+          "body": {
+            "comment": ""
+          }
+        }
+      }
+    },
+    "adminBulkSubmission": {
+      "parallelTaskCalls": [
+        "synthetic-task-a",
+        "synthetic-task-b"
+      ],
+      "additionalSingleTaskCalls": [
+        "synthetic-task-a"
+      ]
+    },
+    "serverAcceptanceProven": false
+  },
+  "analysisDate": "2026-12-10",
+  "privacy": "Task/file identifiers replaced with synthetic aliases. No credentials, cookies, employee identities or document bodies included."
+}

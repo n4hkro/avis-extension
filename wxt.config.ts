@@ -12,7 +12,7 @@ export default defineConfig({
   },
   manifest: {
     name: "AVIS/KARG Attachment Assistant",
-    version: "2.2.22",
+    version: "2.2.23",
     description:
       "AVIS/KARG tapşırıqlarında qoşmaları yoxlamaq və oxunma statusunu təsdiqlənən qaydada idarə etmək üçün panel.",
     permissions: ["activeTab", "scripting", "storage", "downloads"],

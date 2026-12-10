@@ -1,4 +1,6 @@
-# AVIS/KARG Attachment Assistant 2.2.22
+# AVIS/KARG Attachment Assistant 2.2.23
+
+**2.2.23** gecikən oxunma təsdiqini cari bildiriş daxilində gözləyir: əvvəlki 8 status yoxlaması əvəzinə 30 saniyəlik yoxlama büdcəsi və ən çox 46 cəhd tətbiq edilir. Təsdiq gələn kimi növbəti bildiriş başlayır; əlavə sabit 30 saniyə gözlənilmir. Cari HTTP sorğusunun ayrıca timeout-u qüvvədədir. Müddət bitdikdə həmin bildiriş xətalı nəticə ilə tamamlanır və növbə davam edir. Oxunma PUT/POST-u təkrar göndərilmir.
 
 **2.2.22** portal stop sorğularında sənəd/run identikliyini və runtime mesaj cavablarını sərtləşdirir; download bridge malformed cavabları endirmə kimi qəbul etmir. Əvvəlki attachment format və sessiya təhlükəsizliyi yoxlamaları qorunur. [Yeni audit, yoxlamalar və məhdudiyyətlər](ATTACHMENT-REAUDIT-2.2.22.md).
 

@@ -132,6 +132,10 @@ export default defineUnlistedScript(() => {
         REQUEST_RETRIES: 1,
         SERVER_STATUS_POLL_ATTEMPTS: 8,
         SERVER_STATUS_POLL_INTERVAL_MS: 650,
+        // Read mutations can finish asynchronously after the old ~5 s window.
+        // Keep the current notice until confirmation or a bounded task error.
+        SERVER_READ_POLL_ATTEMPTS: 46,
+        SERVER_READ_TIMEOUT_MS: 30_000,
 
         // Fixed pacing interval selected by the user; no timing randomization is used.
         DOWNLOAD_DELAY_MS: extensionIntervalMs ?? 1200,
@@ -4609,29 +4613,37 @@ export default defineUnlistedScript(() => {
           path: null,
           error: null,
         };
+        const deadline = Date.now() + CONFIG.SERVER_READ_TIMEOUT_MS;
+        let attempts = 0;
 
         for (
           let attempt = 0;
-          attempt < CONFIG.SERVER_STATUS_POLL_ATTEMPTS;
+          attempt < CONFIG.SERVER_READ_POLL_ATTEMPTS;
           attempt++
         ) {
+          if (attempt > 0 && Date.now() >= deadline) break;
           // An already accepted mutation may be processed asynchronously.
           // Observe it without sending another mutation while it is busy.
           last = await getTaskInfoOptional(task, true);
+          attempts = attempt + 1;
 
           if (last.data?.isRead === true) {
-            return { confirmed: true, ...last, attempts: attempt + 1 };
+            return { confirmed: true, ...last, attempts };
           }
 
-          if (attempt + 1 < CONFIG.SERVER_STATUS_POLL_ATTEMPTS) {
-            await delay(CONFIG.SERVER_STATUS_POLL_INTERVAL_MS);
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) break;
+          if (attempt + 1 < CONFIG.SERVER_READ_POLL_ATTEMPTS) {
+            await delay(
+              Math.min(CONFIG.SERVER_STATUS_POLL_INTERVAL_MS, remaining),
+            );
           }
         }
 
         return {
           confirmed: false,
           ...last,
-          attempts: CONFIG.SERVER_STATUS_POLL_ATTEMPTS,
+          attempts,
         };
       }
 
@@ -4710,12 +4722,15 @@ export default defineUnlistedScript(() => {
         context: Engine.AdminDocReviewContext;
         attempts: number;
       }> {
+        const deadline = Date.now() + CONFIG.SERVER_READ_TIMEOUT_MS;
         let context = await ensureAdminDocReviewContext(task, true, false);
+        let attempts = 0;
         for (
           let attempt = 1;
-          attempt <= CONFIG.SERVER_STATUS_POLL_ATTEMPTS;
+          attempt <= CONFIG.SERVER_READ_POLL_ATTEMPTS;
           attempt++
         ) {
+          attempts = attempt;
           let confirmed = adminReviewIsRead(context);
           if (!confirmed) {
             // H00154/H00158 expose familiarized on the dedicated review DTO.
@@ -4729,9 +4744,14 @@ export default defineUnlistedScript(() => {
             confirmed =
               review.data.familiarized === true || review.data.isRead === true;
           }
-          if (confirmed) return { confirmed: true, context, attempts: attempt };
-          if (attempt < CONFIG.SERVER_STATUS_POLL_ATTEMPTS) {
-            await delay(CONFIG.SERVER_STATUS_POLL_INTERVAL_MS);
+          if (confirmed) return { confirmed: true, context, attempts };
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) break;
+          if (attempt < CONFIG.SERVER_READ_POLL_ATTEMPTS) {
+            await delay(
+              Math.min(CONFIG.SERVER_STATUS_POLL_INTERVAL_MS, remaining),
+            );
+            if (Date.now() >= deadline) break;
             throwIfStopped();
             context = await ensureAdminDocReviewContext(task, true, false);
           }
@@ -4739,7 +4759,7 @@ export default defineUnlistedScript(() => {
         return {
           confirmed: false,
           context,
-          attempts: CONFIG.SERVER_STATUS_POLL_ATTEMPTS,
+          attempts,
         };
       }
 
@@ -5715,7 +5735,7 @@ export default defineUnlistedScript(() => {
         "isNew və MainDocExaminedByUser oxunma statusu kimi istifadə edilmir.",
       );
       log(
-        "Ardıcıllıq: bir tapşırıq → bütün qoşmaların endirilməsi və yoxlanması → növbəti tapşırıq.",
+        "Ardıcıllıq: bir bildiriş → bütün qoşmaların endirilməsi və yoxlanması → oxunma təsdiqi və ya xəta nəticəsi → növbəti bildiriş.",
       );
       log(
         "Bildirişdə xəta olarsa hesabatda saxlanılır və növbəti bildirişə keçilir. Sessiya xətası və istifadəçinin dayandırma əmri bütün emalı dayandırır.",

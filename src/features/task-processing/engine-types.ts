@@ -32,6 +32,8 @@ export interface EngineRuntimeConfig {
   REQUEST_RETRIES: number;
   SERVER_STATUS_POLL_ATTEMPTS: number;
   SERVER_STATUS_POLL_INTERVAL_MS: number;
+  SERVER_READ_POLL_ATTEMPTS: number;
+  SERVER_READ_TIMEOUT_MS: number;
   DOWNLOAD_DELAY_MS: number;
   TASK_DELAY_MS: number;
   URL_REVOKE_DELAY_MS: number;

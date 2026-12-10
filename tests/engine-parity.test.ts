@@ -369,7 +369,7 @@ describe("read-action prerequisites and safe stop", () => {
       tasks: [{ taskType: "ExamineDoc", neverConfirmRead: true }],
     });
     expect(result.report?.results[0]?.status).toBe("SERVER_READ_UNCONFIRMED");
-    expect(result.report?.results[0]?.readConfirmation?.attempts).toBe(8);
+    expect(result.report?.results[0]?.readConfirmation?.attempts).toBe(46);
     expect(
       result.requests.filter((request) => request.method === "POST"),
     ).toHaveLength(1);

@@ -43,6 +43,9 @@ interface Task {
   downloaded: boolean;
   read: boolean;
   readConfirmed: boolean;
+  readRequested: boolean;
+  readPolls: number;
+  confirmReadAfterPolls?: number;
 }
 const types: TaskType[] = [
   "AdminDocReview",
@@ -76,6 +79,8 @@ const makeTask = (
   downloaded: false,
   read: false,
   readConfirmed: false,
+  readRequested: false,
+  readPolls: 0,
 });
 const statusPath = (task: Task) =>
   ({
@@ -209,6 +214,12 @@ async function main() {
         return json({ reviewComplete: true, examine: true, read: true });
       if (path === statusPath(task)) {
         if (task.statusReply) return route.fulfill(task.statusReply);
+        if (task.readRequested && task.confirmReadAfterPolls !== undefined) {
+          task.read = ++task.readPolls >= task.confirmReadAfterPolls;
+          events.push(
+            `${task.id}:${task.read ? "read-confirmed" : "read-pending"}`,
+          );
+        }
         if (task.read) task.readConfirmed = true;
         const done = task.failure === "download" ? false : task.downloaded;
         return json({
@@ -285,8 +296,13 @@ async function main() {
         events.push(`${task.id}:native-complete-before-mutation`);
         if (path === readPath(task)) {
           assert(task.downloaded);
+          task.readRequested = true;
           if (task.readReply) return route.fulfill(task.readReply);
-          if (task.failure !== "read") task.read = true;
+          if (
+            task.failure !== "read" &&
+            task.confirmReadAfterPolls === undefined
+          )
+            task.read = true;
         } else task.downloaded = true;
         return route.fulfill({
           status: 200,
@@ -491,6 +507,20 @@ async function main() {
         [good("multi-" + type), good("next-" + type)],
         ["READ_MARKED", "READ_MARKED"],
       );
+      const delayed = good("delayed-" + type);
+      delayed.confirmReadAfterPolls = 11;
+      const afterDelayed = good("after-delayed-" + type);
+      await run(
+        `${type} delayed read finishes before the next notice`,
+        [delayed, afterDelayed],
+        ["READ_MARKED", "READ_MARKED"],
+      );
+      assert.equal(delayed.readPolls, 11);
+      const confirmed = events.indexOf(`${delayed.id}:read-confirmed`);
+      const nextStarted = events.findIndex((event) =>
+        event.startsWith(`${afterDelayed.id}:`),
+      );
+      assert(confirmed >= 0 && nextStarted > confirmed);
       for (const failure of [
         "metadata",
         "metadata-after-save",
